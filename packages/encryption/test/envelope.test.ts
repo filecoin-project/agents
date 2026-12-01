@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { deriveGroupKey } from '@filoz/keysmith'
+import { deriveGroupKey, KeysmithError } from '@filoz/keysmith'
 import * as fee from 'filecoin-encryption-envelope'
 import { emitInnerCar, planInnerCar, unpackInnerCar } from '../src/car/index.ts'
 import {
@@ -39,6 +39,7 @@ import {
 import {
   collect,
   hasBytes,
+  LIVE,
   memoryInput,
   memorySink,
   randomBytes,
@@ -208,6 +209,35 @@ describe('encrypt and decrypt', () => {
     assert.equal(signatures, 0)
   })
 
+  test('a cancelled decryption asks the owner wallet for no signature', async () => {
+    const { bytes, labels } = await seal(owner)
+    let signatures = 0
+    const counting = {
+      address: OWNER.address,
+      signTypedData: (args: Parameters<typeof OWNER.signTypedData>[0]) => {
+        signatures++
+        return OWNER.signTypedData(args)
+      },
+    }
+    const cancelled = new AbortController()
+    cancelled.abort()
+    await assert.rejects(
+      async () =>
+        ownerKeyResolver(counting)(
+          { appMetadata: labels } as never,
+          cancelled.signal
+        ),
+      { name: 'AbortError' }
+    )
+    await assert.rejects(
+      decryptToSink(streamOf(bytes), ownerKeyResolver(counting), memorySink(), {
+        signal: cancelled.signal,
+      }),
+      { name: 'DecryptError', code: 'decrypt-failed' }
+    )
+    assert.equal(signatures, 0)
+  })
+
   test('another wallet gets a message naming the owner and the group key', async () => {
     const { bytes } = await seal(owner)
     await fails(open(bytes, { owner: STRANGER }), 'not-owner')
@@ -319,14 +349,21 @@ describe('encrypt and decrypt', () => {
   test("an owner-mode resolver reads an upload with no foc/own as the wallet's, as session mode does", async () => {
     const { labels } = await seal(owner)
     const { 'foc/own': _owner, ...unnamed } = labels
-    const named = await ownerKeyResolver(OWNER)({
-      appMetadata: labels,
-    } as never)
-    const key = await ownerKeyResolver(OWNER)({ appMetadata: unnamed } as never)
+    const named = await ownerKeyResolver(OWNER)(
+      { appMetadata: labels } as never,
+      LIVE
+    )
+    const key = await ownerKeyResolver(OWNER)(
+      { appMetadata: unnamed } as never,
+      LIVE
+    )
     assert.deepEqual(key, named)
     await assert.rejects(
       async () =>
-        ownerKeyResolver(() => undefined)({ appMetadata: unnamed } as never),
+        ownerKeyResolver(() => undefined)(
+          { appMetadata: unnamed } as never,
+          LIVE
+        ),
       { code: 'no-credentials', message: /an unnamed owner/ }
     )
   })
@@ -348,8 +385,8 @@ describe('encrypt and decrypt', () => {
   test('zeroes the key once the last plaintext byte is read, without another read', async () => {
     const { bytes, plan } = await seal(owner)
     let key: Uint8Array = new Uint8Array(0)
-    const reader = decrypt(streamOf(bytes), async (info) => {
-      const resolved = await ownerKeyResolver(OWNER)(info)
+    const reader = decrypt(streamOf(bytes), async (info, signal) => {
+      const resolved = await ownerKeyResolver(OWNER)(info, signal)
       key = resolved
       return resolved
     }).getReader()
@@ -451,7 +488,7 @@ describe('encrypt and decrypt', () => {
         Promise.reject(new Error(`User rejected: ${SECRET}`)),
     }
     await assert.rejects(
-      async () => ownerKeyResolver(refusing as never)(info as never),
+      async () => ownerKeyResolver(refusing as never)(info as never, LIVE),
       (error: unknown) =>
         error instanceof DecryptError &&
         error.code === 'decrypt-failed' &&
@@ -635,6 +672,17 @@ describe('encrypt and decrypt', () => {
       assert.equal(errorCode({ code }), 'unknown error')
     for (const name of ['AbortError', 'Error', 'InvalidAddressError'])
       assert.equal(errorCode({ name }), name)
+    // A Keysmith error names its code, never its message or refused value.
+    assert.equal(
+      errorCode(
+        new KeysmithError('commitment-mismatch', SECRET, { value: SECRET })
+      ),
+      'KeysmithError (commitment-mismatch)'
+    )
+    assert.equal(
+      errorCode(new KeysmithError(SECRET as never, 'x')),
+      'KeysmithError'
+    )
     // An Access key, or another secret that fits a word's alphabet, is not a code.
     const key = `fak1_${'A'.repeat(43)}`
     for (const value of [key, key.toUpperCase(), 'fak1_AQID', 'A'.repeat(64)])
@@ -643,7 +691,8 @@ describe('encrypt and decrypt', () => {
 
   test('format-1 and bad-group messages repeat nothing a resolver or caller wrote', () => {
     const wrapped = new fee.errors.KeyResolutionError('resolver failed', {
-      cause: new Error(
+      cause: new KeysmithError(
+        'format-1',
         `keysmith 0.1.0 (format 1) data is not supported: ${SECRET}`
       ),
     })
@@ -653,7 +702,8 @@ describe('encrypt and decrypt', () => {
     assert.match(error.message, /format 1/)
     const subject = toDecryptError(
       new fee.errors.KeyResolutionError('resolver failed', {
-        cause: new Error(
+        cause: new KeysmithError(
+          'format-1',
           'keysmith 0.1.0 (format 1) data is not supported: a payroll with v 1'
         ),
       })

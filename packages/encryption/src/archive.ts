@@ -81,7 +81,7 @@ export interface Archive {
    * @throws {DecryptError} `not-a-file` for a path that isn't a file, `archive-closed` after `close()`.
    */
   open(path: string): ReadableStream<Uint8Array>
-  /** Zero the piece key and cancel the range reads still running. Every later read fails, and a read already running releases nothing more. */
+  /** Zero the piece key and stop the range reads still running. Every later read fails, and a read already running releases nothing more. */
   close(): void
 }
 
@@ -104,22 +104,14 @@ export interface ArchiveOptions extends LayoutOptions {
   maxBatchBytes?: number | undefined
 }
 
-/** What every read needs: the envelope, its key, FEE's chunked-envelope parameters, and the range reads running. */
+/** What every read needs: the envelope, its key, FEE's chunked-envelope parameters, and the archive's signal. */
 interface Reader {
   source: fee.RandomAccessSource | Uint8Array
   key: Uint8Array
   params: fee.ChunkedEnvelopeParams
   plaintextLength: number
-  /** Set by `close()`. */
-  closed: boolean
-  /** The range reads running, for `close()` to cancel. */
-  ranges: Set<ReadableStreamDefaultReader<Uint8Array>>
-}
-
-/** One file stream's range reads, and whether the stream was cancelled. */
-interface FileReads {
-  cancelled: boolean
-  ranges: Set<ReadableStreamDefaultReader<Uint8Array>>
+  /** Aborted by `close()`. FEE stops every range read under it, one already open included. */
+  closed: AbortSignal
 }
 
 /** The most CAR bytes a leaf's section takes: its varint, a CID, and {@link MAX_LEAF_BYTES}. */
@@ -152,6 +144,7 @@ export async function openArchive(
   limitOption('maxVisits', options.maxVisits, 0)
   limitOption('maxEntries', options.maxEntries, 0)
   limitOption('maxTotalPathBytes', options.maxTotalPathBytes, 0)
+  const closing = new AbortController()
   let key: Uint8Array | undefined
   try {
     const info = await fee.parse(source)
@@ -168,7 +161,7 @@ export async function openArchive(
       )
     }
     try {
-      key = await resolveKey(info)
+      key = await resolveKey(info, closing.signal)
     } catch (error) {
       // As FEE wraps it inside decrypt, so toDecryptError reads only the resolver's errors as Keysmith's.
       throw new fee.errors.KeyResolutionError('The key resolver failed', {
@@ -180,11 +173,10 @@ export async function openArchive(
       key,
       params: info.params,
       plaintextLength: info.params.plaintextLength,
-      closed: false,
-      ranges: new Set(),
+      closed: closing.signal,
     }
     const lay = await readLayout(reader, options)
-    return createArchive(lay, reader, maxBatch)
+    return createArchive(lay, reader, closing, maxBatch)
   } catch (error) {
     key?.fill(0)
     throw toArchiveError(error)
@@ -363,57 +355,50 @@ async function parseSections(
 const closedError = (): DecryptError =>
   new DecryptError('archive-closed', 'The archive is closed')
 
-/** Why a range read stopped before it finished: the archive closed, or its file stream was cancelled. */
-function stopped(reader: Reader, file: FileReads | undefined): boolean {
-  return reader.closed || file?.cancelled === true
-}
-
 /**
- * Decrypt exactly `length` plaintext bytes at `offset`. The range read is
- * listed in `reader.ranges`, and in `file.ranges` when given, until it
- * settles, so `close()` or a cancelled file stream can stop it. FEE opens the
- * range on the first read, so a stop while FEE imports the key starts no
- * request.
+ * Decrypt exactly `length` plaintext bytes at `offset`, under `signal`: the
+ * archive's, or a file stream's, which also aborts when the archive closes.
+ * FEE stops the range read when the signal aborts, while it imports the key,
+ * before it opens the range, or while the range is open.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#read-a-byte-range
  */
 async function decryptAt(
   reader: Reader,
   offset: number,
   length: number,
-  file?: FileReads
+  signal: AbortSignal = reader.closed
 ): Promise<Uint8Array> {
   if (length === 0) return new Uint8Array(0)
-  if (stopped(reader, file)) throw closedError()
-  const { stream } = await fee.decryptRange(
-    reader.source,
-    reader.key,
-    { offset, length },
-    { params: reader.params }
-  )
-  if (stopped(reader, file)) {
-    await stream.cancel().catch(() => undefined)
-    throw closedError()
-  }
-  const chunks = stream.getReader()
-  reader.ranges.add(chunks)
-  file?.ranges.add(chunks)
+  if (signal.aborted) throw closedError()
   const out = new Uint8Array(length)
   let filled = 0
   try {
-    while (filled < length && !stopped(reader, file)) {
-      const { done, value } = await chunks.read()
-      if (done) break
-      if (filled + value.length > length) break
-      out.set(value, filled)
-      filled += value.length
+    const { stream } = await fee.decryptRange(
+      reader.source,
+      reader.key,
+      { offset, length },
+      { params: reader.params, signal }
+    )
+    const chunks = stream.getReader()
+    try {
+      while (filled < length) {
+        const { done, value } = await chunks.read()
+        if (done) break
+        if (filled + value.length > length) break
+        out.set(value, filled)
+        filled += value.length
+      }
+    } finally {
+      // A range read that stops early is cancelled, so its download stops too.
+      if (filled !== length) await chunks.cancel().catch(() => undefined)
+      chunks.releaseLock()
     }
-  } finally {
-    reader.ranges.delete(chunks)
-    file?.ranges.delete(chunks)
-    // A range read that stops early is cancelled, so its download stops too.
-    if (filled !== length) await chunks.cancel().catch(() => undefined)
-    chunks.releaseLock()
+  } catch (error) {
+    out.fill(0)
+    throw signal.aborted ? closedError() : error
   }
-  if (stopped(reader, file)) {
+  if (signal.aborted) {
     out.fill(0)
     throw closedError()
   }
@@ -426,6 +411,7 @@ async function decryptAt(
 function createArchive(
   lay: CarLayout,
   reader: Reader,
+  closing: AbortController,
   maxBatch: number
 ): Archive {
   const { name, kind } = wrappedEntry(lay)
@@ -446,16 +432,15 @@ function createArchive(
     kind,
     list: () => entries,
     open(path) {
-      if (reader.closed) throw closedError()
+      if (reader.closed.aborted) throw closedError()
       const file = lay.files.get(path)
       if (file == null)
         throw new DecryptError('not-a-file', 'The archive has no such file')
       return readFile(file, reader, maxBatch)
     },
     close() {
-      reader.closed = true
+      closing.abort(closedError())
       reader.key.fill(0)
-      for (const range of reader.ranges) range.cancel().catch(() => undefined)
     },
   }
 }
@@ -518,7 +503,8 @@ function sectionHead(item: FileLeaf): Uint8Array {
  * section's varint and CID, and each leaf against its CID. With
  * `highWaterMark: 0`, every leaf goes to a read that is waiting, so nothing
  * sits in the stream's queue after `close()`, and the archive holds no
- * reference to the stream. Cancelling the stream cancels its range read.
+ * reference to the stream. Cancelling the stream cancels its range read, and
+ * no other file's.
  */
 function readFile(
   file: FilePlacement,
@@ -526,7 +512,9 @@ function readFile(
   maxBatch: number
 ): ReadableStream<Uint8Array> {
   const runs = batches(file, maxBatch)
-  const reads: FileReads = { cancelled: false, ranges: new Set() }
+  // The file's own scope: cancelling this stream stops only its reads, and closing the archive stops them too.
+  const cancelling = new AbortController()
+  const signal = AbortSignal.any([reader.closed, cancelling.signal])
   let next = 0
   /** The decrypted batch being handed out, the next leaf of it, and the leaves it has already checked. */
   let batch:
@@ -545,7 +533,7 @@ function readFile(
     {
       async pull(controller) {
         try {
-          if (reader.closed) throw closedError()
+          if (reader.closed.aborted) throw closedError()
           if (batch == null) {
             const run = runs[next++]
             if (run == null) {
@@ -556,7 +544,7 @@ function readFile(
               reader,
               run.start,
               run.end - run.start,
-              reads
+              signal
             )
             batch = { data, run, index: 0, verified: new Set() }
           }
@@ -579,7 +567,7 @@ function readFile(
             await verifyBlock(item.leaf.cid, bytes)
             verified.add(item.leaf)
           }
-          if (stopped(reader, reads)) throw closedError()
+          if (signal.aborted) throw closedError()
           controller.enqueue(bytes)
           if (last) drop()
           // Close with the last leaf, so a reader that stops at the file's size sees the end without another read.
@@ -589,10 +577,9 @@ function readFile(
           throw toArchiveError(error)
         }
       },
-      async cancel() {
-        reads.cancelled = true
+      cancel(reason) {
+        cancelling.abort(reason)
         drop()
-        await Promise.all([...reads.ranges].map((range) => range.cancel()))
       },
     },
     { highWaterMark: 0 }

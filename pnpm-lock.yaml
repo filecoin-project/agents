@@ -212,8 +212,8 @@ importers:
   packages/encryption:
     dependencies:
       '@filoz/keysmith':
-        specifier: ^0.2.0
-        version: 0.2.0(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))
+        specifier: ^0.2.1
+        version: 0.2.1(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))
       '@ipld/dag-cbor':
         specifier: ^11.0.0
         version: 11.0.0
@@ -221,8 +221,8 @@ importers:
         specifier: ^4.2.0
         version: 4.2.0
       filecoin-encryption-envelope:
-        specifier: ^0.1.1
-        version: 0.1.1
+        specifier: ^0.1.2
+        version: 0.1.2
       ipfs-unixfs:
         specifier: ^13.1.2
         version: 13.1.2
@@ -821,8 +821,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@filoz/keysmith@0.2.0':
-    resolution: {integrity: sha512-fX2hcDKRUsjh13CGX75xOY5Gra0ueqfKkbSuu5B72CUO40qnB8LUHY+dPKWGN65i3EGHMjRF8U9r0r7KL0Xlxw==}
+  '@filoz/keysmith@0.2.1':
+    resolution: {integrity: sha512-7iYPlJ1vrL71L2yC5SqBp0K6XcOloEgUfVe9cvRUQmQJwbIOvlsBc9yRGSO4s4y32wcpshmpAL3bOIOhTHV43A==}
     peerDependencies:
       viem: 2.x
 
@@ -2269,14 +2269,6 @@ packages:
     resolution: {integrity: sha512-oc6Pzg/gkTobxHZNgMmny+G99dOeBMbAmnGHcZWMKtolxZBIVwfi0Pj0khxEtNU8HMFdbT5sK0HmtgecDUPP0A==}
     hasBin: true
 
-  cborg@6.1.2:
-    resolution: {integrity: sha512-hQfFh6FuuCDoycN68FtUpjtQx5kCtxOLA8msbpJZxjtxaMqxgHl+4GNwO+0YexH/lHmVzhhAKa0ua+vtmTRoVw==}
-    hasBin: true
-
-  cborg@6.2.1:
-    resolution: {integrity: sha512-DwiF3Jd5RW6kJuTQMzQb/sdZD03utp15EcQNOMTvE/ZYCdDPzETsGOY5lj8imKxbsEuYvOzcMSiKLiT4C2/2Lw==}
-    hasBin: true
-
   cborg@7.0.0:
     resolution: {integrity: sha512-YYXJ+ozY26INm46oz2P+iOww/LhrfgPz2CuHaskDcitt0rKyh6LlWhNCfMlxxcdD+k7m0TspkRvcPPXAGYzZ8w==}
     hasBin: true
@@ -2579,8 +2571,8 @@ packages:
     resolution: {integrity: sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg==}
     engines: {node: '>=18'}
 
-  filecoin-encryption-envelope@0.1.1:
-    resolution: {integrity: sha512-9bDMdM/udMjuFzr/jLLymDHndRfqCp6KyZj1SWUDkWTgyc4FCyO1UbSSypq53vpJp4bOT3loJP3p/7FPlbwNMQ==}
+  filecoin-encryption-envelope@0.1.2:
+    resolution: {integrity: sha512-AjEegzAtCfwbzOL3SMyZGhVibdodjHPeo7qddN5qR5fDSLVDNo0ul1w47+ixfnH3Inc0LIKzkQm12MaKDegwLw==}
 
   fill-range@7.1.1:
     resolution: {integrity: sha512-YsGpe3WHLK8ZYi4tWDg2Jy3ebRz2rXowDxnld4bkQB00cc/1Zw9AWnC0i9ztDJitivtQvaI9KaLyKrc+hBW0yg==}
@@ -4646,11 +4638,11 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@filoz/keysmith@0.2.0(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))':
+  '@filoz/keysmith@0.2.1(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))':
     dependencies:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
-      cborg: 6.2.1
+      cborg: 7.0.0
       viem: 2.58.8(typescript@7.0.2)(zod@4.6.7)
 
   '@filoz/synapse-core@0.11.0(typescript@7.0.2)(viem@2.57.20(typescript@7.0.2)(zod@4.6.7))':
@@ -5954,10 +5946,6 @@ snapshots:
 
   cborg@5.1.11: {}
 
-  cborg@6.1.2: {}
-
-  cborg@6.2.1: {}
-
   cborg@7.0.0: {}
 
   chai@6.3.0: {}
@@ -6254,9 +6242,9 @@ snapshots:
     dependencies:
       is-unicode-supported: 2.1.0
 
-  filecoin-encryption-envelope@0.1.1:
+  filecoin-encryption-envelope@0.1.2:
     dependencies:
-      cborg: 6.1.2
+      cborg: 7.0.0
       zod: 4.6.7
 
   fill-range@7.1.1:

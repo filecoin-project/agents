@@ -199,3 +199,6 @@ export async function fixture(name: string): Promise<Uint8Array> {
     )
   )
 }
+
+/** A signal that never aborts, for a test that calls a key resolver itself, as FEE would. */
+export const LIVE: AbortSignal = new AbortController().signal

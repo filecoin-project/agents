@@ -83,7 +83,6 @@ export async function openGrantWithKey(
 
   let opened: Awaited<ReturnType<typeof openDelivery>>
   try {
-    // Keysmith 0.2.0 leaves the key it unwrapped unzeroed when the commitment check after it fails. This package never sees that buffer.
     opened = await openDelivery(expected.sessionKey, bytes, { now })
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)

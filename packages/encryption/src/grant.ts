@@ -445,7 +445,6 @@ export async function issueGrant(input: IssueGrantInput): Promise<string> {
       commitment == null ? {} : { commitment }
     )
     try {
-      // Keysmith 0.2.0 derives the node key before the wallet signs, and leaves it unzeroed when the wallet refuses. This package never sees that buffer.
       const { chain, nodeKey } = await rootClaim(input.owner, {
         ...ref,
         chainId,

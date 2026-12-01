@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { KeysmithError } from '@filoz/keysmith'
 import type {
   KeyResolver,
   RandomAccessSource,
@@ -66,8 +67,8 @@ function rangeSource(bytes: Uint8Array, cut = 0) {
 /** A resolver that remembers the key it handed out. */
 function watched(resolver: KeyResolver) {
   const seen: { key?: Uint8Array } = {}
-  const resolve: KeyResolver = async (info) => {
-    seen.key = await resolver(info)
+  const resolve: KeyResolver = async (info, signal) => {
+    seen.key = await resolver(info, signal)
     return seen.key
   }
   return { resolve, seen }
@@ -91,7 +92,8 @@ describe('openArchive', () => {
     await fails(
       openArchive(bytes, () =>
         Promise.reject(
-          new Error(
+          new KeysmithError(
+            'format-1',
             'keysmith 0.1.0 (format 1) data is not supported: a piece with foc/ks labels'
           )
         )
@@ -389,6 +391,63 @@ describe('openArchive', () => {
     await reader.cancel()
     await pending
     assert.equal(state.cancelled, true)
+    archive.close()
+  })
+
+  /**
+   * A range source that, once `gating`, holds each range request until its
+   * gate is released, then serves a stream that stays open until it is read
+   * or cancelled.
+   */
+  function gatedSource(bytes: Uint8Array) {
+    const gates: { release: () => void; cancelled: boolean }[] = []
+    const control = { gating: false }
+    const source: RandomAccessSource = {
+      size: bytes.length,
+      async openRange(offset, length) {
+        const part = bytes.slice(offset, offset + length)
+        if (!control.gating) return new Blob([part]).stream()
+        const gate = { release: (): void => undefined, cancelled: false }
+        gates.push(gate)
+        await new Promise<void>((resolve) => {
+          gate.release = resolve
+        })
+        let sent = false
+        return new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (sent) return controller.close()
+              sent = true
+              controller.enqueue(part)
+            },
+            cancel() {
+              gate.cancelled = true
+            },
+          },
+          { highWaterMark: 0 }
+        )
+      },
+    }
+    return { source, gates, control }
+  }
+
+  test("cancelling one file's stream stops its range read and leaves another file's read running", async () => {
+    const { bytes } = await seal(TREE)
+    const { source, gates, control } = gatedSource(bytes)
+    const archive = await openArchive(source, ownerKeyResolver(OWNER))
+    control.gating = true
+    const big = archive.open(`${SECRET}/big.bin`).getReader()
+    const pendingBig = big.read().catch(() => undefined)
+    await until(() => gates.length === 1)
+    // Both range requests are open when the first file's stream is cancelled.
+    const small = readAll(archive, `${SECRET}/a.txt`)
+    await until(() => gates.length === 2)
+    await big.cancel()
+    await pendingBig
+    for (const gate of gates) gate.release()
+    assert.equal(text(await small), 'alpha')
+    await until(() => gates[0]?.cancelled === true)
+    assert.equal(gates[1]?.cancelled, false)
     archive.close()
   })
 
