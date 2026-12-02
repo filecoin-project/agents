@@ -85,7 +85,7 @@ export async function appFor(
  */
 export function accountScope(app: App): AccountScope {
   const credentials = resolveCredentials(app)
-  if (!credentials) throw notLoggedIn()
+  if (!credentials) throw notLoggedIn(app.network)
   return { chainId: app.chain.id.toString(), payer: credentials.rootAddress }
 }
 

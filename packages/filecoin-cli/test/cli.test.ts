@@ -146,17 +146,23 @@ test('doctor reports the platform folder when FILECOIN_CONFIG_DIR is unset', asy
   assert.ok(dir.value.startsWith(home), `${dir.value} is not under HOME`)
 })
 
-test('reads without a session ask the user to log in', async () => {
+test('reads without a session have the agent start a login', async () => {
   const { json } = await run(['ls'])
   assert.equal(code(json), 'auth_required')
   assert.deepEqual(json.next, [
     {
-      by: 'user',
-      command: 'filecoin login',
+      by: 'agent',
+      command: 'filecoin login --network calibration',
       description:
-        'Authorize a session key in the Filecoin Pay console, then retry',
+        'Start a login, then relay the approval link it returns to the user',
     },
   ])
+  // The step logs in on the network of the command that failed.
+  const mainnet = await run(['ls', '--network', 'mainnet'])
+  assert.deepEqual(
+    (mainnet.json.next as { command?: string }[]).map((step) => step.command),
+    ['filecoin login --network mainnet']
+  )
 })
 
 test('put needs a session', async () => {
@@ -262,8 +268,14 @@ test('a pending login is reported with the approval link', async () => {
   const ls = await run(['ls', '--network', network])
   assert.equal(code(ls.json), 'login_pending')
   assert.deepEqual(
-    (ls.json.next as { by: string }[]).map((step) => step.by),
-    ['user', 'agent']
+    (ls.json.next as { by: string; command?: string }[]).map((step) => [
+      step.by,
+      step.command,
+    ]),
+    [
+      ['user', undefined],
+      ['agent', 'filecoin login --network mainnet --check'],
+    ]
   )
 
   // The owner may have approved the key after login last checked, so logout
