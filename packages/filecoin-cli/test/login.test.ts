@@ -10,7 +10,11 @@ import {
   classifyScopes,
   targetBalance,
 } from '../src/auth/login.ts'
-import { loginCommand } from '../src/auth/session.ts'
+import {
+  afterUserAgrees,
+  loginCommand,
+  scopesMissing,
+} from '../src/auth/session.ts'
 
 const SIGNER = '0x2222222222222222222222222222222222222222' as Address
 
@@ -171,10 +175,64 @@ test('classifyScopes splits live and missing scopes', () => {
   })
 })
 
-test('loginCommand spells out fresh and scopes', () => {
-  assert.equal(loginCommand(), 'filecoin login')
+test('loginCommand spells out the network, fresh, and scopes', () => {
   assert.equal(
-    loginCommand({ fresh: true, scopes: ['createDataSet', 'addPieces'] }),
-    'filecoin login --fresh --scopes createDataSet --scopes addPieces'
+    loginCommand({ network: 'calibration' }),
+    'filecoin login --network calibration'
   )
+  assert.equal(
+    loginCommand({ network: 'mainnet', check: true }),
+    'filecoin login --network mainnet --check'
+  )
+  assert.equal(
+    loginCommand({
+      network: 'mainnet',
+      fresh: true,
+      scopes: ['createDataSet', 'addPieces'],
+    }),
+    'filecoin login --network mainnet --fresh --scopes createDataSet --scopes addPieces'
+  )
+})
+
+test('afterUserAgrees puts the command on an agent step', () => {
+  assert.deepEqual(afterUserAgrees('Decide', 'filecoin login --fresh'), [
+    { by: 'user', description: 'Decide' },
+    {
+      by: 'agent',
+      command: 'filecoin login --fresh',
+      description: 'Run after the user agrees',
+    },
+  ])
+})
+
+test('scopesMissing lets the agent replace a key that holds no scope', () => {
+  const command = 'filecoin login --fresh'
+  const expired = scopesMissing({ missing: ['addPieces'], held: [], command })
+  assert.equal(expired.code, 'session_expired')
+  assert.deepEqual(
+    expired.next?.map((step) => [step.by, step.command]),
+    [['agent', command]]
+  )
+
+  const partial = scopesMissing({
+    missing: ['schedulePieceRemovals'],
+    held: ['addPieces'],
+    command,
+  })
+  assert.deepEqual(
+    partial.next?.map((step) => [step.by, step.command]),
+    [
+      ['user', undefined],
+      ['agent', command],
+    ]
+  )
+  assert.match(String(partial.next?.[0]?.description), /addPieces/)
+
+  // `filecoin login` can't replace a key from FILECOIN_SESSION_KEY.
+  const env = scopesMissing({ missing: ['addPieces'], held: [] })
+  assert.deepEqual(
+    env.next?.map((step) => [step.by, step.command]),
+    [['user', undefined]]
+  )
+  assert.match(String(env.next?.[0]?.description), /FILECOIN_SESSION_KEY/)
 })

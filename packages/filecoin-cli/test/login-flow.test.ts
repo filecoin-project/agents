@@ -11,6 +11,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { sessionKeyRegistry } from '@filoz/synapse-core/abis'
 import { calibration } from '@filoz/synapse-core/chains'
 import { FwssPermissions } from '@filoz/synapse-core/session-key'
+import { isCliError } from 'clipact'
 import { assertContract, invoke } from 'clipact/testing'
 import {
   type Address,
@@ -24,7 +25,10 @@ import {
   multicall3Abi,
   numberToHex,
 } from 'viem'
-import type { ScopeId } from '../src/auth/scopes.ts'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { type CreateAppOptions, createApp } from '../src/app.ts'
+import { PUT_SCOPES, type ScopeId } from '../src/auth/scopes.ts'
+import { requireSession } from '../src/auth/session.ts'
 import { cli } from '../src/cli.ts'
 import type { StoredSession } from '../src/config.ts'
 import { openConfig, tempDir } from './helpers.ts'
@@ -222,7 +226,7 @@ test('bare login confirms a pending key with custom scopes', async () => {
   assert.equal(first.error?.code, 'login_pending')
   assert.deepEqual(
     first.next?.map((step) => step.command),
-    [undefined, 'filecoin login --check']
+    [undefined, 'filecoin login --network calibration --check']
   )
   const key = saved()
 
@@ -257,6 +261,10 @@ test('bare login while pending keeps the saved request', async () => {
 test('--check confirms a pending key and never makes one', async () => {
   const none = await login(['--check'])
   assert.equal(none.error?.code, 'auth_required')
+  assert.deepEqual(
+    none.next?.map((step) => [step.by, step.command]),
+    [['agent', 'filecoin login --network calibration']]
+  )
   assert.equal(config().get('sessions.calibration'), undefined)
 
   await login(CUSTOM)
@@ -281,11 +289,16 @@ test('more scopes on a pending key that was approved keep the approval', async (
   assert.equal(wider.error?.details?.state, 'approved')
   assert.equal(saved().address, key.address)
   assert.equal(saved().rootAddress, OWNER, 'the approval is saved')
+  // The user decides on the replacement, which the agent then runs.
   assert.deepEqual(
-    wider.next?.map((step) => step.command),
+    wider.next?.map((step) => [step.by, step.command]),
     [
-      'filecoin login --check',
-      'filecoin login --fresh --scopes schedulePieceRemovals',
+      ['agent', 'filecoin login --network calibration --check'],
+      ['user', undefined],
+      [
+        'agent',
+        'filecoin login --network calibration --fresh --scopes schedulePieceRemovals',
+      ],
     ]
   )
 })
@@ -297,6 +310,18 @@ test('more scopes on a key still pending need --fresh', async () => {
   assert.equal(wider.error?.code, 'session_conflict')
   assert.equal(wider.error?.details?.state, 'pending')
   assert.ok(wider.error?.details?.url)
+  assert.deepEqual(
+    wider.next?.map((step) => [step.by, step.command]),
+    [
+      ['user', undefined],
+      ['agent', 'filecoin login --network calibration --check'],
+      ['user', undefined],
+      [
+        'agent',
+        'filecoin login --network calibration --fresh --scopes schedulePieceRemovals',
+      ],
+    ]
+  )
   assert.equal(saved().address, key.address)
 })
 
@@ -335,6 +360,10 @@ test('an expired key is renewed with the same request', async () => {
 
   const check = await login(['--check'])
   assert.equal(check.error?.code, 'session_expired')
+  assert.deepEqual(
+    check.next?.map((step) => [step.by, step.command]),
+    [['agent', 'filecoin login --network calibration']]
+  )
   assert.equal(saved().address, key.address)
 
   const renewed = await login()
@@ -351,7 +380,85 @@ test('a key approved with fewer scopes is permission_denied', async () => {
   approve(key.address, ['addPieces'])
   const result = await login()
   assert.equal(result.error?.code, 'permission_denied')
+  // The key still holds addPieces, so the user decides whether to replace it.
+  assert.deepEqual(
+    result.next?.map((step) => [step.by, step.command]),
+    [
+      ['user', undefined],
+      ['agent', 'filecoin login --network calibration --fresh'],
+    ]
+  )
   assert.equal(saved().address, key.address)
   assert.equal((await login()).error?.code, 'permission_denied')
   assert.equal(saved().address, key.address)
+})
+
+/**
+ * The `[by, command]` pairs of the `session_expired` that `requireSession`
+ * returns for a put.
+ */
+async function putSteps(options: Partial<CreateAppOptions> = {}) {
+  const app = createApp({
+    config: config(),
+    dir: await tempDir(),
+    rpcUrl: env.FILECOIN_RPC_URL,
+    ...options,
+  })
+  try {
+    await requireSession(app, PUT_SCOPES)
+  } catch (error) {
+    assert.ok(isCliError(error))
+    assert.equal(error.code, 'session_expired')
+    return error.next?.map((step) => [step.by, step.command])
+  }
+  assert.fail('requireSession accepted the key')
+}
+
+test("an expired key with a scope it never requested is the user's to replace", async () => {
+  await login(CUSTOM)
+  const key = saved()
+  approve(key.address, ['createDataSet', 'addPieces'], EARLIER)
+  config().set('sessions.calibration', { ...key, rootAddress: OWNER })
+  const fresh = 'filecoin login --network calibration --fresh'
+  assert.deepEqual(await putSteps(), [['agent', fresh]])
+
+  // The owner also granted a scope the saved request doesn't name.
+  approve(key.address, ['schedulePieceRemovals'])
+  assert.deepEqual(await putSteps(), [
+    ['user', undefined],
+    ['agent', fresh],
+  ])
+  const check = await login(['--check'])
+  assert.equal(check.error?.code, 'session_expired')
+  assert.deepEqual(
+    check.next?.map((step) => [step.by, step.command]),
+    [
+      ['user', undefined],
+      ['agent', 'filecoin login --network calibration'],
+    ]
+  )
+})
+
+test("a key the owner approved for other scopes is the user's to replace", async () => {
+  await login()
+  const key = saved()
+  approve(key.address, ['terminateService'])
+  const result = await login()
+  assert.equal(result.error?.code, 'permission_denied')
+  assert.deepEqual(
+    result.next?.map((step) => [step.by, step.command]),
+    [
+      ['user', undefined],
+      ['agent', 'filecoin login --network calibration --fresh'],
+    ]
+  )
+})
+
+test('an expired key from the environment gets no login step', async () => {
+  const privateKey = generatePrivateKey()
+  approve(privateKeyToAccount(privateKey).address, PUT_SCOPES, EARLIER)
+  assert.deepEqual(
+    await putSteps({ sessionKey: privateKey, rootAddress: OWNER }),
+    [['user', undefined]]
+  )
 })

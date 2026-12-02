@@ -1,4 +1,4 @@
-import { CliError, defineHandler } from 'clipact'
+import { CliError, defineHandler, type Next } from 'clipact'
 import { type Address, getAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { getBlockNumber } from 'viem/actions'
@@ -11,9 +11,14 @@ import {
   waitForAuthorization,
 } from '../auth/login.ts'
 import { openBrowser } from '../auth/open-browser.ts'
-import { DEFAULT_KEY_NAME } from '../auth/scope-ids.ts'
+import { DEFAULT_KEY_NAME, SCOPE_IDS } from '../auth/scope-ids.ts'
 import { DEFAULT_SCOPES, isScopeId, type ScopeId } from '../auth/scopes.ts'
-import { loginCommand, loginPending, notLoggedIn } from '../auth/session.ts'
+import {
+  afterUserAgrees,
+  loginCommand,
+  loginPending,
+  notLoggedIn,
+} from '../auth/session.ts'
 import { login } from '../commands/login.ts'
 import { type StoredSession, saveSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
@@ -64,28 +69,63 @@ function saveApproval(
 }
 
 /**
+ * Every scope a session key holds on chain, requested or not. The owner can
+ * change the request in the console, so a key can hold a scope its saved
+ * request doesn't name.
+ */
+async function heldScopes(
+  app: App,
+  root: Address,
+  signer: Address
+): Promise<ScopeId[]> {
+  const { granted } = await readScopes({
+    client: app.client,
+    root,
+    signer,
+    scopes: SCOPE_IDS,
+  })
+  return granted
+}
+
+/**
+ * `next` steps that replace the saved key with `command`. The agent runs it
+ * when the key holds no scope. A key that holds one keeps working, so the user
+ * decides whether to give it up.
+ */
+function replaceSteps(
+  held: readonly ScopeId[],
+  command: string,
+  description: string
+): Next[] {
+  if (held.length === 0) return [{ by: 'agent', command, description }]
+  return afterUserAgrees(
+    `Decide whether to replace the saved session key, which still holds ${held.join(', ')}, with a new one the wallet owner approves`,
+    command
+  )
+}
+
+/**
  * Save an approved session. Returns the result when every requested scope
  * was granted; throws `permission_denied` with the missing scopes when some
  * were not.
  */
-function finishLogin(
+async function finishLogin(
   app: App,
   session: StoredSession,
   grants: ScopeGrants & { root: Address }
-): LoginResult {
+): Promise<LoginResult> {
   saveApproval(app, session, grants)
   if (grants.missing.length > 0) {
+    const held = await heldScopes(app, grants.root, getAddress(session.address))
     throw new CliError({
       code: ErrorCodes.permissionDenied,
       message: `The wallet owner did not grant: ${grants.missing.join(', ')}.`,
       details: { missing: grants.missing },
-      next: [
-        {
-          by: 'user',
-          command: 'filecoin login --fresh',
-          description: 'Start a new login and approve every requested scope',
-        },
-      ],
+      next: replaceSteps(
+        held,
+        loginCommand({ network: app.network, fresh: true }),
+        'Start a new login and approve every requested scope'
+      ),
     })
   }
   return {
@@ -102,7 +142,7 @@ function finishLogin(
 /**
  * Error returned when `--scopes` asks for more than a saved key that is
  * pending or still valid. Replacing it would discard an approval the owner
- * may have signed, so that takes `--fresh`.
+ * may have signed, so that takes `--fresh`, and the user decides.
  */
 function sessionConflict(
   app: App,
@@ -132,32 +172,36 @@ function sessionConflict(
         : []),
       {
         by: 'agent',
-        command: 'filecoin login --check',
+        command: loginCommand({ network: app.network, check: true }),
         description: 'Keep the saved key and its scopes',
       },
-      {
-        by: 'user',
-        command: loginCommand({ fresh: true, scopes: requested }),
-        description:
-          'Replace the saved key; the wallet owner approves the new one',
-      },
+      ...afterUserAgrees(
+        `Decide whether to replace the saved ${state} key with a new one the wallet owner approves`,
+        loginCommand({ network: app.network, fresh: true, scopes: requested })
+      ),
     ],
   })
 }
 
-/** Error returned by `--check` when the saved key has expired. */
-function sessionExpired(scopes: readonly ScopeId[]): CliError {
+/**
+ * Error returned by `--check` when the saved key has expired for every scope
+ * it requested. `filecoin login` then replaces it, so the user decides first
+ * when the key still holds a scope it didn't request.
+ */
+function sessionExpired(
+  app: App,
+  scopes: readonly ScopeId[],
+  held: readonly ScopeId[]
+): CliError {
   return new CliError({
     code: ErrorCodes.sessionExpired,
     message: `The saved session key expired for: ${scopes.join(', ')}.`,
     details: { missing: scopes },
-    next: [
-      {
-        by: 'user',
-        command: 'filecoin login',
-        description: 'Authorize a new session key with the same scopes',
-      },
-    ],
+    next: replaceSteps(
+      held,
+      loginCommand({ network: app.network }),
+      'Authorize a new session key with the same scopes'
+    ),
   })
 }
 
@@ -245,7 +289,7 @@ export default defineHandler(login, async (ctx) => {
         grants.missing.length === 0 ||
         (input.scopes == null && grants.granted.length > 0)
       ) {
-        return ctx.ok(finishLogin(app, current, { root, ...grants }))
+        return ctx.ok(await finishLogin(app, current, { root, ...grants }))
       }
       if (input.scopes != null) {
         const held = await readScopes({
@@ -258,12 +302,14 @@ export default defineHandler(login, async (ctx) => {
           throw sessionConflict(app, current, scopes)
         }
       }
-      if (input.check) throw sessionExpired(scopes)
+      if (input.check) {
+        throw sessionExpired(app, scopes, await heldScopes(app, root, signer))
+      }
     }
   }
 
   if (!session) {
-    if (input.check) throw notLoggedIn()
+    if (input.check) throw notLoggedIn(app.network)
     const privateKey = generatePrivateKey()
     const fromBlock = await getBlockNumber(app.client, { cacheTime: 0 })
     session = {
@@ -294,8 +340,8 @@ export default defineHandler(login, async (ctx) => {
 
   if (!wait) {
     const state = await checkAuthorization(check)
-    if (state.status === 'pending') throw loginPending(url)
-    return ctx.ok(finishLogin(app, pending, state))
+    if (state.status === 'pending') throw loginPending(app.network, url)
+    return ctx.ok(await finishLogin(app, pending, state))
   }
 
   ctx.log(`Approve the session key in your browser:\n  ${url}`)
@@ -306,6 +352,6 @@ export default defineHandler(login, async (ctx) => {
     timeoutMs: input.timeout * 1000,
     signal: ctx.signal,
   })
-  if (state.status === 'pending') throw loginPending(url)
-  return ctx.ok(finishLogin(app, pending, state))
+  if (state.status === 'pending') throw loginPending(app.network, url)
+  return ctx.ok(await finishLogin(app, pending, state))
 })
