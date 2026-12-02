@@ -35,3 +35,5 @@ minimumReleaseAgeExclude:
   - "@filoz/synapse-react@0.6.0"
   - "@filoz/synapse-sdk@3.0.0"
   - "@hugomrdias/commp-wasm@0.1.4"
+  - "@filoz/keysmith@0.2.1"
+  - filecoin-encryption-envelope@0.1.2

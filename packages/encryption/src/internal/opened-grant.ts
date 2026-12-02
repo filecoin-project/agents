@@ -7,7 +7,7 @@
 
 import { type Grant, openDelivery, type VerifiedClaim } from '@filoz/keysmith'
 import type { Address } from 'viem'
-import { GrantError } from '../errors.ts'
+import { errorCode, GrantError } from '../errors.ts'
 import type { GrantExpectations, GrantInfo } from '../grant.ts'
 import { checkAddress } from '../group-key.ts'
 import { sameAddress } from './bytes.ts'
@@ -83,13 +83,13 @@ export async function openGrantWithKey(
 
   let opened: Awaited<ReturnType<typeof openDelivery>>
   try {
-    // Keysmith 0.2.0 leaves the key it unwrapped unzeroed when the commitment check after it fails. This package never sees that buffer.
     opened = await openDelivery(expected.sessionKey, bytes, { now })
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
+    // Keysmith's code, never its message, which may hold a refused value.
     throw new GrantError(
       'does-not-verify',
-      `The Grant does not verify (${reason}); copy it again from the console.`
+      `The Grant does not verify (${errorCode(error)}); copy it again from the console.`,
+      { cause: error }
     )
   }
   try {

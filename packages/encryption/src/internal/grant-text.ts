@@ -122,7 +122,9 @@ export function sessionAccount(
 
 /**
  * A chain id as Keysmith signs and reads it: a whole number from 1 to
- * `Number.MAX_SAFE_INTEGER`, since it writes a CBOR number.
+ * `Number.MAX_SAFE_INTEGER`, since it writes a CBOR number. Keysmith 0.2.1
+ * refuses a larger one too, as `malformed`; this check gives the coded error
+ * and refuses before any wallet prompt.
  *
  * @internal
  * @param value - The chain id as given.

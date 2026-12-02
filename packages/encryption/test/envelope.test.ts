@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { deriveGroupKey } from '@filoz/keysmith'
+import { deriveGroupKey, KeysmithError } from '@filoz/keysmith'
 import * as fee from 'filecoin-encryption-envelope'
 import { emitInnerCar, planInnerCar, unpackInnerCar } from '../src/car/index.ts'
 import {
@@ -25,7 +25,11 @@ import {
   NotOwnerError,
 } from '../src/errors.ts'
 import { checkGroup } from '../src/group-key.ts'
-import { grantForWrite, openSessionGrants } from '../src/keys.ts'
+import {
+  grantForWrite,
+  grantKeyResolver,
+  openSessionGrants,
+} from '../src/keys.ts'
 import {
   CALIBRATION_CHAIN_ID,
   FAR_FUTURE,
@@ -39,6 +43,7 @@ import {
 import {
   collect,
   hasBytes,
+  LIVE,
   memoryInput,
   memorySink,
   randomBytes,
@@ -208,6 +213,146 @@ describe('encrypt and decrypt', () => {
     assert.equal(signatures, 0)
   })
 
+  test('a cancelled decryption asks the owner wallet for no signature', async () => {
+    const { bytes, labels } = await seal(owner)
+    let signatures = 0
+    const counting = {
+      address: OWNER.address,
+      signTypedData: (args: Parameters<typeof OWNER.signTypedData>[0]) => {
+        signatures++
+        return OWNER.signTypedData(args)
+      },
+    }
+    const cancelled = new AbortController()
+    cancelled.abort()
+    await assert.rejects(
+      async () =>
+        ownerKeyResolver(counting)(
+          { appMetadata: labels } as never,
+          cancelled.signal
+        ),
+      { name: 'AbortError' }
+    )
+    await assert.rejects(
+      decryptToSink(streamOf(bytes), ownerKeyResolver(counting), memorySink(), {
+        signal: cancelled.signal,
+      }),
+      { name: 'DecryptError', code: 'decrypt-failed' }
+    )
+    assert.equal(signatures, 0)
+  })
+
+  test('a cancel after FEE has decrypted the last chunk still fails decryptToSink, and writes nothing more', async () => {
+    const { bytes } = await seal(owner)
+    const cancelled = new AbortController()
+    const memory = memorySink()
+    let writes = 0
+    const sink = {
+      begin: (tree: Parameters<typeof memory.begin>[0]) => {
+        memory.begin(tree)
+        // A small upload is one chunk: FEE has verified it by now.
+        cancelled.abort()
+      },
+      write: (path: string, offset: number, chunk: Uint8Array) => {
+        writes++
+        memory.write(path, offset, chunk)
+      },
+    }
+    await assert.rejects(
+      decryptToSink(streamOf(bytes), ownerKeyResolver(OWNER), sink, {
+        signal: cancelled.signal,
+      }),
+      { name: 'DecryptError', code: 'decrypt-failed' }
+    )
+    assert.equal(writes, 0)
+  })
+
+  test('a resolver can be called without a signal, as for a range read', async () => {
+    const { labels } = await seal(owner)
+    const held = await session()
+    const info = { appMetadata: labels } as never
+    // A one-argument call is the point: it must typecheck, as the README describes.
+    const keys = [
+      await ownerKeyResolver(OWNER)(info),
+      await credentialKeyResolver(owner)(info),
+      await credentialKeyResolver(held)(info),
+    ]
+    for (const key of keys) {
+      assert.equal(key.length, 32)
+      key.fill(0)
+    }
+  })
+
+  test('a cancel while the wallet signs stops the second signature and returns no key', async () => {
+    const { labels } = await seal(owner)
+    const cancelled = new AbortController()
+    let signatures = 0
+    const slow = {
+      address: OWNER.address,
+      signTypedData: async (
+        args: Parameters<typeof OWNER.signTypedData>[0]
+      ) => {
+        signatures++
+        cancelled.abort()
+        return await OWNER.signTypedData(args)
+      },
+    }
+    await assert.rejects(
+      async () =>
+        ownerKeyResolver(slow)(
+          { appMetadata: labels } as never,
+          cancelled.signal
+        ),
+      { name: 'AbortError' }
+    )
+    assert.equal(signatures, 1)
+  })
+
+  test('a cancel while the Grants are fetched or opened returns no key', async () => {
+    const { labels } = await seal(owner)
+    const held = await session()
+    if (!('session' in held)) throw new Error('unreachable')
+    const early = new AbortController()
+    early.abort()
+    let fetched = false
+    await assert.rejects(
+      async () =>
+        grantKeyResolver(() => {
+          fetched = true
+          return Promise.resolve(held.session)
+        })({ appMetadata: labels } as never, early.signal),
+      { name: 'AbortError' }
+    )
+    assert.equal(fetched, false, 'a cancelled stream fetches no session')
+    const late = new AbortController()
+    await assert.rejects(
+      async () =>
+        grantKeyResolver(() => {
+          late.abort()
+          return Promise.resolve(held.session)
+        })({ appMetadata: labels } as never, late.signal),
+      { name: 'AbortError' }
+    )
+    const opening = new AbortController()
+    const pending = grantKeyResolver(held.session)(
+      { appMetadata: labels } as never,
+      opening.signal
+    )
+    opening.abort()
+    await assert.rejects(async () => pending, { name: 'AbortError' })
+    // A Grant refused after the cancel is the cancel, and the Grants after it go unopened and unreported.
+    const refused = new AbortController()
+    const reported: string[] = []
+    const failing = grantKeyResolver({
+      ...held.session,
+      grants: ['fgr1_', ...held.session.grants],
+      onIgnored: (error) => reported.push(error.code),
+    })({ appMetadata: labels } as never, refused.signal)
+    refused.abort()
+    await assert.rejects(async () => failing, { name: 'AbortError' })
+    assert.deepEqual(reported, [])
+  })
+
   test('another wallet gets a message naming the owner and the group key', async () => {
     const { bytes } = await seal(owner)
     await fails(open(bytes, { owner: STRANGER }), 'not-owner')
@@ -319,14 +464,21 @@ describe('encrypt and decrypt', () => {
   test("an owner-mode resolver reads an upload with no foc/own as the wallet's, as session mode does", async () => {
     const { labels } = await seal(owner)
     const { 'foc/own': _owner, ...unnamed } = labels
-    const named = await ownerKeyResolver(OWNER)({
-      appMetadata: labels,
-    } as never)
-    const key = await ownerKeyResolver(OWNER)({ appMetadata: unnamed } as never)
+    const named = await ownerKeyResolver(OWNER)(
+      { appMetadata: labels } as never,
+      LIVE
+    )
+    const key = await ownerKeyResolver(OWNER)(
+      { appMetadata: unnamed } as never,
+      LIVE
+    )
     assert.deepEqual(key, named)
     await assert.rejects(
       async () =>
-        ownerKeyResolver(() => undefined)({ appMetadata: unnamed } as never),
+        ownerKeyResolver(() => undefined)(
+          { appMetadata: unnamed } as never,
+          LIVE
+        ),
       { code: 'no-credentials', message: /an unnamed owner/ }
     )
   })
@@ -348,8 +500,8 @@ describe('encrypt and decrypt', () => {
   test('zeroes the key once the last plaintext byte is read, without another read', async () => {
     const { bytes, plan } = await seal(owner)
     let key: Uint8Array = new Uint8Array(0)
-    const reader = decrypt(streamOf(bytes), async (info) => {
-      const resolved = await ownerKeyResolver(OWNER)(info)
+    const reader = decrypt(streamOf(bytes), async (info, signal) => {
+      const resolved = await ownerKeyResolver(OWNER)(info, signal)
       key = resolved
       return resolved
     }).getReader()
@@ -451,7 +603,7 @@ describe('encrypt and decrypt', () => {
         Promise.reject(new Error(`User rejected: ${SECRET}`)),
     }
     await assert.rejects(
-      async () => ownerKeyResolver(refusing as never)(info as never),
+      async () => ownerKeyResolver(refusing as never)(info as never, LIVE),
       (error: unknown) =>
         error instanceof DecryptError &&
         error.code === 'decrypt-failed' &&
@@ -551,6 +703,87 @@ describe('encrypt and decrypt', () => {
     assert.equal(toDecryptError(crypto).cause, crypto)
   })
 
+  /** A FEE envelope of `size` zero bytes under a fixed key, with or without a declared length. */
+  async function rawEnvelope(contentLength: number | undefined, size: number) {
+    const cek = new Uint8Array(32).fill(7)
+    const pair = fee.encrypt({
+      cek,
+      contentType: 'application/vnd.ipld.car',
+      appMetadata: {},
+      ...(contentLength != null && { contentLength }),
+    })
+    const writer = pair.writable.getWriter()
+    const parts: Uint8Array[] = []
+    const reader = pair.readable.getReader()
+    if (contentLength == null) {
+      void writer.write(new Uint8Array(size)).then(() => writer.close())
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        parts.push(value)
+      }
+    } else {
+      // Only the header: the declared length is never written.
+      void writer.write(new Uint8Array(size)).catch(() => undefined)
+      parts.push((await reader.read()).value as Uint8Array)
+      void reader.cancel().catch(() => undefined)
+    }
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+    let at = 0
+    for (const part of parts) {
+      bytes.set(part, at)
+      at += part.length
+    }
+    return { bytes, cek }
+  }
+
+  test('an envelope past the 64 GiB limit is wrong-key-or-modified, and a cut one with no declared length is truncated', async () => {
+    // Declare 8 GiB, a CBOR uint64, then patch it in place to the largest length whose ciphertext fits 64 GiB without the header.
+    const { bytes, cek } = await rawEnvelope(2 ** 33, 10)
+    const declared = [0x1b, 0, 0, 0, 2, 0, 0, 0, 0]
+    const at = bytes.findIndex((_, i) =>
+      declared.every((b, j) => bytes[i + j] === b)
+    )
+    assert.ok(at > 0)
+    const { MAX_ENCODED_OBJECT_SIZE: limit, DEFAULT_CHUNK_SIZE: chunk } =
+      fee.constants
+    const fits = (n: number) => {
+      try {
+        return fee.ciphertextLengthForPlaintext(n, chunk) <= limit
+      } catch {
+        return false
+      }
+    }
+    let over = 0
+    for (let step = 2 ** 36; step >= 1; step /= 2)
+      if (fits(over + step)) over += step
+    const length = new Uint8Array(8)
+    new DataView(length.buffer).setBigUint64(0, BigInt(over))
+    bytes.set(length, at + 1)
+    await assert.rejects(collect(decrypt(streamOf(bytes), () => cek)), {
+      code: 'wrong-key-or-modified',
+    })
+
+    const open = await rawEnvelope(undefined, 1000)
+    await assert.rejects(
+      collect(decrypt(streamOf(open.bytes.subarray(0, -1010)), () => open.cek)),
+      { code: 'truncated' }
+    )
+  })
+
+  test('a cut envelope that declares no length is truncated, and only excess bytes are longer than the header', () => {
+    // FEE's base class, as its chunk layout throws for a final chunk too short to hold a tag when no plaintext_length is declared.
+    const layout = new fee.errors.InvalidCiphertextLengthError('layout')
+    assert.equal(toDecryptError(layout).code, 'truncated')
+    assert.equal(
+      toDecryptError(new fee.errors.TruncatedCiphertextError('cut')).code,
+      'truncated'
+    )
+    const excess = toDecryptError(new fee.errors.ExcessCiphertextError('more'))
+    assert.equal(excess.code, 'wrong-key-or-modified')
+    assert.match(excess.message, /longer than its header declares/)
+  })
+
   test('owner mode refuses a wallet address viem would refuse, before it signs, naming no value', async () => {
     const { input, source } = memoryInput(TREE)
     const plan = await planInnerCar(input, source)
@@ -635,6 +868,17 @@ describe('encrypt and decrypt', () => {
       assert.equal(errorCode({ code }), 'unknown error')
     for (const name of ['AbortError', 'Error', 'InvalidAddressError'])
       assert.equal(errorCode({ name }), name)
+    // A Keysmith error names its code, never its message or refused value.
+    assert.equal(
+      errorCode(
+        new KeysmithError('commitment-mismatch', SECRET, { value: SECRET })
+      ),
+      'KeysmithError (commitment-mismatch)'
+    )
+    assert.equal(
+      errorCode(new KeysmithError(SECRET as never, 'x')),
+      'KeysmithError'
+    )
     // An Access key, or another secret that fits a word's alphabet, is not a code.
     const key = `fak1_${'A'.repeat(43)}`
     for (const value of [key, key.toUpperCase(), 'fak1_AQID', 'A'.repeat(64)])
@@ -643,7 +887,8 @@ describe('encrypt and decrypt', () => {
 
   test('format-1 and bad-group messages repeat nothing a resolver or caller wrote', () => {
     const wrapped = new fee.errors.KeyResolutionError('resolver failed', {
-      cause: new Error(
+      cause: new KeysmithError(
+        'format-1',
         `keysmith 0.1.0 (format 1) data is not supported: ${SECRET}`
       ),
     })
@@ -653,7 +898,8 @@ describe('encrypt and decrypt', () => {
     assert.match(error.message, /format 1/)
     const subject = toDecryptError(
       new fee.errors.KeyResolutionError('resolver failed', {
-        cause: new Error(
+        cause: new KeysmithError(
+          'format-1',
           'keysmith 0.1.0 (format 1) data is not supported: a payroll with v 1'
         ),
       })

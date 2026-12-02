@@ -150,7 +150,8 @@ describe('openGrant', () => {
     await refuses(
       tampered,
       'does-not-verify',
-      /does not verify .*copy it again/
+      // Keysmith's code, never its message.
+      /^The Grant does not verify \(KeysmithError \([a-z-]+\)\); copy it again/
     )
   })
 

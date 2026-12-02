@@ -29,7 +29,7 @@ import {
   pieceMetadata,
   writeTarget,
 } from '@filoz/keysmith'
-import type { KeyResolver } from 'filecoin-encryption-envelope'
+import type { EnvelopeInfo } from 'filecoin-encryption-envelope'
 import type { Address, Hex } from 'viem'
 import {
   DecryptError,
@@ -88,14 +88,30 @@ export type Credentials =
   | { session: SessionCredentials }
 
 /**
+ * The key resolver this package's factories return. It is a FEE
+ * `KeyResolver`, and a caller can also call it without a signal, as for a
+ * range read with FEE's `decryptRange`. FEE 0.1.2 requires the signal in its
+ * own type.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
+ */
+export type PieceKeyResolver = (
+  info: EnvelopeInfo,
+  signal?: AbortSignal
+) => Promise<Uint8Array>
+
+/**
  * Open every Grant a session holds. A Grant that fails a check is skipped and
  * reported to `onIgnored`, unless none opens.
  *
  * @internal
+ * @param session - The session's credentials.
+ * @param signal - Once it aborts, no further Grant is opened or reported, and the call throws its reason.
  * @throws {GrantError} `no-grant`, or the reasons every Grant was refused.
  */
 export async function openSessionGrants(
-  session: SessionCredentials
+  session: SessionCredentials,
+  signal?: AbortSignal
 ): Promise<OpenedGrant[]> {
   const texts =
     typeof session.grants === 'string'
@@ -115,6 +131,10 @@ export async function openSessionGrants(
   const opened: OpenedGrant[] = []
   const ignored: GrantError[] = []
   for (const text of texts) {
+    if (signal?.aborted === true) {
+      wipe(opened)
+      throw signal.reason
+    }
     try {
       opened.push(await openGrantWithKey(text, expected))
     } catch (error) {
@@ -124,6 +144,10 @@ export async function openSessionGrants(
       }
       ignored.push(error)
     }
+  }
+  if (signal?.aborted === true) {
+    wipe(opened)
+    throw signal.reason
   }
   const [first] = ignored
   if (opened.length === 0 && first != null) {
@@ -423,22 +447,29 @@ function pieceKeyFor(
  * getter that returns undefined fails with a {@link NotOwnerError} that names
  * the envelope's owner and group key.
  *
- * The function it returns hands the envelope's piece key to its caller.
- * `decrypt` and `decryptToSink` zero that key when their stream ends. A
- * caller that calls the function itself owns the key and must zero it. For a
- * range read, call it with the info from FEE's `parse`, pass the key to FEE's
- * `decryptRange`, and zero it in a `finally` once that call settles: FEE
- * imports the key before `decryptRange` resolves.
+ * The function it returns hands the envelope's piece key to its caller,
+ * which owns it: FEE never zeroes a resolver's key, even one it discards
+ * after a cancel. `decrypt`, `decryptToSink`, and `openArchive` zero it. A
+ * caller that calls the function itself must zero it. For a range read, call
+ * it with the info from FEE's `parse`, pass the key to FEE's `decryptRange`,
+ * and zero it in a `finally` once that call settles: FEE imports the key
+ * before `decryptRange` resolves. Once FEE's signal aborts, the function
+ * asks the wallet for no further signature and returns no key: it throws the
+ * signal's reason.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *
  * @param signer - The owner wallet, or a getter for it.
  * @see https://github.com/filecoin-project/filecoin-pin/blob/feat/encryption-v2/src/common/group-key.ts
  */
 export function ownerKeyResolver(
   signer: OwnerSigner | (() => OwnerSigner | undefined)
-): KeyResolver {
-  return async ({ appMetadata }) => {
+): PieceKeyResolver {
+  return async ({ appMetadata }, signal) => {
     const labels = readLabels(appMetadata)
     const { groupKeyId } = labels
+    // A cancelled stream asks for no wallet and no signature.
+    signal?.throwIfAborted()
     const wallet = typeof signer === 'function' ? signer() : signer
     // Before a not-owner message could repeat it: a private key pasted for the address must not land there.
     if (wallet != null) checkAddress(wallet.address, 'owner')
@@ -457,19 +488,32 @@ export function ownerKeyResolver(
           : `the owner wallet in use is ${wallet.address.toLowerCase()}`
       )
     }
+    // Keysmith signs twice to check that the wallet is deterministic: a cancel after the first signature stops the second.
+    const signing: OwnerSigner =
+      signal == null
+        ? wallet
+        : {
+            address: wallet.address,
+            signTypedData: async (args) => {
+              signal.throwIfAborted()
+              return await wallet.signTypedData(args)
+            },
+          }
     let groupKey: Uint8Array
     try {
-      ;({ groupKey } = await deriveGroupKey(wallet, {
+      ;({ groupKey } = await deriveGroupKey(signing, {
         owner: wallet.address,
         groupKeyId,
       }))
     } catch (error) {
-      throw resolverError(error)
+      throw signal?.aborted === true ? signal.reason : resolverError(error)
     }
     try {
+      // FEE drops a key that arrives after a cancel without zeroing it, so none is returned.
+      signal?.throwIfAborted()
       return keyForEnvelope(groupKey, appMetadata)
     } catch (error) {
-      throw resolverError(error)
+      throw signal?.aborted === true ? signal.reason : resolverError(error)
     } finally {
       groupKey.fill(0)
     }
@@ -503,12 +547,17 @@ function resolverError(error: unknown): EncryptionError {
  * owner or group key fails with a {@link NotOwnerError} naming both; one
  * outside every held group fails with a {@link GrantError}.
  *
- * The function it returns hands the envelope's piece key to its caller.
- * `decrypt` and `decryptToSink` zero that key when their stream ends. A
- * caller that calls the function itself owns the key and must zero it. For a
- * range read, call it with the info from FEE's `parse`, pass the key to FEE's
- * `decryptRange`, and zero it in a `finally` once that call settles: FEE
- * imports the key before `decryptRange` resolves.
+ * The function it returns hands the envelope's piece key to its caller,
+ * which owns it: FEE never zeroes a resolver's key, even one it discards
+ * after a cancel. `decrypt`, `decryptToSink`, and `openArchive` zero it. A
+ * caller that calls the function itself must zero it. For a range read, call
+ * it with the info from FEE's `parse`, pass the key to FEE's `decryptRange`,
+ * and zero it in a `finally` once that call settles: FEE imports the key
+ * before `decryptRange` resolves. Once FEE's signal aborts, the function
+ * fetches no session, opens no further Grant, and returns no key: it throws
+ * the signal's reason.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *
  * @param session - The session's credentials, or a getter for them.
  * @see https://github.com/filecoin-project/filecoin-pin/blob/feat/encryption-v2/src/common/group-key-grant.ts
@@ -517,17 +566,28 @@ export function grantKeyResolver(
   session:
     | SessionCredentials
     | (() => SessionCredentials | Promise<SessionCredentials>)
-): KeyResolver {
-  return async ({ appMetadata }) => {
+): PieceKeyResolver {
+  return async ({ appMetadata }, signal) => {
     // Refuses anything but a format 2 Keysmith envelope before a Grant is opened.
     readLabels(appMetadata)
-    const held = typeof session === 'function' ? await session() : session
-    const grants = await openSessionGrants(held)
+    // A cancelled stream fetches no session and opens no Grant.
+    signal?.throwIfAborted()
+    let held: SessionCredentials
+    let grants: OpenedGrant[]
     try {
+      held = typeof session === 'function' ? await session() : session
+      grants = await openSessionGrants(held, signal)
+    } catch (error) {
+      // A session or Grant that fails after the cancel is the cancel.
+      throw signal?.aborted === true ? signal.reason : error
+    }
+    try {
+      // FEE drops a key that arrives after a cancel without zeroing it, so none is returned.
+      signal?.throwIfAborted()
       const picked = grantForPiece(grants, appMetadata, held)
       return keyForEnvelope(picked.key, appMetadata, picked.grant)
     } catch (error) {
-      throw resolverError(error)
+      throw signal?.aborted === true ? signal.reason : resolverError(error)
     } finally {
       wipe(grants)
     }
@@ -540,18 +600,23 @@ export function grantKeyResolver(
  * {@link NotOwnerError} naming its owner and group key. Nothing is signed or
  * opened until an envelope needs a key.
  *
- * The function it returns hands the envelope's piece key to its caller.
- * `decrypt` and `decryptToSink` zero that key when their stream ends. A
- * caller that calls the function itself owns the key and must zero it. For a
- * range read, call it with the info from FEE's `parse`, pass the key to FEE's
- * `decryptRange`, and zero it in a `finally` once that call settles: FEE
- * imports the key before `decryptRange` resolves.
+ * The function it returns hands the envelope's piece key to its caller,
+ * which owns it: FEE never zeroes a resolver's key, even one it discards
+ * after a cancel. `decrypt`, `decryptToSink`, and `openArchive` zero it. A
+ * caller that calls the function itself must zero it. For a range read, call
+ * it with the info from FEE's `parse`, pass the key to FEE's `decryptRange`,
+ * and zero it in a `finally` once that call settles: FEE imports the key
+ * before `decryptRange` resolves. Once FEE's signal aborts, the function
+ * asks the wallet for no further signature, opens no further Grant, and
+ * returns no key: it throws the signal's reason.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *
  * @param credentials - The client's credentials, if any.
  */
 export function credentialKeyResolver(
   credentials: Credentials | undefined
-): KeyResolver {
+): PieceKeyResolver {
   if (credentials == null) return ownerKeyResolver(() => undefined)
   if ('owner' in credentials) return ownerKeyResolver(credentials.owner)
   return grantKeyResolver(credentials.session)

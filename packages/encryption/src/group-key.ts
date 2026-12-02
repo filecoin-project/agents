@@ -17,6 +17,7 @@
 import {
   groupPath,
   COMMITMENT_KEY as KEYSMITH_COMMITMENT_KEY,
+  KeysmithError,
   dataSetMetadata as keysmithDataSetMetadata,
   type TypedDataSigner,
 } from '@filoz/keysmith'
@@ -110,23 +111,23 @@ export function dataSetVisibility(
   return isEncryptedDataSet(metadata) ? 'public encrypted' : 'public'
 }
 
+/** Keysmith's rules for a group path, as this package states them: the message names no part of the group. */
+const BAD_GROUP =
+  'Invalid group: a group path is names joined by "/", each non-empty, without leading or trailing whitespace, and well-formed Unicode'
+
 /**
  * A group path in Keysmith's canonical form (`a/b`), checked before any
  * signature or upload.
  *
  * @param group - A group path as the user typed it.
- * @throws {EncryptionError} `bad-group`, with Keysmith's rule and not the group.
+ * @throws {EncryptionError} `bad-group`, with Keysmith's rules and not the group.
  */
 export function checkGroup(group: string): string {
   try {
     return groupPath(group)
-  } catch (error) {
-    // Keysmith's reason ends with the name it refused (`, got "…"`): the message keeps only the rule.
-    const reason = error instanceof Error ? error.message : ''
-    throw new EncryptionError(
-      'bad-group',
-      `Invalid group: ${reason.replace(/, got [\s\S]*$/, '') || 'not a group path'}`
-    )
+  } catch {
+    // One fixed message for every refusal: it names no part of the group.
+    throw new EncryptionError('bad-group', BAD_GROUP)
   }
 }
 
@@ -225,11 +226,11 @@ export interface RecordedGroupKey {
  */
 const CANONICAL_GROUP_KEY_ID = /^0x[0-9a-f]{32}$/
 
-/** A `foc/kc` in the format Keysmith 0.2.0 checks a group key against: `v2.` and 32 lowercase hex. */
+/** A `foc/kc` in the format Keysmith 0.2 checks a group key against: `v2.` and 32 lowercase hex. */
 const COMMITMENT = /^v2\.[0-9a-f]{32}$/
 
 /**
- * Whether `value` is a commitment Keysmith 0.2.0 can check a group key
+ * Whether `value` is a commitment Keysmith 0.2 can check a group key
  * against: `v2.` and 32 lowercase hex.
  *
  * @internal
@@ -362,28 +363,23 @@ export function chooseGroupKey(
   return { groupKeyId }
 }
 
-/** How Keysmith 0.2.0 begins its refusal of format 1 data. */
-const FORMAT_1_PREFIX = 'keysmith 0.1.0 (format 1) data is not supported'
-/** Every refusal Keysmith 0.2.0 writes, with the subjects its `assertFormatVersion` callers pass. */
-const KEYSMITH_FORMAT_1 =
-  /^keysmith 0\.1\.0 \(format 1\) data is not supported: (?:a (?:piece label|grant|delivery|presentation|claim link \d{1,3}) with v 1|a v1 commitment|a piece with foc\/ks labels)$/
-/** The refusal of format 1 data, for an error that quotes Keysmith's prefix with other words. */
-const FORMAT_1_MESSAGE = `${FORMAT_1_PREFIX}: this upload, Grant, or link uses Keysmith 0.1.0 (filecoin-pin 2.3 or 2.4)`
+/** The refusal of format 1 data, in this package's words, so a resolver's error text never reaches the user. */
+const FORMAT_1_MESSAGE =
+  'keysmith 0.1.0 (format 1) data is not supported: this upload, Grant, or link uses Keysmith 0.1.0 (filecoin-pin 2.3 or 2.4)'
 
 /**
- * Keysmith's refusal of format 1 data (Keysmith 0.1.0, filecoin-pin 2.3 and
- * 2.4), if `error` or one of its causes is it. Keysmith's message is kept
- * only when it is one Keysmith writes; any other is replaced with
- * {@link FORMAT_1_MESSAGE}. Callers show it as it is
- * rather than a generic "not ours" or "corrupted".
+ * A message for Keysmith's refusal of format 1 data (Keysmith 0.1.0,
+ * filecoin-pin 2.3 and 2.4), if `error` or one of its causes is a
+ * `KeysmithError` with code `format-1`. Callers show it as it is rather than
+ * a generic "not ours" or "corrupted".
  *
  * @param error - Any thrown value.
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/keysmith#errors
  */
 export function format1Message(error: unknown): string | undefined {
   for (let e = error; e instanceof Error; e = e.cause) {
-    // Only Keysmith's own wording is repeated: a resolver's error could put anything after the prefix.
-    if (KEYSMITH_FORMAT_1.test(e.message)) return e.message
-    if (e.message.includes(FORMAT_1_PREFIX)) return FORMAT_1_MESSAGE
+    if (e instanceof KeysmithError && e.code === 'format-1')
+      return FORMAT_1_MESSAGE
   }
   return undefined
 }

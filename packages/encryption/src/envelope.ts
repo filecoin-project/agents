@@ -52,6 +52,7 @@ export {
   credentialKeyResolver,
   grantKeyResolver,
   ownerKeyResolver,
+  type PieceKeyResolver,
   type SessionCredentials,
   type WriteKeyOptions,
 } from './keys.ts'
@@ -67,9 +68,9 @@ export const CHUNK_SIZE: number = fee.constants.DEFAULT_CHUNK_SIZE
 
 /**
  * How many leading bytes of a file to read before {@link readEnvelopeHeader}:
- * FEE caps the envelope at 1 MiB, and filecoin-pin's is about 260 bytes.
+ * FEE's envelope limit, 1 MiB. filecoin-pin's envelope is about 260 bytes.
  */
-export const ENVELOPE_PROBE_BYTES: number = 1024 * 1024
+export const ENVELOPE_PROBE_BYTES: number = fee.constants.MAX_ENVELOPE_SIZE
 
 /**
  * The most bytes the envelope and the outer CAR add around a `carBytes` inner
@@ -296,17 +297,17 @@ export function toDecryptError(error: unknown): DecryptError {
       'The encrypted upload does not match its header'
     )
   }
-  if (error instanceof fee.errors.InvalidCiphertextLengthError) {
-    // FEE 0.1 has one class for both ends: more bytes than the header declares, or past 64 GiB, is not a cut download.
-    if (
-      /^Invalid encoded object: (?:received|the declared)/.test(error.message)
+  // More bytes than the header declares is not a cut download.
+  if (error instanceof fee.errors.ExcessCiphertextError) {
+    return new DecryptError(
+      'wrong-key-or-modified',
+      'The encrypted upload is longer than its header declares'
     )
-      return new DecryptError(
-        'wrong-key-or-modified',
-        'The encrypted upload is longer than its header declares'
-      )
-    return new DecryptError('truncated', TRUNCATED)
   }
+  // Fewer bytes than the header declares, or a final chunk too short for its tag in an envelope that declares no length, is a cut download, worth fetching again.
+  // FEE throws the base class past its 64 GiB limit too: decrypt tells that apart with pastLimit.
+  if (error instanceof fee.errors.InvalidCiphertextLengthError)
+    return new DecryptError('truncated', TRUNCATED)
   // A range response that ended early: the stored upload is fine, so a retry can work.
   if (error instanceof fee.errors.InvalidSourceLengthError) {
     return new DecryptError(
@@ -341,6 +342,42 @@ export function toDecryptError(error: unknown): DecryptError {
   return decryptFailed(error)
 }
 
+/**
+ * Tell FEE's 64 GiB limit apart from a cut download: FEE throws its base
+ * length error for both. FEE checks a declared length against the limit
+ * before it calls the resolver, and checks a final chunk too short for its tag
+ * only after, so the base error with no resolver call is the limit. Past the
+ * header, only a count of the bytes tells them apart. Call `resolving` when
+ * FEE calls the resolver, and pipe the envelope through `stream`, which only
+ * counts.
+ */
+function lengthWatch(): {
+  stream: TransformStream<Uint8Array, Uint8Array>
+  resolving: () => void
+  pastLimit: (error: unknown) => boolean
+} {
+  let resolved = false
+  let received = 0
+  const stream = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      received += chunk.length
+      controller.enqueue(chunk)
+    },
+  })
+  const pastLimit = (error: unknown): boolean =>
+    error instanceof fee.errors.InvalidCiphertextLengthError &&
+    !(error instanceof fee.errors.TruncatedCiphertextError) &&
+    !(error instanceof fee.errors.ExcessCiphertextError) &&
+    (!resolved || received > fee.constants.MAX_ENCODED_OBJECT_SIZE)
+  return {
+    stream,
+    resolving: () => {
+      resolved = true
+    },
+    pastLimit,
+  }
+}
+
 /** Any other error, such as a sink's ENOSPC: only its code in the message, the original as the cause. */
 const decryptFailed = (error: unknown): DecryptError =>
   new DecryptError('decrypt-failed', `Decryption failed: ${errorCode(error)}`, {
@@ -354,33 +391,45 @@ const decryptFailed = (error: unknown): DecryptError =>
  * and the end is confirmed only at the final chunk, so discard everything
  * read when the stream fails. The resolved key is zeroed once the stream
  * ends, fails, or is cancelled, and a key that arrives after that is zeroed
- * as it arrives. Stream errors are {@link DecryptError}s.
+ * as it arrives: FEE leaves a resolver's key to the caller, even one it
+ * discards after a cancel. Stream errors are {@link DecryptError}s.
  *
  * @param envelope - The envelope's bytes: `encrypted.fee`, from the outer CAR.
- * @param resolveKey - Returns the piece key for the envelope's labels.
+ * @param resolveKey - Returns the piece key for the envelope's labels. It gets FEE's signal, which aborts when the stream is cancelled or fails.
+ * @param options - `signal` cancels the decryption: the stream errors with the signal's reason, as a {@link DecryptError}.
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  */
 export function decrypt(
   envelope: ByteSource,
-  resolveKey: fee.KeyResolver
+  resolveKey: fee.KeyResolver,
+  options: DecryptOptions = {}
 ): ReadableStream<Uint8Array> {
   let resolved: Uint8Array | undefined
   let ended = false
-  const pair = fee.decrypt(async (info) => {
+  const lengths = lengthWatch()
+  const resolver: fee.KeyResolver = async (info, signal) => {
+    lengths.resolving()
     // FEE refuses any scheme but chunked before it calls a resolver.
     if (info.contentType !== CAR_CONTENT_TYPE)
       throw new DecryptError('not-encrypted', NOT_ENCRYPTED)
-    const key = await resolveKey(info)
-    // The stream ended while the resolver ran: nothing will zero this key later.
-    if (ended) {
+    const key = await resolveKey(info, signal)
+    // The stream ended while the resolver ran: FEE discards this key, and nothing will zero it later.
+    if (ended || signal.aborted) {
       key.fill(0)
       throw new DecryptError('decrypt-failed', 'The decryption was cancelled')
     }
     resolved = key
     return key
-  })
+  }
+  const pair = fee.decrypt(
+    resolver,
+    options.signal == null ? undefined : { signal: options.signal }
+  )
   let ciphertext: ReadableStream<Uint8Array>
   try {
-    ciphertext = toStream(envelope).pipeThrough(pair)
+    ciphertext = toStream(envelope)
+      .pipeThrough(lengths.stream)
+      .pipeThrough(pair)
   } catch (error) {
     // A locked envelope stream throws here, before any key exists.
     throw toDecryptError(error)
@@ -391,9 +440,24 @@ export function decrypt(
       ended = true
       resolved?.fill(0)
     },
-    toDecryptError
+    (error) =>
+      lengths.pastLimit(error)
+        ? new DecryptError(
+            'wrong-key-or-modified',
+            'The encrypted upload is larger than the 64 GiB an upload can be'
+          )
+        : toDecryptError(error)
   )
 }
+
+/** Options for {@link decrypt}. */
+export interface DecryptOptions {
+  /** Cancels the decryption, and the key resolver through FEE's signal. */
+  signal?: AbortSignal | undefined
+}
+
+/** Options for {@link decryptToSink}: the inner CAR's name rules and limits, and a signal. */
+export interface DecryptToSinkOptions extends UnpackOptions, DecryptOptions {}
 
 /**
  * Decrypt an envelope and unpack its inner CAR into `sink` in one pass. It
@@ -404,7 +468,7 @@ export function decrypt(
  * @param envelope - The envelope's bytes.
  * @param resolveKey - Returns the piece key for the envelope's labels.
  * @param sink - Creates the tree and writes the bytes.
- * @param options - The name rules and limits. Set `windows` when the sink writes to a Windows file system.
+ * @param options - The name rules and limits. Set `windows` when the sink writes to a Windows file system. `signal` cancels the decryption and the sink's next call, and a cancel that lands after the last write still fails the call.
  * @throws {DecryptError} With a message that names nothing from inside the envelope. A sink or source error becomes `decrypt-failed` with its code (`ENOSPC`, say) in the message and the original error as `cause`, which may name the caller's own paths. On any failure the envelope source is cancelled and the piece key zeroed.
  * @throws {RangeError} When a limit option is not a whole number of at least 0, before the envelope is read or a key is asked for.
  */
@@ -412,14 +476,31 @@ export async function decryptToSink(
   envelope: ByteSource,
   resolveKey: fee.KeyResolver,
   sink: UnpackSink,
-  options: UnpackOptions = {}
+  options: DecryptToSinkOptions = {}
 ): Promise<UnpackResult> {
   // A bad limit is the caller's mistake: a RangeError before any key is asked for, as openArchive throws.
   checkUnpackOptions(options)
+  const { signal } = options
+  // FEE stops watching the signal once it has decrypted the last chunk, which for a small upload is before the sink sees anything.
+  const watched: UnpackSink =
+    signal == null
+      ? sink
+      : {
+          begin: (tree) => {
+            signal.throwIfAborted()
+            return sink.begin(tree)
+          },
+          write: (path, offset, bytes) => {
+            signal.throwIfAborted()
+            return sink.write(path, offset, bytes)
+          },
+        }
   let plaintext: ReadableStream<Uint8Array> | undefined
   try {
-    plaintext = decrypt(envelope, resolveKey)
-    return await unpackInnerCar(plaintext, sink, options)
+    plaintext = decrypt(envelope, resolveKey, { signal })
+    const result = await unpackInnerCar(plaintext, watched, options)
+    signal?.throwIfAborted()
+    return result
   } catch (error) {
     await plaintext?.cancel(error).catch(() => undefined)
     throw toDecryptError(error)

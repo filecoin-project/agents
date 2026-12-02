@@ -273,26 +273,34 @@ const changedError = (position: number): InputError =>
     'An input file changed during encryption; run again'
   )
 
-/** The most bytes a FEE header takes: FEE refuses a larger envelope. */
-const FEE_HEADER_BYTES = 1024 * 1024
-
-/** The bytes of FEE's authentication tag on each chunk. */
-const FEE_TAG_BYTES = 16
-
 /**
- * Whether FEE can encode an inner CAR of `carBytes`: the whole object, its
- * header and a 16-byte tag per 256 KiB chunk included, within FEE's
- * `MAX_ENCODED_OBJECT_SIZE`. The header is budgeted at the most FEE allows.
+ * Whether FEE can encode an inner CAR of `carBytes`: its ciphertext, a 16-byte
+ * tag per 256 KiB chunk included, and a header budgeted at the most FEE
+ * allows (`MAX_ENVELOPE_SIZE`), within FEE's `MAX_ENCODED_OBJECT_SIZE`.
  *
  * @internal
  * @param carBytes - The inner CAR's length.
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#security-and-limits
  * @see https://github.com/filecoin-project/FIPs/blob/master/FRCs/frc-0120.md
  */
 export function feeFits(carBytes: number): boolean {
-  const tags =
-    Math.ceil(carBytes / fee.constants.DEFAULT_CHUNK_SIZE) * FEE_TAG_BYTES
+  let ciphertext: number
+  try {
+    ciphertext = fee.ciphertextLengthForPlaintext(
+      carBytes,
+      fee.constants.DEFAULT_CHUNK_SIZE
+    )
+  } catch (error) {
+    if (
+      error instanceof fee.errors.InvalidPlaintextLengthError ||
+      error instanceof fee.errors.ChunkCountExceededError
+    )
+      return false
+    throw error
+  }
   return (
-    carBytes + tags + FEE_HEADER_BYTES <= fee.constants.MAX_ENCODED_OBJECT_SIZE
+    ciphertext + fee.constants.MAX_ENVELOPE_SIZE <=
+    fee.constants.MAX_ENCODED_OBJECT_SIZE
   )
 }
 
