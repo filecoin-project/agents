@@ -83,10 +83,13 @@ async function openLink(
 ): Promise<Hex> {
   const parsed = parseShareLink(link)
   return bytesToHex(
-    await shareKeyResolver(parsed, shareKey(parsed, accessKey))(
-      { appMetadata: labels } as never,
-      LIVE
-    )
+    // Called without a signal, as for a range read: this is what keeps that call typechecked.
+    await shareKeyResolver(
+      parsed,
+      shareKey(parsed, accessKey)
+    )({
+      appMetadata: labels,
+    } as never)
   )
 }
 

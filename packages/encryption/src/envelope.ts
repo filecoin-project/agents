@@ -52,6 +52,7 @@ export {
   credentialKeyResolver,
   grantKeyResolver,
   ownerKeyResolver,
+  type PieceKeyResolver,
   type SessionCredentials,
   type WriteKeyOptions,
 } from './keys.ts'
@@ -304,7 +305,7 @@ export function toDecryptError(error: unknown): DecryptError {
     )
   }
   // Fewer bytes than the header declares, or a final chunk too short for its tag in an envelope that declares no length, is a cut download, worth fetching again.
-  // FEE throws the base class for a stream past its 64 GiB limit too, which nothing this package writes reaches.
+  // FEE throws the base class past its 64 GiB limit too: decrypt tells that apart with pastLimit.
   if (error instanceof fee.errors.InvalidCiphertextLengthError)
     return new DecryptError('truncated', TRUNCATED)
   // A range response that ended early: the stored upload is fine, so a retry can work.
@@ -342,6 +343,52 @@ export function toDecryptError(error: unknown): DecryptError {
 }
 
 /** Any other error, such as a sink's ENOSPC: only its code in the message, the original as the cause. */
+/**
+ * Watch an envelope stream for what {@link pastLimit} needs: whether its
+ * header declares a plaintext length, and how many bytes came. The header is
+ * parsed before FEE sees its bytes, so the answer is known before FEE can
+ * fail on it.
+ */
+function lengthWatch(): {
+  stream: TransformStream<Uint8Array, Uint8Array>
+  pastLimit: (error: unknown) => boolean
+} {
+  let declared: boolean | undefined
+  let received = 0
+  let head: Uint8Array | undefined = new Uint8Array(0)
+  const stream = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(chunk, controller) {
+      received += chunk.length
+      if (head != null) {
+        let seen = chunk
+        // The first chunk almost always holds the whole header: copy only when it doesn't.
+        if (head.length > 0) {
+          seen = new Uint8Array(head.length + chunk.length)
+          seen.set(head)
+          seen.set(chunk, head.length)
+        }
+        head = undefined
+        try {
+          const info = await fee.parse(seen)
+          declared =
+            info.scheme === 'chunked' && info.params.plaintextLength != null
+        } catch {
+          // Not a whole header yet. Past FEE's envelope limit, it never will be.
+          if (seen.length < fee.constants.MAX_ENVELOPE_SIZE) head = seen
+        }
+      }
+      controller.enqueue(chunk)
+    },
+  })
+  // FEE throws its base length error for a stream past its 64 GiB limit and, without a declared length, for a final chunk too short for its tag. With a declared length, FEE reports a short or a long stream with its own classes, so the base class is the limit.
+  const pastLimit = (error: unknown): boolean =>
+    error instanceof fee.errors.InvalidCiphertextLengthError &&
+    !(error instanceof fee.errors.TruncatedCiphertextError) &&
+    !(error instanceof fee.errors.ExcessCiphertextError) &&
+    (declared === true || received > fee.constants.MAX_ENCODED_OBJECT_SIZE)
+  return { stream, pastLimit }
+}
+
 const decryptFailed = (error: unknown): DecryptError =>
   new DecryptError('decrypt-failed', `Decryption failed: ${errorCode(error)}`, {
     cause: error,
@@ -386,9 +433,12 @@ export function decrypt(
     resolver,
     options.signal == null ? undefined : { signal: options.signal }
   )
+  const lengths = lengthWatch()
   let ciphertext: ReadableStream<Uint8Array>
   try {
-    ciphertext = toStream(envelope).pipeThrough(pair)
+    ciphertext = toStream(envelope)
+      .pipeThrough(lengths.stream)
+      .pipeThrough(pair)
   } catch (error) {
     // A locked envelope stream throws here, before any key exists.
     throw toDecryptError(error)
@@ -399,7 +449,13 @@ export function decrypt(
       ended = true
       resolved?.fill(0)
     },
-    toDecryptError
+    (error) =>
+      lengths.pastLimit(error)
+        ? new DecryptError(
+            'wrong-key-or-modified',
+            'The encrypted upload is larger than the 64 GiB an upload can be'
+          )
+        : toDecryptError(error)
   )
 }
 

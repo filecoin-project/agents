@@ -50,7 +50,6 @@ import {
   unwrapWith,
   wrapTo,
 } from '@filoz/keysmith'
-import type { KeyResolver } from 'filecoin-encryption-envelope'
 import { CID } from 'multiformats/cid'
 import {
   type Address,
@@ -80,7 +79,12 @@ import {
   GRANT_PREFIX,
   SHARE_FRAGMENT_PREFIX,
 } from './internal/prefixes.ts'
-import { type Credentials, grantForPiece, openSessionGrants } from './keys.ts'
+import {
+  type Credentials,
+  grantForPiece,
+  openSessionGrants,
+  type PieceKeyResolver,
+} from './keys.ts'
 
 export { ACCESS_KEY_PREFIX }
 
@@ -589,6 +593,8 @@ async function openPayload(
     if (inspected.expired) throw expired(inspected.chain.expires)
     if (piece == null && inspected.uncheckedLinks.length > 0)
       return { owner: getAddress(inspected.owner) }
+    // A cancel during the inspection starts no second open.
+    signal?.throwIfAborted()
     // Another upload only if the Delivery opens in full for the piece it names, so a damaged one is damaged for every upload.
     const claimed = piece == null ? undefined : claimedPiece(inspected.chain)
     if (claimed != null && (await opensFor(T, share.payload, claimed)))
@@ -645,7 +651,7 @@ export async function shareOwner(share: ParsedShare, T: Hex): Promise<Address> {
  * @param share - The parsed link.
  * @param T - T's private key, from {@link shareKey}.
  */
-export function shareKeyResolver(share: ParsedShare, T: Hex): KeyResolver {
+export function shareKeyResolver(share: ParsedShare, T: Hex): PieceKeyResolver {
   return async ({ appMetadata }, signal) => {
     // A format 1 or unlabeled envelope isn't another upload: it is one this version can't read.
     readLabels(appMetadata)

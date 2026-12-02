@@ -267,6 +267,22 @@ describe('encrypt and decrypt', () => {
     assert.equal(writes, 0)
   })
 
+  test('a resolver can be called without a signal, as for a range read', async () => {
+    const { labels } = await seal(owner)
+    const held = await session()
+    const info = { appMetadata: labels } as never
+    // A one-argument call is the point: it must typecheck, as the README describes.
+    const keys = [
+      await ownerKeyResolver(OWNER)(info),
+      await credentialKeyResolver(owner)(info),
+      await credentialKeyResolver(held)(info),
+    ]
+    for (const key of keys) {
+      assert.equal(key.length, 32)
+      key.fill(0)
+    }
+  })
+
   test('a cancel while the wallet signs stops the second signature and returns no key', async () => {
     const { labels } = await seal(owner)
     const cancelled = new AbortController()
@@ -278,7 +294,7 @@ describe('encrypt and decrypt', () => {
       ) => {
         signatures++
         cancelled.abort()
-        return OWNER.signTypedData(args)
+        return await OWNER.signTypedData(args)
       },
     }
     await assert.rejects(
@@ -301,9 +317,9 @@ describe('encrypt and decrypt', () => {
     let fetched = false
     await assert.rejects(
       async () =>
-        grantKeyResolver(async () => {
+        grantKeyResolver(() => {
           fetched = true
-          return held.session
+          return Promise.resolve(held.session)
         })({ appMetadata: labels } as never, early.signal),
       { name: 'AbortError' }
     )
@@ -311,9 +327,9 @@ describe('encrypt and decrypt', () => {
     const late = new AbortController()
     await assert.rejects(
       async () =>
-        grantKeyResolver(async () => {
+        grantKeyResolver(() => {
           late.abort()
-          return held.session
+          return Promise.resolve(held.session)
         })({ appMetadata: labels } as never, late.signal),
       { name: 'AbortError' }
     )
@@ -685,6 +701,74 @@ describe('encrypt and decrypt', () => {
     const crypto = new fee.errors.CryptoOperationError('decrypt failed')
     assert.equal(toDecryptError(crypto).code, 'decrypt-failed')
     assert.equal(toDecryptError(crypto).cause, crypto)
+  })
+
+  /** A FEE envelope of `size` zero bytes under a fixed key, with or without a declared length. */
+  async function rawEnvelope(contentLength: number | undefined, size: number) {
+    const cek = new Uint8Array(32).fill(7)
+    const pair = fee.encrypt({
+      cek,
+      contentType: 'application/vnd.ipld.car',
+      appMetadata: {},
+      ...(contentLength != null && { contentLength }),
+    })
+    const writer = pair.writable.getWriter()
+    const parts: Uint8Array[] = []
+    const reader = pair.readable.getReader()
+    if (contentLength == null) {
+      void writer.write(new Uint8Array(size)).then(() => writer.close())
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        parts.push(value)
+      }
+    } else {
+      // Only the header: the declared length is never written.
+      void writer.write(new Uint8Array(size)).catch(() => undefined)
+      parts.push((await reader.read()).value as Uint8Array)
+      void reader.cancel().catch(() => undefined)
+    }
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+    let at = 0
+    for (const part of parts) {
+      bytes.set(part, at)
+      at += part.length
+    }
+    return { bytes, cek }
+  }
+
+  test('an envelope past the 64 GiB limit is wrong-key-or-modified, and a cut one with no declared length is truncated', async () => {
+    // Declare 8 GiB, a CBOR uint64, then patch it in place to the largest length whose ciphertext fits 64 GiB without the header.
+    const { bytes, cek } = await rawEnvelope(2 ** 33, 10)
+    const declared = [0x1b, 0, 0, 0, 2, 0, 0, 0, 0]
+    const at = bytes.findIndex((_, i) =>
+      declared.every((b, j) => bytes[i + j] === b)
+    )
+    assert.ok(at > 0)
+    const { MAX_ENCODED_OBJECT_SIZE: limit, DEFAULT_CHUNK_SIZE: chunk } =
+      fee.constants
+    const fits = (n: number) => {
+      try {
+        return fee.ciphertextLengthForPlaintext(n, chunk) <= limit
+      } catch {
+        return false
+      }
+    }
+    let over = 0
+    for (let step = 2 ** 36; step >= 1; step /= 2)
+      if (fits(over + step)) over += step
+    const length = new Uint8Array(8)
+    new DataView(length.buffer).setBigUint64(0, BigInt(over))
+    bytes.set(length, at + 1)
+    await assert.rejects(collect(decrypt(streamOf(bytes), () => cek)), {
+      code: 'wrong-key-or-modified',
+    })
+
+    const open = await rawEnvelope(undefined, 1000)
+    await assert.rejects(
+      collect(decrypt(streamOf(open.bytes.subarray(0, -1010)), () => open.cek)),
+      { code: 'truncated' }
+    )
   })
 
   test('a cut envelope that declares no length is truncated, and only excess bytes are longer than the header', () => {

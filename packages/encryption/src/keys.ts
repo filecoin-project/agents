@@ -29,7 +29,7 @@ import {
   pieceMetadata,
   writeTarget,
 } from '@filoz/keysmith'
-import type { KeyResolver } from 'filecoin-encryption-envelope'
+import type { EnvelopeInfo } from 'filecoin-encryption-envelope'
 import type { Address, Hex } from 'viem'
 import {
   DecryptError,
@@ -86,6 +86,19 @@ export interface SessionCredentials {
 export type Credentials =
   | { owner: OwnerSigner }
   | { session: SessionCredentials }
+
+/**
+ * The key resolver this package's factories return. It is a FEE
+ * `KeyResolver`, and a caller can also call it without a signal, as for a
+ * range read with FEE's `decryptRange`. FEE 0.1.2 requires the signal in its
+ * own type.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
+ */
+export type PieceKeyResolver = (
+  info: EnvelopeInfo,
+  signal?: AbortSignal
+) => Promise<Uint8Array>
 
 /**
  * Open every Grant a session holds. A Grant that fails a check is skipped and
@@ -451,7 +464,7 @@ function pieceKeyFor(
  */
 export function ownerKeyResolver(
   signer: OwnerSigner | (() => OwnerSigner | undefined)
-): KeyResolver {
+): PieceKeyResolver {
   return async ({ appMetadata }, signal) => {
     const labels = readLabels(appMetadata)
     const { groupKeyId } = labels
@@ -553,7 +566,7 @@ export function grantKeyResolver(
   session:
     | SessionCredentials
     | (() => SessionCredentials | Promise<SessionCredentials>)
-): KeyResolver {
+): PieceKeyResolver {
   return async ({ appMetadata }, signal) => {
     // Refuses anything but a format 2 Keysmith envelope before a Grant is opened.
     readLabels(appMetadata)
@@ -603,7 +616,7 @@ export function grantKeyResolver(
  */
 export function credentialKeyResolver(
   credentials: Credentials | undefined
-): KeyResolver {
+): PieceKeyResolver {
   if (credentials == null) return ownerKeyResolver(() => undefined)
   if ('owner' in credentials) return ownerKeyResolver(credentials.owner)
   return grantKeyResolver(credentials.session)
