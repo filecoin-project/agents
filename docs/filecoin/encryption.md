@@ -108,7 +108,7 @@ Keysmith writes public labels in two places:
 
 In format 2, `foc/v` is `2`, `foc/own` is the owner address in lowercase, `foc/gkid` is `0x` and 32 lowercase hex digits, `foc/group` is the canonical group path or absent, and `foc/salt` is the piece's salt. `foc/kc` is `v2.` and 32 hex digits, a one-way commitment to the group key. `readPieceMetadata` parses the envelope labels and refuses any other `foc/v`.
 
-Format 1, from Keysmith 0.1.0, called the group key a keyspace (`foc/ks`) and a group a scope (`foc/scope`), and wrote a `v1.` commitment. Keysmith 0.2 refuses format 1 data with the error code `format-1`.
+Format 1, from Keysmith 0.1.0, called the group key a keyspace (`foc/ks`) and a group a scope (`foc/scope`), and wrote a `v1.` commitment. Keysmith 0.2.1 refuses format 1 data with the error code `format-1`.
 
 Because every envelope names its own owner, group key, and salt, a copy of a piece opens the same way in any data set and on any provider. A piece moved or repaired into another data set still opens.
 
