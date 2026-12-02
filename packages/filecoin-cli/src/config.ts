@@ -31,13 +31,14 @@ export const SessionSchema = z.object({
 export type StoredSession = z.infer<typeof SessionSchema>
 
 /**
- * The approved session key that `filecoin logout` last forgot. It has no
- * private key: `logout` keeps it only to repeat the console's revoke link,
- * and `login` drops it when it saves a new key.
+ * The session key that `filecoin logout` last forgot. It has no private key:
+ * `logout` keeps it only to repeat the console's revoke link, and `login`
+ * drops it when it saves a new key. `rootAddress` is absent for a key that
+ * login never confirmed, which the owner may still have approved.
  */
 export const ForgottenKeySchema = z.object({
   address: z.string(),
-  rootAddress: z.string(),
+  rootAddress: z.string().optional(),
   /** Earliest expiry among the granted scopes, in Unix seconds. */
   expiresAt: z.string().optional(),
 })

@@ -23,7 +23,9 @@ export const logout = defineCommand({
     revokeUrl: z
       .string()
       .optional()
-      .describe('Console link that revokes the approved key on chain'),
+      .describe(
+        'Console link that revokes the key on chain, if the owner approved it'
+      ),
     expiresAt: z
       .string()
       .optional()
@@ -36,14 +38,14 @@ export const logout = defineCommand({
       ? [`Forgot session key ${data.address} on ${data.network}.`]
       : [`No session key on ${data.network}.`]
     if (data.revokeUrl) {
-      const key = data.removed
-        ? 'The key'
-        : `The last forgotten key, ${data.address},`
+      if (!data.removed) {
+        lines.push(`The last forgotten key is ${data.address}.`)
+      }
       const expiry = data.expiresAt
         ? ` The first scope expires at ${data.expiresAt}.`
         : ''
       lines.push(
-        `${key} stays valid on chain until you revoke it or its scopes expire.${expiry}`,
+        `An approved key stays valid on chain until you revoke it or its scopes expire.${expiry}`,
         `revoke at: ${data.revokeUrl}`
       )
     }

@@ -266,13 +266,30 @@ test('a pending login is reported with the approval link', async () => {
     ['user', 'agent']
   )
 
+  // The owner may have approved the key after login last checked, so logout
+  // links the revoke page and asks the user to revoke it if they approved it.
   const logout = await run(['logout', '--network', network])
   assert.equal(logout.data.removed, true)
-  assert.equal(logout.data.revokeUrl, undefined)
-  assert.equal(logout.json.next, undefined)
-  // A pending key leaves nothing for a second logout to repeat.
+  const revoke = new URL(String(logout.data.revokeUrl))
+  assert.equal(revoke.pathname, '/console/session-keys')
+  assert.equal(
+    revoke.searchParams.get('revoke'),
+    '0x2222222222222222222222222222222222222222'
+  )
+  const next = logout.json.next as { by: string; description: string }[]
+  assert.equal(next.length, 1)
+  assert.equal(next[0]?.by, 'user')
+  assert.match(String(next[0]?.description), /^If you approved session key/)
+  assert.deepEqual(config().get(`forgotten.${network}`), {
+    address: '0x2222222222222222222222222222222222222222',
+  })
+
+  // A second logout repeats the link and the step.
   const again = await run(['logout', '--network', network])
-  assert.deepEqual(again.json, { data: { network, removed: false } })
+  assert.equal(again.data.removed, false)
+  assert.equal(again.data.revokeUrl, logout.data.revokeUrl)
+  assert.deepEqual(again.json.next, next)
+  config().delete(`forgotten.${network}`)
 })
 
 test('logout of an approved key returns the console revoke link', async () => {
