@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.3.1...filecoin-plugin-v0.4.0) (2026-12-02)
+
+
+### Features
+
+* **filecoin-cli:** return the logout revoke link as a next step and repeat it ([#187](https://github.com/filecoin-project/agents/issues/187)) ([5408106](https://github.com/filecoin-project/agents/commit/5408106a8fd38c708b755ba258cc2053e88778d2))
+
+
+### Bug Fixes
+
+* **filecoin-plugin:** run agent steps and ask before user decisions ([86a8c07](https://github.com/filecoin-project/agents/commit/86a8c071a326cd9635d838d4f2b74013a2b72078))
+
 ## [0.3.1](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.3.0...filecoin-plugin-v0.3.1) (2026-11-27)
 
 
