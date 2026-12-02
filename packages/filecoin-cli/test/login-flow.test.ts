@@ -233,6 +233,15 @@ test('bare login confirms a pending key with custom scopes', async () => {
   assert.equal(saved().rootAddress, OWNER)
 })
 
+test('a new login drops the record of the key logout forgot', async () => {
+  config().set('forgotten.calibration', {
+    address: '0x2222222222222222222222222222222222222222',
+    rootAddress: OWNER,
+  })
+  assert.equal((await login()).error?.code, 'login_pending')
+  assert.equal(config().get('forgotten.calibration'), undefined)
+})
+
 test('bare login while pending keeps the saved request', async () => {
   await login(CUSTOM)
   const key = saved()

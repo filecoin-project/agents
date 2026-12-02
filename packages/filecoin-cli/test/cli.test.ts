@@ -269,6 +269,10 @@ test('a pending login is reported with the approval link', async () => {
   const logout = await run(['logout', '--network', network])
   assert.equal(logout.data.removed, true)
   assert.equal(logout.data.revokeUrl, undefined)
+  assert.equal(logout.json.next, undefined)
+  // A pending key leaves nothing for a second logout to repeat.
+  const again = await run(['logout', '--network', network])
+  assert.deepEqual(again.json, { data: { network, removed: false } })
 })
 
 test('logout of an approved key returns the console revoke link', async () => {
@@ -279,10 +283,40 @@ test('logout of an approved key returns the console revoke link', async () => {
     rootAddress: '0x1111111111111111111111111111111111111111',
     scopes: ['addPieces'],
     fromBlock: '1',
+    expiresAt: '1800000000',
     createdAt: new Date(0).toISOString(),
   })
-  const { data } = await run(['logout', '--network', network])
+  const { data, json } = await run(['logout', '--network', network])
   assert.equal(data.removed, true)
+  assert.equal(data.expiresAt, '2027-01-15T08:00:00.000Z')
+  const next = json.next as { by: string; description: string }[]
+  assert.equal(next.length, 1)
+  assert.equal(next[0]?.by, 'user')
+  assert.ok(next[0]?.description.includes(String(data.revokeUrl)))
+  assert.ok(
+    next[0]?.description.includes('0x2222222222222222222222222222222222222222')
+  )
+  assert.match(String(next[0]?.description), /stays valid on chain/)
+  // config.json keeps the key's address and owner, never its private key.
+  assert.deepEqual(config().get(`forgotten.${network}`), {
+    address: '0x2222222222222222222222222222222222222222',
+    rootAddress: '0x1111111111111111111111111111111111111111',
+    expiresAt: '1800000000',
+  })
+
+  // A second logout repeats the link and the step.
+  const again = await run(['logout', '--network', network])
+  assert.deepEqual(again.json, {
+    data: {
+      network,
+      removed: false,
+      address: '0x2222222222222222222222222222222222222222',
+      revokeUrl: data.revokeUrl,
+      expiresAt: data.expiresAt,
+    },
+    next,
+  })
+  config().delete(`forgotten.${network}`)
   const url = new URL(String(data.revokeUrl))
   assert.equal(url.pathname, '/console/session-keys')
   assert.equal(

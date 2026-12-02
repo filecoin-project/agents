@@ -15,7 +15,7 @@ import { DEFAULT_KEY_NAME } from '../auth/scope-ids.ts'
 import { DEFAULT_SCOPES, isScopeId, type ScopeId } from '../auth/scopes.ts'
 import { loginCommand, loginPending, notLoggedIn } from '../auth/session.ts'
 import { login } from '../commands/login.ts'
-import type { StoredSession } from '../config.ts'
+import { type StoredSession, saveSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import { appFor } from './context.ts'
 
@@ -59,7 +59,7 @@ function saveApproval(
     rootAddress: grants.root,
     ...(expiresAt ? { expiresAt } : {}),
   }
-  app.config.set(`sessions.${app.network}`, approved)
+  saveSession(app.config, app.network, approved)
   return approved
 }
 
@@ -283,7 +283,7 @@ export default defineHandler(login, async (ctx) => {
     name: input.name ?? session.name ?? DEFAULT_KEY_NAME,
     ...(input.days == null ? {} : { days: input.days }),
   }
-  app.config.set(key, pending)
+  saveSession(app.config, app.network, pending)
   const url = authorizeUrl(app, pending)
   const check = {
     client: app.client,

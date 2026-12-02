@@ -30,6 +30,21 @@ export const SessionSchema = z.object({
 /** A saved session. */
 export type StoredSession = z.infer<typeof SessionSchema>
 
+/**
+ * The approved session key that `filecoin logout` last forgot. It has no
+ * private key: `logout` keeps it only to repeat the console's revoke link,
+ * and `login` drops it when it saves a new key.
+ */
+export const ForgottenKeySchema = z.object({
+  address: z.string(),
+  rootAddress: z.string(),
+  /** Earliest expiry among the granted scopes, in Unix seconds. */
+  expiresAt: z.string().optional(),
+})
+
+/** A forgotten session key. */
+export type ForgottenKey = z.infer<typeof ForgottenKeySchema>
+
 /** Persisted CLI configuration. */
 export const ConfigSchema = z.object({
   /** Default network; `resolveNetwork` falls back to calibration. */
@@ -38,6 +53,12 @@ export const ConfigSchema = z.object({
     .object({
       mainnet: SessionSchema.optional(),
       calibration: SessionSchema.optional(),
+    })
+    .default({}),
+  forgotten: z
+    .object({
+      mainnet: ForgottenKeySchema.optional(),
+      calibration: ForgottenKeySchema.optional(),
     })
     .default({}),
 })
@@ -63,4 +84,18 @@ export function resolveNetwork(
   config: Pick<Config, 'get'>
 ): Network {
   return input ?? config.get('network') ?? DEFAULT_NETWORK
+}
+
+/**
+ * Save the session for `network` and drop the record of the key that
+ * `logout` last forgot there, so `logout` never repeats a revoke link for a
+ * key the new login replaced.
+ */
+export function saveSession(
+  config: Pick<Config, 'set' | 'delete'>,
+  network: Network,
+  session: StoredSession
+): void {
+  config.set(`sessions.${network}`, session)
+  config.delete(`forgotten.${network}`)
 }

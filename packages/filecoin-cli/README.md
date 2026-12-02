@@ -183,7 +183,7 @@ Ctrl+C, SIGTERM, or SIGHUP stops the work at the next step. `filecoin` returns a
 
 `FILECOIN_RPC_URL`, `FILECOIN_CONSOLE_URL`, `FILECOIN_API_URL`, and `FILECOIN_CONFIG_DIR` apply to every command and have no flags. `filecoin --help` lists them under Environment, `filecoin schema --list` publishes the three URLs under `globals`, and `filecoin doctor` shows each value and its source. An invalid URL, or a relative `FILECOIN_CONFIG_DIR`, fails with `invalid_input` that names the variable. clipact creates the folder with mode 0700 the first time a command needs it.
 
-The prototype saves the session private key in `config.json` with mode 0600, so only its owner can read it. `filecoin logout` deletes the local key. The key stays authorized on chain until it expires or the owner revokes it, so `logout` returns the console's revoke link for an approved key.
+The prototype saves the session private key in `config.json` with mode 0600, so only its owner can read it. `filecoin logout` deletes the local key. The key stays authorized on chain until its scopes expire or the owner revokes it, so `logout` returns the console's revoke link for an approved key, as `data.revokeUrl` and as a `by: "user"` step. `config.json` keeps that key's address, without its private key, so a second `logout` repeats the link. The next `login` drops it.
 
 ## Development
 
