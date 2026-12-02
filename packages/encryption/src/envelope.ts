@@ -67,9 +67,9 @@ export const CHUNK_SIZE: number = fee.constants.DEFAULT_CHUNK_SIZE
 
 /**
  * How many leading bytes of a file to read before {@link readEnvelopeHeader}:
- * FEE caps the envelope at 1 MiB, and filecoin-pin's is about 260 bytes.
+ * FEE's envelope limit, 1 MiB. filecoin-pin's envelope is about 260 bytes.
  */
-export const ENVELOPE_PROBE_BYTES: number = 1024 * 1024
+export const ENVELOPE_PROBE_BYTES: number = fee.constants.MAX_ENVELOPE_SIZE
 
 /**
  * The most bytes the envelope and the outer CAR add around a `carBytes` inner
@@ -296,16 +296,17 @@ export function toDecryptError(error: unknown): DecryptError {
       'The encrypted upload does not match its header'
     )
   }
-  // Fewer bytes than the header declares is a cut download, worth fetching again.
-  if (error instanceof fee.errors.TruncatedCiphertextError)
-    return new DecryptError('truncated', TRUNCATED)
-  // More bytes than the header declares, or past FEE's 64 GiB limit, is not a cut download.
-  if (error instanceof fee.errors.InvalidCiphertextLengthError) {
+  // More bytes than the header declares is not a cut download.
+  if (error instanceof fee.errors.ExcessCiphertextError) {
     return new DecryptError(
       'wrong-key-or-modified',
       'The encrypted upload is longer than its header declares'
     )
   }
+  // Fewer bytes than the header declares, or a final chunk too short for its tag in an envelope that declares no length, is a cut download, worth fetching again.
+  // FEE throws the base class for a stream past its 64 GiB limit too, which nothing this package writes reaches.
+  if (error instanceof fee.errors.InvalidCiphertextLengthError)
+    return new DecryptError('truncated', TRUNCATED)
   // A range response that ended early: the stored upload is fine, so a retry can work.
   if (error instanceof fee.errors.InvalidSourceLengthError) {
     return new DecryptError(
@@ -420,7 +421,7 @@ export interface DecryptToSinkOptions extends UnpackOptions, DecryptOptions {}
  * @param envelope - The envelope's bytes.
  * @param resolveKey - Returns the piece key for the envelope's labels.
  * @param sink - Creates the tree and writes the bytes.
- * @param options - The name rules and limits. Set `windows` when the sink writes to a Windows file system. `signal` cancels the decryption.
+ * @param options - The name rules and limits. Set `windows` when the sink writes to a Windows file system. `signal` cancels the decryption and the sink's next call, and a cancel that lands after the last write still fails the call.
  * @throws {DecryptError} With a message that names nothing from inside the envelope. A sink or source error becomes `decrypt-failed` with its code (`ENOSPC`, say) in the message and the original error as `cause`, which may name the caller's own paths. On any failure the envelope source is cancelled and the piece key zeroed.
  * @throws {RangeError} When a limit option is not a whole number of at least 0, before the envelope is read or a key is asked for.
  */
@@ -432,10 +433,27 @@ export async function decryptToSink(
 ): Promise<UnpackResult> {
   // A bad limit is the caller's mistake: a RangeError before any key is asked for, as openArchive throws.
   checkUnpackOptions(options)
+  const { signal } = options
+  // FEE stops watching the signal once it has decrypted the last chunk, which for a small upload is before the sink sees anything.
+  const watched: UnpackSink =
+    signal == null
+      ? sink
+      : {
+          begin: (tree) => {
+            signal.throwIfAborted()
+            return sink.begin(tree)
+          },
+          write: (path, offset, bytes) => {
+            signal.throwIfAborted()
+            return sink.write(path, offset, bytes)
+          },
+        }
   let plaintext: ReadableStream<Uint8Array> | undefined
   try {
-    plaintext = decrypt(envelope, resolveKey, { signal: options.signal })
-    return await unpackInnerCar(plaintext, sink, options)
+    plaintext = decrypt(envelope, resolveKey, { signal })
+    const result = await unpackInnerCar(plaintext, watched, options)
+    signal?.throwIfAborted()
+    return result
   } catch (error) {
     await plaintext?.cancel(error).catch(() => undefined)
     throw toDecryptError(error)

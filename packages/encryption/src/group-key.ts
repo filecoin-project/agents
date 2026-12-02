@@ -226,11 +226,11 @@ export interface RecordedGroupKey {
  */
 const CANONICAL_GROUP_KEY_ID = /^0x[0-9a-f]{32}$/
 
-/** A `foc/kc` in the format Keysmith 0.2.0 checks a group key against: `v2.` and 32 lowercase hex. */
+/** A `foc/kc` in the format Keysmith 0.2 checks a group key against: `v2.` and 32 lowercase hex. */
 const COMMITMENT = /^v2\.[0-9a-f]{32}$/
 
 /**
- * Whether `value` is a commitment Keysmith 0.2.0 can check a group key
+ * Whether `value` is a commitment Keysmith 0.2 can check a group key
  * against: `v2.` and 32 lowercase hex.
  *
  * @internal

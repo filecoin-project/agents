@@ -92,10 +92,13 @@ export type Credentials =
  * reported to `onIgnored`, unless none opens.
  *
  * @internal
+ * @param session - The session's credentials.
+ * @param signal - Once it aborts, no further Grant is opened or reported, and the call throws its reason.
  * @throws {GrantError} `no-grant`, or the reasons every Grant was refused.
  */
 export async function openSessionGrants(
-  session: SessionCredentials
+  session: SessionCredentials,
+  signal?: AbortSignal
 ): Promise<OpenedGrant[]> {
   const texts =
     typeof session.grants === 'string'
@@ -115,6 +118,10 @@ export async function openSessionGrants(
   const opened: OpenedGrant[] = []
   const ignored: GrantError[] = []
   for (const text of texts) {
+    if (signal?.aborted === true) {
+      wipe(opened)
+      throw signal.reason
+    }
     try {
       opened.push(await openGrantWithKey(text, expected))
     } catch (error) {
@@ -124,6 +131,10 @@ export async function openSessionGrants(
       }
       ignored.push(error)
     }
+  }
+  if (signal?.aborted === true) {
+    wipe(opened)
+    throw signal.reason
   }
   const [first] = ignored
   if (opened.length === 0 && first != null) {
@@ -430,7 +441,8 @@ function pieceKeyFor(
  * it with the info from FEE's `parse`, pass the key to FEE's `decryptRange`,
  * and zero it in a `finally` once that call settles: FEE imports the key
  * before `decryptRange` resolves. Once FEE's signal aborts, the function
- * stops before it asks the wallet to sign.
+ * asks the wallet for no further signature and returns no key: it throws the
+ * signal's reason.
  *
  * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *
@@ -443,6 +455,8 @@ export function ownerKeyResolver(
   return async ({ appMetadata }, signal) => {
     const labels = readLabels(appMetadata)
     const { groupKeyId } = labels
+    // A cancelled stream asks for no wallet and no signature.
+    signal?.throwIfAborted()
     const wallet = typeof signer === 'function' ? signer() : signer
     // Before a not-owner message could repeat it: a private key pasted for the address must not land there.
     if (wallet != null) checkAddress(wallet.address, 'owner')
@@ -461,21 +475,32 @@ export function ownerKeyResolver(
           : `the owner wallet in use is ${wallet.address.toLowerCase()}`
       )
     }
-    // A cancelled stream asks for no signature.
-    signal?.throwIfAborted()
+    // Keysmith signs twice to check that the wallet is deterministic: a cancel after the first signature stops the second.
+    const signing: OwnerSigner =
+      signal == null
+        ? wallet
+        : {
+            address: wallet.address,
+            signTypedData: async (args) => {
+              signal.throwIfAborted()
+              return await wallet.signTypedData(args)
+            },
+          }
     let groupKey: Uint8Array
     try {
-      ;({ groupKey } = await deriveGroupKey(wallet, {
+      ;({ groupKey } = await deriveGroupKey(signing, {
         owner: wallet.address,
         groupKeyId,
       }))
     } catch (error) {
-      throw resolverError(error)
+      throw signal?.aborted === true ? signal.reason : resolverError(error)
     }
     try {
+      // FEE drops a key that arrives after a cancel without zeroing it, so none is returned.
+      signal?.throwIfAborted()
       return keyForEnvelope(groupKey, appMetadata)
     } catch (error) {
-      throw resolverError(error)
+      throw signal?.aborted === true ? signal.reason : resolverError(error)
     } finally {
       groupKey.fill(0)
     }
@@ -516,7 +541,8 @@ function resolverError(error: unknown): EncryptionError {
  * it with the info from FEE's `parse`, pass the key to FEE's `decryptRange`,
  * and zero it in a `finally` once that call settles: FEE imports the key
  * before `decryptRange` resolves. Once FEE's signal aborts, the function
- * stops before it opens a Grant.
+ * fetches no session, opens no further Grant, and returns no key: it throws
+ * the signal's reason.
  *
  * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *
@@ -531,15 +557,24 @@ export function grantKeyResolver(
   return async ({ appMetadata }, signal) => {
     // Refuses anything but a format 2 Keysmith envelope before a Grant is opened.
     readLabels(appMetadata)
-    const held = typeof session === 'function' ? await session() : session
-    // A cancelled stream opens no Grant.
+    // A cancelled stream fetches no session and opens no Grant.
     signal?.throwIfAborted()
-    const grants = await openSessionGrants(held)
+    let held: SessionCredentials
+    let grants: OpenedGrant[]
     try {
+      held = typeof session === 'function' ? await session() : session
+      grants = await openSessionGrants(held, signal)
+    } catch (error) {
+      // A session or Grant that fails after the cancel is the cancel.
+      throw signal?.aborted === true ? signal.reason : error
+    }
+    try {
+      // FEE drops a key that arrives after a cancel without zeroing it, so none is returned.
+      signal?.throwIfAborted()
       const picked = grantForPiece(grants, appMetadata, held)
       return keyForEnvelope(picked.key, appMetadata, picked.grant)
     } catch (error) {
-      throw resolverError(error)
+      throw signal?.aborted === true ? signal.reason : resolverError(error)
     } finally {
       wipe(grants)
     }
@@ -559,7 +594,8 @@ export function grantKeyResolver(
  * it with the info from FEE's `parse`, pass the key to FEE's `decryptRange`,
  * and zero it in a `finally` once that call settles: FEE imports the key
  * before `decryptRange` resolves. Once FEE's signal aborts, the function
- * stops before it asks the wallet to sign or opens a Grant.
+ * asks the wallet for no further signature, opens no further Grant, and
+ * returns no key: it throws the signal's reason.
  *
  * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *

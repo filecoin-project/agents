@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
   decodeDelivery,
+  decodeGrant,
   delegateClaim,
   deriveGroupKey,
   encodeDelivery,
@@ -487,7 +488,7 @@ describe('Delivery shares', () => {
       openLink(formatShareLink(VIEWER, ROOT, wide, T), undefined, labels),
       { code: 'damaged-link' }
     )
-    // Keysmith's decodeGrant reads any node text: a piece node with no salt is damaged, not the wrong key.
+    // Keysmith refuses a piece node with no salt as it decodes the Grant: damaged, not the wrong key.
     const text = (s: string) => [
       0x60 + s.length,
       ...new TextEncoder().encode(s),
@@ -685,6 +686,44 @@ describe('Delivery shares', () => {
     )
   })
 
+  test('a plain Grant for a same-salt piece under another group key is another upload, in our words', async () => {
+    const labels = labelsFor()
+    const { link, accessKey } = await createShare({
+      sender: { owner: OWNER },
+      rootCid: ROOT,
+      labels,
+      mode: 'restricted',
+    })
+    const sameSalt = pieceMetadata(
+      { owner: OWNER.address, groupKeyId: `0x${'ab'.repeat(16)}` },
+      { salt: (labels as unknown as { 'foc/salt': never })['foc/salt'] }
+    )
+    await assert.rejects(openLink(link, accessKey, sameSalt), {
+      code: 'other-upload',
+      message: 'This share is for another upload',
+    })
+  })
+
+  test('a plain Grant whose ephemeral key is off the curve is damaged, not the wrong Access key', async () => {
+    const labels = labelsFor()
+    const { link, accessKey } = await createShare({
+      sender: { owner: OWNER },
+      rootCid: ROOT,
+      labels,
+      mode: 'restricted',
+    })
+    const parsed = parseShareLink(link)
+    const T = shareKey(parsed, accessKey)
+    const damagedGrant = encodeGrant({
+      ...decodeGrant(parsed.payload),
+      epk: `0x04${'ff'.repeat(64)}`,
+    })
+    const relinked = parseShareLink(
+      formatShareLink(VIEWER, ROOT, damagedGrant, T)
+    )
+    await assert.rejects(shareOwner(relinked, T), { code: 'damaged-link' })
+  })
+
   test('a root Delivery opens only its own upload', async () => {
     const labels = labelsFor()
     const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
@@ -817,6 +856,27 @@ describe('Delivery shares', () => {
         ))(),
       { code: 'wrong-access-key' }
     )
+  })
+
+  test('a cancel while the share opens returns no key', async () => {
+    const labels = labelsFor()
+    const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
+    const parsed = parseShareLink(formatShareLink(VIEWER, ROOT, payload, T))
+    const cancelled = new AbortController()
+    const pending = shareKeyResolver(parsed, T)(
+      { appMetadata: labels } as never,
+      cancelled.signal
+    )
+    cancelled.abort()
+    await assert.rejects(async () => pending, { name: 'AbortError' })
+    // A share that fails after the cancel is the cancel, not another upload.
+    const late = new AbortController()
+    const other = shareKeyResolver(parsed, T)(
+      { appMetadata: labelsFor() } as never,
+      late.signal
+    )
+    late.abort()
+    await assert.rejects(async () => other, { name: 'AbortError' })
   })
 
   test('an envelope with no Keysmith labels is one this version cannot read, not another upload', async () => {

@@ -25,7 +25,11 @@ import {
   NotOwnerError,
 } from '../src/errors.ts'
 import { checkGroup } from '../src/group-key.ts'
-import { grantForWrite, openSessionGrants } from '../src/keys.ts'
+import {
+  grantForWrite,
+  grantKeyResolver,
+  openSessionGrants,
+} from '../src/keys.ts'
 import {
   CALIBRATION_CHAIN_ID,
   FAR_FUTURE,
@@ -236,6 +240,101 @@ describe('encrypt and decrypt', () => {
       { name: 'DecryptError', code: 'decrypt-failed' }
     )
     assert.equal(signatures, 0)
+  })
+
+  test('a cancel after FEE has decrypted the last chunk still fails decryptToSink, and writes nothing more', async () => {
+    const { bytes } = await seal(owner)
+    const cancelled = new AbortController()
+    const memory = memorySink()
+    let writes = 0
+    const sink = {
+      begin: (tree: Parameters<typeof memory.begin>[0]) => {
+        memory.begin(tree)
+        // A small upload is one chunk: FEE has verified it by now.
+        cancelled.abort()
+      },
+      write: (path: string, offset: number, chunk: Uint8Array) => {
+        writes++
+        memory.write(path, offset, chunk)
+      },
+    }
+    await assert.rejects(
+      decryptToSink(streamOf(bytes), ownerKeyResolver(OWNER), sink, {
+        signal: cancelled.signal,
+      }),
+      { name: 'DecryptError', code: 'decrypt-failed' }
+    )
+    assert.equal(writes, 0)
+  })
+
+  test('a cancel while the wallet signs stops the second signature and returns no key', async () => {
+    const { labels } = await seal(owner)
+    const cancelled = new AbortController()
+    let signatures = 0
+    const slow = {
+      address: OWNER.address,
+      signTypedData: async (
+        args: Parameters<typeof OWNER.signTypedData>[0]
+      ) => {
+        signatures++
+        cancelled.abort()
+        return OWNER.signTypedData(args)
+      },
+    }
+    await assert.rejects(
+      async () =>
+        ownerKeyResolver(slow)(
+          { appMetadata: labels } as never,
+          cancelled.signal
+        ),
+      { name: 'AbortError' }
+    )
+    assert.equal(signatures, 1)
+  })
+
+  test('a cancel while the Grants are fetched or opened returns no key', async () => {
+    const { labels } = await seal(owner)
+    const held = await session()
+    if (!('session' in held)) throw new Error('unreachable')
+    const early = new AbortController()
+    early.abort()
+    let fetched = false
+    await assert.rejects(
+      async () =>
+        grantKeyResolver(async () => {
+          fetched = true
+          return held.session
+        })({ appMetadata: labels } as never, early.signal),
+      { name: 'AbortError' }
+    )
+    assert.equal(fetched, false, 'a cancelled stream fetches no session')
+    const late = new AbortController()
+    await assert.rejects(
+      async () =>
+        grantKeyResolver(async () => {
+          late.abort()
+          return held.session
+        })({ appMetadata: labels } as never, late.signal),
+      { name: 'AbortError' }
+    )
+    const opening = new AbortController()
+    const pending = grantKeyResolver(held.session)(
+      { appMetadata: labels } as never,
+      opening.signal
+    )
+    opening.abort()
+    await assert.rejects(async () => pending, { name: 'AbortError' })
+    // A Grant refused after the cancel is the cancel, and the Grants after it go unopened and unreported.
+    const refused = new AbortController()
+    const reported: string[] = []
+    const failing = grantKeyResolver({
+      ...held.session,
+      grants: ['fgr1_', ...held.session.grants],
+      onIgnored: (error) => reported.push(error.code),
+    })({ appMetadata: labels } as never, refused.signal)
+    refused.abort()
+    await assert.rejects(async () => failing, { name: 'AbortError' })
+    assert.deepEqual(reported, [])
   })
 
   test('another wallet gets a message naming the owner and the group key', async () => {
@@ -586,6 +685,19 @@ describe('encrypt and decrypt', () => {
     const crypto = new fee.errors.CryptoOperationError('decrypt failed')
     assert.equal(toDecryptError(crypto).code, 'decrypt-failed')
     assert.equal(toDecryptError(crypto).cause, crypto)
+  })
+
+  test('a cut envelope that declares no length is truncated, and only excess bytes are longer than the header', () => {
+    // FEE's base class, as its chunk layout throws for a final chunk too short to hold a tag when no plaintext_length is declared.
+    const layout = new fee.errors.InvalidCiphertextLengthError('layout')
+    assert.equal(toDecryptError(layout).code, 'truncated')
+    assert.equal(
+      toDecryptError(new fee.errors.TruncatedCiphertextError('cut')).code,
+      'truncated'
+    )
+    const excess = toDecryptError(new fee.errors.ExcessCiphertextError('more'))
+    assert.equal(excess.code, 'wrong-key-or-modified')
+    assert.match(excess.message, /longer than its header declares/)
   })
 
   test('owner mode refuses a wallet address viem would refuse, before it signs, naming no value', async () => {
