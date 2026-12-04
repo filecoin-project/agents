@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1" name="viewport" />
+    <meta content="light dark" name="color-scheme" />
+    <meta content="no-referrer" name="referrer" />
+    <title>filecoin.page</title>
+    <link href="/_fp/icon.svg" rel="icon" type="image/svg+xml" />
+    <link crossorigin href="https://cid.contact" rel="preconnect" />
+    <style>
+      html {
+        background: light-dark(#fbfbfa, #111214);
+        color: light-dark(#17181a, #ececee);
+        font: 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+      }
+      .boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        color: light-dark(#6a6d73, #9a9da3);
+        opacity: 0;
+        animation: boot-in 0.2s ease-out 0.35s forwards;
+      }
+      .boot i {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 2px solid currentColor;
+        border-right-color: transparent;
+        animation: boot-spin 0.7s linear infinite;
+      }
+      @keyframes boot-in {
+        to {
+          opacity: 1;
+        }
+      }
+      @keyframes boot-spin {
+        to {
+          transform: rotate(1turn);
+        }
+      }
+    </style>
+    <script src="/src/app/main.ts" type="module" ></script>
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot" role="status"><i></i><span>Finding storage providers</span></div>
+    </div>
+  </body>
+</html>

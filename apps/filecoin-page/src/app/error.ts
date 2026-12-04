@@ -1,0 +1,62 @@
+/**
+ * Error screens. Each retrieval code gets a title that says what happened
+ * and a line that says what to do next.
+ *
+ * @module
+ */
+
+import { h } from './dom.ts'
+
+/** A title and a next step for each code. */
+const COPY: Record<string, [title: string, next: string]> = {
+  'no-providers': [
+    'No provider found',
+    'No storage provider that a browser can reach lists this CID. Content stored a moment ago can take a minute to appear. Try again shortly.',
+  ],
+  unavailable: [
+    'Providers did not answer',
+    'Providers list this content, but none returned it. Try again in a moment.',
+  ],
+  'not-found': [
+    'Nothing at this path',
+    'The CID is stored, but it has no file or folder here.',
+  ],
+  'bad-block': [
+    'Content failed verification',
+    'Every provider returned bytes that do not match the CID, so nothing was shown.',
+  ],
+  unsupported: [
+    'Format not supported',
+    'This content uses a format this gateway cannot read.',
+  ],
+  'no-service-worker': ['Service worker unavailable', ''],
+}
+
+/**
+ * Show an error in place of content, with a retry button.
+ *
+ * @param container - The element to fill.
+ * @param error - The error. An object with `code` and `message` picks its own copy.
+ */
+export function showError(container: HTMLElement, error: unknown): void {
+  const code = (error as { code?: unknown } | null)?.code
+  const message =
+    error instanceof Error ? error.message : 'Something went wrong'
+  const [title, next] = (typeof code === 'string' ? COPY[code] : undefined) ?? [
+    'Something went wrong',
+    message,
+  ]
+  container.replaceChildren(
+    h(
+      'div',
+      { class: 'notice', role: 'alert' },
+      h('h1', {}, title),
+      h('p', {}, next === '' ? message : next),
+      h(
+        'button',
+        { class: 'button', type: 'button', onclick: () => location.reload() },
+        'Try again'
+      )
+    )
+  )
+}

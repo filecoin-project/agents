@@ -1,0 +1,43 @@
+{
+  "name": "filecoin-page",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "filecoin.page: a verifying IPFS gateway and encrypted share viewer that runs in a service worker",
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build && vite build -c vite.sw.config.ts",
+    "preview": "vite preview",
+    "typecheck": "wrangler types --check && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "test:e2e": "node e2e/run.ts",
+    "lint": "biome check .",
+    "deploy": "wrangler deploy",
+    "cf-preview": "wrangler preview",
+    "check": "pnpm typecheck && pnpm test && pnpm lint"
+  },
+  "dependencies": {
+    "@filecoin-project/encryption": "workspace:*",
+    "@ipld/dag-pb": "4.2.0",
+    "@multiformats/murmur3": "2.2.8",
+    "@pierre/diffs": "1.7.2",
+    "@pierre/highlights": "0.6.0",
+    "@pierre/trees": "1.1.0",
+    "@pierre/words": "0.3.0",
+    "filecoin-encryption-envelope": "0.1.2",
+    "ipfs-unixfs": "13.1.2",
+    "multiformats": "14.0.8",
+    "pdfjs-dist": "6.5.438",
+    "viem": "2.58.8"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "1.69.1",
+    "@ipld/car": "6.2.1",
+    "@types/node": "catalog:",
+    "ipfs-unixfs-importer": "17.1.1",
+    "playwright": "1.63.0",
+    "typescript": "catalog:",
+    "vite": "8.3.8",
+    "wrangler": "4.163.0"
+  }
+}
