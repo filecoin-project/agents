@@ -51,6 +51,7 @@ import {
 } from '../shared/protocol.ts'
 import { parseRange, resolveRange } from '../shared/range.ts'
 import {
+  canonicalLocation,
   MAX_REDIRECTS_BYTES,
   matchRedirects,
   parseRedirects,
@@ -154,6 +155,11 @@ function serve(share: Share, request: ReadRequest): void {
   const directory = files.get(path)?.kind === 'directory'
   if (directory) path = `${path}/index.html`
   const entry = files.get(path)
+  // A folder without an index.html exists, so no rule applies to it.
+  if (directory && entry?.kind !== 'file') {
+    fail(request.port, 404, 'Not found')
+    return
+  }
   if (entry == null || entry.kind !== 'file') {
     void serveByRule(share, request)
     return
@@ -200,11 +206,22 @@ async function serveByRule(share: Share, request: ReadRequest): Promise<void> {
       )
       return
     }
+    let location: string
+    try {
+      location = `${root}${canonicalLocation(match.location)}`
+    } catch {
+      fail(
+        port,
+        404,
+        `A rule of ${REDIRECTS_FILE} leads above the root of this share.`
+      )
+      return
+    }
     port.postMessage({
       ok: false,
       status: match.status,
       message: '',
-      location: `${root}${match.location}`,
+      location,
     } satisfies ReadHead)
     port.close()
     return

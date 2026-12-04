@@ -977,9 +977,6 @@ const MAX_RULE_ROOTS = 8
 /** The `_redirects` rules of each site root, by {@link ruleKey}: `undefined` for a root without the file. */
 const ruleBook = new Map<string, Promise<RedirectRule[] | undefined>>()
 
-/** The rules of each root whose file has been read, so a navigation can tell without waiting. */
-const knownRules = new Map<string, RedirectRule[] | undefined>()
-
 /** The key of a site root in {@link ruleBook}. */
 const ruleKey = ({ cid, base }: Root): string =>
   [cid.toString(), ...base].join('/')
@@ -996,25 +993,16 @@ function siteRules(root: Root): Promise<RedirectRule[] | undefined> {
   const key = ruleKey(root)
   let rules = ruleBook.get(key)
   if (rules == null) {
-    rules = readRules(root).then(
-      (found) => {
-        knownRules.set(key, found)
-        return found
-      },
-      (error: unknown) => {
-        // A broken file stays broken. Any other failure is tried again.
-        if (
-          !(error instanceof RetrievalError && error.code === 'bad-redirects')
-        )
-          ruleBook.delete(key)
-        throw error
-      }
-    )
+    rules = readRules(root).catch((error: unknown) => {
+      // A broken file stays broken. Any other failure is tried again.
+      if (!(error instanceof RetrievalError && error.code === 'bad-redirects'))
+        ruleBook.delete(key)
+      throw error
+    })
     ruleBook.set(key, rules)
     for (const oldest of ruleBook.keys()) {
       if (ruleBook.size <= MAX_RULE_ROOTS) break
       ruleBook.delete(oldest)
-      knownRules.delete(oldest)
     }
   }
   return rules
@@ -1252,7 +1240,9 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
     // A name that says video, PDF, or image opens in a viewer. The shell asks for what it
     // needs, so no request for the file's bytes is opened here and then thrown away.
     // A path that ends with a slash names a folder, whatever it is called: `three.js/` is one.
-    // A site with `_redirects` rules is the exception: a missing path may get a web page.
+    // A site with `_redirects` rules is the exception: a missing path may get a web page, a
+    // redirect, or a status of its own. The root's block says whether the file is there, and
+    // the shell would ask for that block next in any case.
     const named = url.pathname.endsWith('/')
       ? undefined
       : typeFromName(own.at(-1) ?? '')
@@ -1261,7 +1251,10 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
       !wantsBytes &&
       named != null &&
       viewerKind(named) !== 'html' &&
-      knownRules.get(ruleKey(root)) == null
+      !(await siteRules(root).then(
+        (rules) => rules != null,
+        () => true
+      ))
     )
       return await shell(event)
     if (request.method === 'HEAD') {
@@ -1326,7 +1319,16 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
         failed = ruleError
       }
     }
-    if (page) return await shell(event)
+    if (page) {
+      const shown = await shell(event)
+      // The spec answers a broken `_redirects` file with a 500. The shell shows why.
+      if (failed instanceof RetrievalError && failed.code === 'bad-redirects')
+        return new Response(shown.body, {
+          status: STATUS['bad-redirects'],
+          headers: shown.headers,
+        })
+      return shown
+    }
     return failure(failed)
   }
 }
@@ -1504,16 +1506,20 @@ async function relay(
         })
   const first = answer.head
   const port1 = answer.port
-  // A rule of the share's `_redirects` sends the frame elsewhere in the same share, and nowhere else.
-  if (
-    !first.ok &&
-    first.location?.startsWith(`${ENCRYPTED_PREFIX}${session}/`) === true &&
-    [301, 302, 303, 307, 308].includes(first.status)
-  )
-    return Response.redirect(
-      `${self.location.origin}${first.location}`,
-      first.status
-    )
+  // A rule of the share's `_redirects` sends the frame elsewhere in the same share, and nowhere
+  // else. The check reads the URL as the browser will, after it resolves the path.
+  if (!first.ok && first.location != null) {
+    const target = new URL(first.location, self.location.origin)
+    const inShare =
+      target.origin === self.location.origin &&
+      target.pathname.startsWith(`${ENCRYPTED_PREFIX}${session}/`)
+    if (inShare && [301, 302, 303, 307, 308].includes(first.status))
+      return Response.redirect(target.href, first.status)
+    return new Response('Not found', {
+      status: 404,
+      headers: { 'cache-control': 'no-store' },
+    })
+  }
   if (!first.ok || port1 == null) {
     const headers = new Headers({ 'cache-control': 'no-store' })
     if (!first.ok && first.size != null)

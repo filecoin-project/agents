@@ -11,7 +11,7 @@
  * @module
  */
 
-import { canonicalPath } from './path.ts'
+import { canonicalPath, pathSegments } from './path.ts'
 
 /** The file's name, at the site's root. */
 export const REDIRECTS_FILE = '_redirects'
@@ -231,6 +231,25 @@ function matchRule(
     else if (part !== segment) return undefined
   }
   return from.length === segments.length ? values : undefined
+}
+
+/**
+ * A redirect's path, written so that a prefix put in front of it stays in
+ * front: its `.` and `..` segments resolved, and each segment encoded once.
+ * Its trailing slash, query, and fragment are kept. A share puts its own
+ * prefix in front, and a browser that resolved a `..` after the prefix
+ * would send the frame out of the share.
+ *
+ * @param location - A path that starts with `/`, with its query and fragment.
+ * @throws {PathError} When a `..` climbs above the root.
+ */
+export function canonicalLocation(location: string): string {
+  const end = location.search(/[?#]/)
+  const path = end === -1 ? location : location.slice(0, end)
+  const rest = end === -1 ? '' : location.slice(end)
+  const segments = pathSegments(path)
+  const slash = segments.length > 0 && /\/\.{0,2}$/.test(path) ? '/' : ''
+  return `/${segments.map(encodeSegment).join('/')}${slash}${rest}`
 }
 
 /**

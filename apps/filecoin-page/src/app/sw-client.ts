@@ -132,7 +132,11 @@ export async function statPath(
   const reply = (await response.json()) as StatReply
   if ('error' in reply) throw fromApi(reply.error)
   if ('redirect' in reply) {
-    location.replace(reply.redirect)
+    // An HTTP redirect keeps the fragment of the address when its target has none, and so does this one.
+    const target = new URL(reply.redirect)
+    if (target.hash === '' && !reply.redirect.endsWith('#'))
+      target.hash = location.hash
+    location.replace(target)
     // The page is leaving, so nothing waits on an answer.
     return await new Promise<never>(() => undefined)
   }

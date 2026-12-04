@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canonicalLocation,
   MAX_REDIRECTS_BYTES,
   matchRedirects,
   parseRedirects,
@@ -79,6 +80,27 @@ describe('parseRedirects', () => {
     expect(
       parseRedirects(new Uint8Array(MAX_REDIRECTS_BYTES).fill(0x23))
     ).toStrictEqual([])
+  })
+})
+
+describe('canonicalLocation', () => {
+  it('resolves dot segments and encodes each segment once', () => {
+    expect(canonicalLocation('/a/./b/../c/')).toBe('/a/c/')
+    expect(canonicalLocation('/a%2F..%2Fb?x=1#top')).toBe('/b?x=1#top')
+    expect(canonicalLocation('/caf%C3%A9 x')).toBe('/caf%C3%A9%20x')
+    expect(canonicalLocation('/a\\..\\b')).toBe('/a%5C..%5Cb')
+    expect(canonicalLocation('/a/..')).toBe('/')
+    expect(canonicalLocation('/a/b/..')).toBe('/a/')
+    expect(canonicalLocation('/')).toBe('/')
+  })
+
+  it('refuses a path that climbs above the root', () => {
+    expect(() => canonicalLocation('/../x')).toThrow(
+      'This path leaves the root'
+    )
+    expect(() => canonicalLocation('/a/%2E%2E/%2E%2E/x')).toThrow(
+      'This path leaves the root'
+    )
   })
 })
 

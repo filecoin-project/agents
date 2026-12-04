@@ -362,7 +362,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
     'secret/index.html':
       '<!doctype html><title>Secret site</title><link rel="stylesheet" href="/style.css"><p id="secret">Decrypted page</p><a id="more" href="/more">More</a><script>parent.document.title = "scripted"</script>',
     'secret/_redirects':
-      '/old /more/ 301\n/away https://example.net/ 302\n/* /missing.html 404\n',
+      '/old /more/ 301\n/away https://example.net/ 302\n/escape/:up /:up/../../../../index.html 301\n/* /missing.html 404\n',
     'secret/missing.html':
       '<!doctype html><title>Missing</title><p id="share-404">Not in the share</p>',
     'secret/more/index.html':

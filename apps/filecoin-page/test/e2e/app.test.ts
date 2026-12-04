@@ -407,9 +407,10 @@ scenario('_redirects serves a single-page app', async (page) => {
 scenario(
   '_redirects redirects, rewrites, and serves error pages',
   async (page) => {
-    await page.goto(url(content.redirects, '/old/page?ref=1'))
+    // A first visit: the shell follows the redirect, and keeps the fragment as HTTP does.
+    await page.goto(url(content.redirects, '/old/page?ref=1#heading'))
     await page.waitForSelector('#new')
-    expect(page.url()).toBe(url(content.redirects, '/new/?ref=1'))
+    expect(page.url()).toBe(url(content.redirects, '/new/?ref=1#heading'))
     await page.goto(url(content.redirects, '/posts/7'))
     await page.waitForSelector('#new')
     expect(page.url()).toBe(url(content.redirects, '/new/?post=7'))
@@ -444,11 +445,24 @@ scenario(
   }
 )
 
+scenario(
+  'a 404 rule answers a missing image path before the rules are read',
+  async (page) => {
+    // The home page exists, so the worker has not read the rules yet.
+    await page.goto(url(content.redirects, '/'))
+    await page.waitForSelector('#spa[data-route]')
+    const missing = await page.goto(url(content.redirects, '/private/hero.png'))
+    await page.waitForSelector('#custom-404')
+    expect(missing?.status()).toBe(404)
+  }
+)
+
 scenario('a broken _redirects file shows what is wrong', async (page) => {
   // Paths that exist are served as usual.
   await page.goto(url(content.brokenRedirects, '/'))
   await page.waitForSelector('#broken-home')
-  await page.goto(url(content.brokenRedirects, '/missing'))
+  const broken = await page.goto(url(content.brokenRedirects, '/missing'))
+  expect(broken?.status()).toBe(500)
   await page.waitForSelector('[role="alert"] h1')
   expect(await page.textContent('[role="alert"] h1')).toBe(
     'This site has a broken _redirects file'
@@ -512,16 +526,24 @@ scenario('an open share link decrypts in the browser', async (page) => {
     const moved = await fetch(`${base}old`)
     const missing = await fetch(`${base}nowhere`)
     const away = await fetch(`${base}away`)
+    // A target that climbs out of the share once the browser resolves its dots.
+    const climbed = await fetch(`${base}escape/x`)
+    // A folder without an index.html exists, so no rule answers for it.
+    const folder = await fetch(`${base}src/`)
     return {
       moved: [moved.status, new URL(moved.url).pathname.endsWith('/more/')],
       missing: [missing.status, (await missing.text()).includes('share-404')],
       away: away.status,
+      escape: climbed.status,
+      folder: [folder.status, (await folder.text()).includes('share-404')],
     }
   })
   expect(shared).toStrictEqual({
     moved: [200, true],
     missing: [404, true],
     away: 404,
+    escape: 404,
+    folder: [404, false],
   })
   // No file name reaches the address bar.
   expect(!page.url().includes('secret')).toBeTruthy()
