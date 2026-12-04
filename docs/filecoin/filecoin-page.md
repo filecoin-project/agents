@@ -64,10 +64,10 @@ A later visit never reaches the Worker for content. The service worker answers t
 
 The service worker is the gateway. It has no Helia and no libp2p. It speaks two HTTP protocols and verifies everything it reads.
 
-1. **Find providers.** It asks [delegated routing](https://specs.ipfs.tech/routing/http-routing-v1/) at `cid.contact` and `delegated-ipfs.dev` at the same time, and reads each answer as a stream. It asks each router for gateway providers only (`filter-protocols=transport-ipfs-gateway-http`), which leaves Bitswap peers out of the answer. It keeps a provider that lists a [trustless gateway](https://specs.ipfs.tech/http-gateways/trustless-gateway/) on an https DNS address, which is what a browser can fetch. The first usable provider starts the download. The rest arrive as fallbacks. One more origin goes after everything the routers list: the public recursive gateway `trustless-gateway.link`, which fetches from IPFS peers a browser can't reach. Its blocks are verified like any other provider's. It is asked only after every listed provider has failed during the request, so it is never raced against one, and `VITE_FALLBACK_GATEWAYS` replaces it or turns it off.
+1. **Find providers.** It asks [delegated routing](https://specs.ipfs.tech/routing/http-routing-v1/) at `cid.contact` and `delegated-ipfs.dev` at the same time, and reads each answer as a stream. It asks each router for gateway providers only (`filter-protocols=transport-ipfs-gateway-http`), which leaves Bitswap peers out of the answer. It keeps a provider that lists a [trustless gateway](https://specs.ipfs.tech/http-gateways/trustless-gateway/) on an https DNS address, which is what a browser can fetch. The first request for a root goes to the first two providers at once, and the one that answers first serves the requests after it. The rest are fallbacks. One more origin goes after everything the routers list: the public recursive gateway `trustless-gateway.link`, which fetches from IPFS peers a browser can't reach. Its blocks are verified like any other provider's. It is asked only after every listed provider has failed during the request, so it is never raced against one, and `VITE_FALLBACK_GATEWAYS` replaces it or turns it off.
 2. **Fetch one CAR.** For a path, it asks one provider for `/ipfs/{root}/{path}?format=car&dag-scope=entity`, with `entity-bytes` for a range. The answer holds every block from the root to the file's last byte in the order the reader needs them, so resolving a path and reading the file cost one request. Curio answers these requests, as [Retrieval through `/get/{cid}`](retrieval.md) records.
 3. **Verify.** It hashes each block with WebCrypto and compares the hash with the CID before any byte of it is used. A block that fails is dropped, and the provider that sent it is moved to the back.
-4. **Recover.** If a stream stops, the worker asks again from the byte it stopped at, on the same provider or the next. A provider that doesn't serve CARs gets single block requests, six in flight at a time. The worker learns this from a 200 that isn't a CAR, or from a refused CAR request followed by a block the same provider did serve, and stops asking that provider for CARs. A request that hasn't answered in 1.5 seconds is raced against the next provider.
+4. **Recover.** If a stream stops, the worker asks again from the byte it stopped at, on the same provider or the next. A provider that doesn't serve CARs gets single block requests, six in flight at a time. The worker learns this from a 200 that isn't a CAR, or from a refused CAR request followed by a block the same provider did serve, and stops asking that provider for CARs. Once a provider has answered for a root, a request goes to that provider alone, and a request that hasn't answered in 1.5 seconds is raced against the next provider.
 5. **Remember.** Verified directory and file-structure blocks go to the Cache API, and so do the data blocks of files up to 8 MiB. The provider list is fresh for 10 minutes and usable for a day. A second visit to a small site makes no network request.
 
 A range request from a video player becomes a CAR request for only those bytes. A cancelled download cancels the provider request.
@@ -120,7 +120,7 @@ Three rules protect the person who opens a share:
 
 The shell, `src/app/main.ts`, is plain TypeScript that draws nothing. It is the only script a first visit waits for, and it is about 30 kB. A stored website's first visit loads the shell, starts the service worker, and reloads into the site.
 
-Every screen is React, loaded after the shell decides that a screen is needed: the home page, the file browser, the share forms, and the errors. `src/app/ui.tsx` holds the React root and imports the stylesheet, so React and Tailwind CSS arrive together, about 115 kB and 13 kB compressed. Each viewer is a chunk of its own, fetched when a file of its kind opens.
+Every screen is React, in chunks the shell loads on its own: the home page, the file browser, the share forms, and the errors. `src/app/ui.tsx` holds the React root and imports the stylesheet, so React and Tailwind CSS arrive together, about 115 kB and 13 kB compressed. Each viewer is a chunk of its own, fetched when a file of its kind opens. The file browser fetches the chunk before it changes the pane, so the viewer never suspends. React keeps a `Suspense` fallback on the screen for 300 ms once it has shown one, and a cached chunk would wait that long too. The shell starts to load the file browser as soon as the service worker controls the page, while the provider answers the first request. A stored website's first visit fetches those 130 kB unused.
 
 The components are [shadcn/ui](https://ui.shadcn.com) on [Base UI](https://base-ui.com), added with the shadcn CLI into `src/components/ui`. `components.json` matches `apps/filecoin-app`: the `base-luma` style, lucide icons, Inter, and the Filecoin brand colors as theme tokens in `src/styles.css`. Dark mode follows the system through a media query, because the Content Security Policy forbids the inline script that a class-based switch needs.
 
@@ -145,7 +145,7 @@ A Cloudflare Worker with [static assets](https://developers.cloudflare.com/worke
 
 - `/ipfs/{cid}` and `/ipns/{name}` on the apex, with a redirect to the content origin.
 - A missing file under `/_fp/`, with a 404. A shell with a 200 in its place could be cached as that file.
-- Every other path on every host, with the shell and its Content Security Policy.
+- Every other path on every host, with the shell and its Content Security Policy. A tab that navigates to a root CID's host also gets two `Link` headers that preload the router lookups, so the lookups start before the shell's script has loaded. The service worker's own request for the shell gets none, so a later visit preloads nothing.
 
 `wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. No workflow deploys the app.
 
@@ -221,13 +221,29 @@ What the runs show:
 - **The first paint Chromium reports is late: 1.2 to 1.7 seconds, against 0.2 seconds on inbrowser.link.** A visitor sees the loading mark from about 0.6 seconds, because its fade-in starts after 350 ms and Chromium doesn't count it as a paint. The first real content still depends on the whole chain below.
 - **The cold chain is serial.** For the image: the shell arrives at 0.3 seconds, its two scripts at 0.5 seconds, the routers answer at 0.8 seconds, the provider answers `stat` at 1.7 seconds, and only then does the page ask for React, the stylesheet, and the viewer, which arrive by 2.2 seconds.
 
-Changes these numbers suggest, largest first. None is made yet:
+### What changed after the measurement
 
-1. **Mount a viewer without a `Suspense` fallback.** Import the viewer's chunk before React renders it, so no fallback shows and no 300 ms wait starts. Expected gain: 0.3 seconds on every file view, cold and warm, and 0.6 seconds on a share.
-2. **Race the first request.** Ask the first two or three providers for the root block at once and stay with the winner, instead of waiting 1.5 seconds (`HEDGE_MS`) before a second provider is asked. Expected gain: up to 0.7 seconds when the first provider listed is slow, as it was for the image.
-3. **Load the UI while the provider answers.** On a first visit, fetch `ui-*.js` and `ui-*.css` as soon as the service worker controls the page, instead of after `stat` answers. A stored website wastes 130 kB once. Expected gain: about 0.35 seconds on every cold viewer.
-4. **Start the router lookups from the HTML.** The Worker knows the CID from the hostname, so the shell can carry `<link rel="preload" as="fetch" crossorigin>` for both router URLs, and the 0.5 kB `rolldown-runtime` chunk can be inlined or preloaded. The lookups then start at 0.3 seconds instead of 0.5 seconds.
-5. **Show the loading mark sooner.** Drop the 350 ms delay to about 100 ms, so a slow first visit shows that it is working earlier.
+The same day, five changes went in. They are not deployed yet, so the table above is still the deployed app.
+
+1. **A viewer mounts without a `Suspense` fallback.** The file browser fetches the viewer's chunk before it changes the pane, and the tree's chunk before it draws the tree.
+2. **The first request for a root races two providers.** The winner serves the requests after it. `HEDGE_MS` still adds a provider when one is slow.
+3. **The file browser loads while the provider answers.** The shell imports it as soon as the service worker controls the page, and no longer waits for `stat`.
+4. **The Worker preloads the router lookups.** A navigation to a root CID's host gets `Link: rel=preload` headers for both routers. The page's lookup sends no `Accept` header, so the browser answers it from the preload.
+5. **The loading mark shows after 100 ms**, not 350 ms.
+
+Both builds were then served from the same machine with `vite preview` and measured with the same script, 5 runs each, against the real routers and providers. A local shell arrives in 20 ms, so these numbers show the wait inside the page and hide most of what changes 3 and 4 save on a real connection.
+
+| Content         | Warm, before | Warm, after | Cold, before | Cold, after |
+| --------------- | ------------ | ----------- | ------------ | ----------- |
+| Website         | 0.29 s       | 0.28 s      | 1.46 s       | 1.48 s      |
+| Folder          | 0.22 or 0.83 s | 0.27 s    | 1.36 s       | 1.35 s      |
+| Image           | 0.41 s       | 0.16 s      | 0.74 s       | 0.72 s      |
+| Video, can play | 0.41 s       | 0.20 s      | 1.54 s       | 1.26 s      |
+| Encrypted share | 0.88 s       | 0.37 s      | 1.37 s       | 1.36 s      |
+
+The warm numbers are the 300 ms wait going away, once for a file and twice for a share. The warm folder took either 0.22 or 0.83 seconds before, and takes 0.27 seconds now. The cold numbers moved less than they vary from run to run, between 0.85 and 1.9 seconds for the folder, so they show no loss and no clear gain. The provider race picked `trustless.filebase.io` over `a-fil-http.aur.lu` for the image, and both took about 0.5 seconds. Pinata's gateway, the fast one in the first measurement, is fourth in the routers' list and refuses CAR requests.
+
+Run `node e2e/bench.ts 7` again after the next deploy to replace the first table.
 
 ## Decision log
 
@@ -257,6 +273,10 @@ Changes these numbers suggest, largest first. None is made yet:
 | 22  | `trustless-gateway.link` is the last provider of every root                                                                  | 11 of 13 public DNSLink sites checked are held only by Bitswap peers. A recursive gateway reaches them, and every block is still verified                                                                                                                                               |
 | 23  | Cloudflare Web Analytics is off for the zone                                                                                 | The shell's Content Security Policy blocks the injected beacon, and the app collects nothing about its visitors                                                                                                                                                                         |
 | 24  | Every test runs on Vitest, as three projects: `unit` in Node.js, `browser` in Vitest Browser Mode, and `e2e` with Playwright | One runner, one assertion style, and the one `apps/filecoin-api` uses. Browser Mode runs a test inside one page, so it runs the unit tests and the components in Chromium. The end-to-end tests cross origins and install service workers, so Playwright still drives them from Node.js |
+| 25  | The file browser fetches a viewer's chunk before it draws the viewer                                | React shows a `Suspense` fallback for at least 300 ms. A warm image showed at 0.41 seconds with the wait, and at 0.16 seconds without it                             |
+| 26  | The first request for a root races two providers                                                    | The routers' order says nothing about speed. Two requests cost one aborted request per root, and every request after the first goes to the winner                    |
+| 27  | The shell loads the file browser before it knows that a screen is needed                            | It overlaps the provider's first answer. A stored website's first visit downloads 130 kB that it doesn't use, once                                                   |
+| 28  | The Worker preloads the router lookups with `Link` headers, for tab navigations only                | The lookups start with the response headers, not after the shell's script. The service worker's copy of the shell gets no header, so a warm visit stays off the network |
 
 ## Limits and follow-ups
 
@@ -268,7 +288,7 @@ Changes these numbers suggest, largest first. None is made yet:
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page once it is deployed.
-- **Single files open about 0.4 seconds later than on inbrowser.link.** [Load times against the two apps it replaces](#load-times-against-the-two-apps-it-replaces) has the measurements and five changes that would close the gap.
+- **The speedups of 2026-12-04 are not measured on the deployed app.** [Load times against the two apps it replaces](#load-times-against-the-two-apps-it-replaces) has the numbers from before them, and the local numbers after.
 - **No deploy workflow.** A deploy is `pnpm --filter filecoin-page run deploy` by hand, with access to the account that holds the zone.
 - **Bitswap-only content depends on one public gateway.** Content held only by IPFS peers loads through `trustless-gateway.link` or not at all, and that covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
 - **A stored site can't register a service worker of its own.**
