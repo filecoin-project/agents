@@ -88,6 +88,20 @@ const text = (message: string, status: number): Response =>
     },
   })
 
+/**
+ * Whether an `Accept` header asks for HTML. `text/html;q=0` refuses it.
+ *
+ * @param accept - The header's value, or `null` when the request has none.
+ */
+function acceptsHtml(accept: string | null): boolean {
+  return (accept ?? '').split(',').some((range) => {
+    const [type = '', ...params] = range.split(';').map((part) => part.trim())
+    if (type.toLowerCase() !== 'text/html') return false
+    const q = params.find((param) => /^q=/i.test(param))
+    return q == null || Number(q.slice(2)) > 0
+  })
+}
+
 export default {
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url)
@@ -171,7 +185,7 @@ export default {
           )
         }
         // Only a tab can show the app's error screen. Any other client gets the reason as text.
-        if (!(request.headers.get('accept') ?? '').includes('text/html'))
+        if (!acceptsHtml(request.headers.get('accept')))
           return text(refused, 400)
       }
     }

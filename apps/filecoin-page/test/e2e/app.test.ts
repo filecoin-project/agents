@@ -350,6 +350,11 @@ scenario(
     await page.waitForSelector('.view-html iframe')
     const frame = page.frameLocator('.view-html iframe')
     await frame.locator('#hello').waitFor()
+    // A missing path under the file browser leads back to the file browser's root.
+    await page.goto(url(content.site, '/_fp/browse/missing.txt'))
+    await page.getByRole('button', { name: 'Open the root' }).click()
+    await page.waitForURL(url(content.site, '/_fp/browse/'))
+    await page.waitForSelector('.view-html iframe')
   }
 )
 
@@ -488,6 +493,20 @@ scenario('the file browser fits a phone', async (page) => {
       `${path} badge`
     ).toBeTruthy()
   }
+  // The narrowest phones keep the root on one line and still show the open file's name.
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(url(content.folder, '/src/main.ts'))
+  await page.waitForSelector('.view')
+  const crumbs = page.locator('nav[aria-label="Path"] li')
+  const rootBox = await crumbs.first().boundingBox()
+  const fileBox = await crumbs.last().boundingBox()
+  expect(rootBox != null && rootBox.height < 30, 'root wraps').toBeTruthy()
+  expect(fileBox != null && fileBox.width >= 40, 'file hidden').toBeTruthy()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    )
+  ).toBe(0)
 })
 
 scenario(
@@ -832,6 +851,11 @@ scenario('the apex and the address box open pieces', async (page) => {
   })
   expect(noCid.status()).toBe(400)
   expect(await noCid.text()).toContain('names no CID')
+  // So does a client that lists HTML only to refuse it.
+  const refusesHtml = await page.request.get(`${apex}/ipfs/notacid`, {
+    headers: { accept: 'text/html;q=0, text/plain' },
+  })
+  expect(refusesHtml.headers()['content-type']).toContain('text/plain')
   const noCidShown = await page.goto(`${apex}/ipfs/notacid`)
   expect(noCidShown?.status()).toBe(400)
   await page.getByText('Not a CID').waitFor()
