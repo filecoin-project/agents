@@ -1,0 +1,282 @@
+# filecoin.page design and decisions
+
+filecoin.page is a browser gateway for content stored on Filecoin. It opens a root CID, a DNSLink name, or an encrypted share link. The browser fetches the content from storage providers, checks every block against its CID, and decrypts shares with a key that never leaves the page. The code is in [`apps/filecoin-page`](../../apps/filecoin-page/README.md).
+
+This document explains how the app works and why. The [decision log](#decision-log) lists each choice in the order it was made. The app replaces two earlier apps: the IPFS [service worker gateway](https://github.com/ipfs/service-worker-gateway) and the [Filecoin encryption viewer](https://github.com/FilOzone/filecoin-encryption-viewer). It copies their behavior where that behavior is right, and none of their structure.
+
+## What a visitor sees
+
+| Address                                | Result                                                        |
+| -------------------------------------- | ------------------------------------------------------------- |
+| A folder that has an `index.html`      | The folder as a web page, in the tab, with no frame around it |
+| A folder without an `index.html`       | A file tree, with the folder's README open beside it          |
+| An HTML file                           | The page                                                      |
+| An image                               | A viewer with zoom and pan                                    |
+| A video or audio file                  | The browser's player, with seeking                            |
+| A source file                          | Highlighted code                                              |
+| A Markdown file                        | The rendered document, with a switch to its source            |
+| A PDF                                  | The pages, drawn as they scroll into view                     |
+| Any other file                         | Its size and a download button                                |
+| A share link (`#v1/{cid}&d=…`)         | The decrypted upload in the same file tree and viewers        |
+| An encrypted root CID without its link | A prompt for the share link                                   |
+
+The original request said "folders with index.html should render file tree". A folder with an `index.html` was already assigned to render as a web page, so this document reads that line as "folders without index.html". `/_fp/browse/` shows the file tree for any folder, including one with an `index.html`.
+
+## Addresses
+
+Each root gets an origin of its own, so the browser's same-origin policy keeps one site's storage, host-only cookies, and service worker away from every other site. A cookie set with `Domain=filecoin.page` is shared by all of them until the domain is on the Public Suffix List, as [Limits and follow-ups](#limits-and-follow-ups) says.
+
+| Address                                    | Serves                                                                                |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `https://{cid}.filecoin.page/{path}`       | A path under a root CID. The label is the CIDv1 in base32                             |
+| `https://{inlined-name}.filecoin.page/`    | What a DNSLink name points at. `docs.ipfs.tech` is `docs-ipfs-tech`                   |
+| `https://filecoin.page/ipfs/{cid}/{path}`  | A redirect to the CID's origin                                                        |
+| `https://filecoin.page/ipns/{name}/{path}` | A redirect to the name's origin                                                       |
+| `https://filecoin.page/#v1/{cid}&d=…`      | A share link. The page moves it to `/_fp/share` on the CID's origin, fragment and all |
+| `https://filecoin.page/`                   | The home page, with one box that takes any of the above                               |
+
+The app keeps one path prefix for itself on every content origin: `/_fp/`. It holds the service worker (`/_fp/sw.js`), the built assets (`/_fp/assets/`), the two JSON endpoints the page calls (`/_fp/api/stat` and `/_fp/api/tree`), the file browser's own address (`/_fp/browse/{path}`), the entry of a share link (`/_fp/share`), and decrypted files (`/_fp/enc/{session}/{path}`). A stored site keeps every other path, `/assets/` included.
+
+## How a first visit loads
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant W as Cloudflare Worker
+  participant R as Routers and DNS
+  participant P as Storage provider
+  B->>W: GET {cid}.filecoin.page/docs/
+  W-->>B: app shell (about 30 kB of script)
+  par while the service worker installs
+    B->>R: find providers of the root CID
+  and
+    B->>W: /_fp/sw.js
+  end
+  B->>B: hand the providers to the service worker
+  B->>P: one CAR request for the path
+  P-->>B: blocks, each checked against its CID
+  B->>B: web page: reload into it. Anything else: open the viewer
+```
+
+A later visit never reaches the Worker for content. The service worker answers the navigation itself: with the stored page when the path is a web page, and with its copy of the shell when a viewer should open. The worker keeps that copy in memory. A worker that has just started takes it from the browser's HTTP cache.
+
+## Retrieval
+
+The service worker is the gateway. It has no Helia and no libp2p. It speaks two HTTP protocols and verifies everything it reads.
+
+1. **Find providers.** It asks [delegated routing](https://specs.ipfs.tech/routing/http-routing-v1/) at `cid.contact` and `delegated-ipfs.dev` at the same time, and reads each answer as a stream. It asks each router for gateway providers only (`filter-protocols=transport-ipfs-gateway-http`), which leaves Bitswap peers out of the answer. It keeps a provider that lists a [trustless gateway](https://specs.ipfs.tech/http-gateways/trustless-gateway/) on an https DNS address, which is what a browser can fetch. The first request for a root goes to the first two providers at once, and the one that answers first serves the requests after it. The rest are fallbacks. One more origin goes after everything the routers list: the public recursive gateway `trustless-gateway.link`, which fetches from IPFS peers a browser can't reach. Its blocks are verified like any other provider's. It is asked only after every listed provider has failed during the request, so it is never raced against one, and `VITE_FALLBACK_GATEWAYS` replaces it or turns it off.
+2. **Fetch one CAR.** For a path, it asks one provider for `/ipfs/{root}/{path}?format=car&dag-scope=entity`, with `entity-bytes` for a range. The answer holds every block from the root to the file's last byte in the order the reader needs them, so resolving a path and reading the file cost one request. Curio answers these requests, as [Retrieval through `/get/{cid}`](retrieval.md) records.
+3. **Verify.** It hashes each block with WebCrypto and compares the hash with the CID before any byte of it is used. A block that fails is dropped, and the provider that sent it is moved to the back.
+4. **Recover.** If a stream stops, the worker asks again from the byte it stopped at, on the same provider or the next. A provider that doesn't serve CARs gets single block requests, six in flight at a time. The worker learns this from a 200 that isn't a CAR, or from a refused CAR request followed by a block the same provider did serve, and stops asking that provider for CARs. Once a provider has answered for a root, a request goes to that provider alone, and a request that hasn't answered in 1.5 seconds is raced against the next provider.
+5. **Remember.** Verified directory and file-structure blocks go to the Cache API, and so do the data blocks of files up to 8 MiB. The provider list is fresh for 10 minutes and usable for a day. A second visit to a small site makes no network request.
+
+A range request from a video player becomes a CAR request for only those bytes. A cancelled download cancels the provider request.
+
+### DNSLink
+
+A host whose first label holds an inlined DNS name serves what that name's [DNSLink](https://dnslink.dev/) record points at. The worker reads the TXT record of `_dnslink.{name}` from two DNS-over-HTTPS resolvers at once, Cloudflare's and Google's, and takes the first answer. It follows a record that points at another DNSLink name, up to four times. It doesn't resolve IPNS keys.
+
+The answer is kept in memory for its TTL, clamped to between one minute and one hour. A navigation after that asks again, waits up to 1.5 seconds, and then uses the last answer. Requests that aren't navigations never ask, so every file of one page load comes from the same version.
+
+The answer is also stored, so that a visited site opens offline. The stored record is a hint and never an answer, because page script on the origin can write it. A service worker that has just started asks DNS on its first request, a navigation or not, and waits for the answer. It uses the stored record only when no resolver answers. When DNS says the name has no record, the request fails, and the worker forgets the last root in memory and in the store. No later request serves a site its owner took down.
+
+A page that was open before the worker restarted is bound to what DNS says then. If the name changed while the page was open, the page's later requests read the new release. The binding can't be stored, because page script could write it.
+
+A name with no usable record gets its own error screen, "No DNSLink record".
+
+The record is the one part of a load that isn't verified. A resolver that lies can point a name at other content. Every block under the CID it names is still checked.
+
+## Which response a navigation gets
+
+The service worker decides this for each request:
+
+| Request                                                            | Response                                                      |
+| ------------------------------------------------------------------ | ------------------------------------------------------------- |
+| A tab navigates to an HTML file, or a folder with `index.html`     | The stored bytes                                              |
+| A tab navigates to anything else, or to a path that fails          | The app shell, which opens the viewer, the tree, or the error |
+| A tab navigates to a name that says video, PDF, image, or text     | The app shell, with no request for the file's bytes           |
+| A page asks for a subresource, or a frame navigates                | The stored bytes, whatever their type                         |
+| Any request with `?filename=`, or `?download` unless it is `false` | The stored bytes, as a download                               |
+| A folder URL without its trailing slash                            | A redirect to the URL with the slash                          |
+
+This rule is what lets one app be both a website host and a file viewer. An image opened in a tab gets the viewer. The same image in a page's `<img>` gets its bytes.
+
+## Encrypted shares
+
+A share link names an encrypted root CID and carries a Keysmith Grant, as [Encryption with FEE and Keysmith](encryption.md) describes. The app opens it with [`@filecoin-project/encryption`](../../packages/encryption/README.md):
+
+1. The apex page moves the link to the CID's own origin. The fragment moves with it and never reaches a server.
+2. The shell takes the link out of the address bar and removes the key (`&k=`) from the fragment. That runs before the shell makes a request or waits for anything, so a reload, the history, and a copied address don't carry the key. The key is in the fragment, which a browser never sends to a server. A reload asks for the Access key and says why.
+3. The envelope is fetched like any other file: found through routing, fetched as CAR ranges, and verified block by block.
+4. `openArchive` decrypts the upload's metadata, which lists every file. The first 256 KiB of the envelope are fetched once, so a small upload opens with one request.
+5. Each file is served at `/_fp/enc/{session}/{path}`. The service worker forwards a request for that path to the page that holds the session, and to no other page, over a `MessageChannel`, and the page answers with the decrypted byte range. The page decrypts one chunk per pull, so a slow reader slows the decryption instead of filling memory.
+
+The key stays in the page that opened the link. The service worker handles decrypted bytes, and never the key. Closing the page ends the session, and its URLs stop working.
+
+Four rules protect the person who opens a share:
+
+- **File names stay out of the address bar.** The address stays the share link, without its key, whatever file is open.
+- **A decrypted web page runs no script and loads nothing from other sites.** Every decrypted response carries a Content Security Policy that allows only the share's own files, turns scripts off, and sandboxes any document made from it. The viewer's frame has the same sandbox. A script in a same-origin frame could reach the viewer around it and make requests to other sites through it, and any such request would tell that site who opened the share. The policy covers an SVG as well as an HTML page, and a file opened in a tab of its own.
+- **A link inside a decrypted site stays inside the share.** A link to `/about/` would move the frame out of `/_fp/enc/`, so the service worker redirects the frame back under the share's prefix.
+- **Markdown in a share loads no remote images**, for the same reason. That covers an image node in a Mermaid diagram.
+
+`archive.open(path, { offset, length })` is new in the encryption package. It decrypts only the leaves a range overlaps, which is what lets a video in a share seek.
+
+## The viewers
+
+The shell, `src/app/main.ts`, is plain TypeScript that draws nothing. It is the only script a first visit waits for, and it is about 30 kB. A stored website's first visit loads the shell, starts the service worker, and reloads into the site.
+
+Every screen is React, in chunks the shell loads on its own: the home page, the file browser, the share forms, and the errors. `src/app/ui.tsx` holds the React root and imports the stylesheet, so React and Tailwind CSS arrive together, about 115 kB and 13 kB compressed. Each viewer is a chunk of its own, fetched when a file of its kind opens. The file browser fetches the chunk before it changes the pane, so the viewer never suspends. React keeps a `Suspense` fallback on the screen for 300 ms once it has shown one, and a cached chunk would wait that long too. The shell starts to load the file browser as soon as the service worker controls the page, while the provider answers the first request. A stored website's first visit fetches those 130 kB unused.
+
+The components are [shadcn/ui](https://ui.shadcn.com) on [Base UI](https://base-ui.com), added with the shadcn CLI into `src/components/ui`. `components.json` matches `apps/filecoin-app`: the `base-luma` style, lucide icons, Inter, and the Filecoin brand colors as theme tokens in `src/styles.css`. Dark mode follows the system through a media query, because the Content Security Policy forbids the inline script that a class-based switch needs.
+
+The Pierre viewers come from the packages' React entries: `@pierre/trees/react`, `@pierre/diffs/react`, and `@pierre/words/react`. They draw in shadow roots and read their colors from custom properties. `src/styles.css` maps those properties to the theme tokens (`--trees-*-override` under `.fp-tree`, `--diffs-*` under `.fp-code`), so the tree and the code follow the page in light and dark.
+
+One listing per source lives outside React, in `src/app/views/tree.tsx`. On a narrow window the tree is in a sheet that unmounts when it closes, and the folder must not be listed again each time the sheet opens.
+
+| Content      | Drawn by                                                                                                                                                                                                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| File tree    | [`@pierre/trees`](https://trees.software), which draws only the rows in view                                                                                                                                                                                                  |
+| Code         | [`@pierre/diffs`](https://diffs.com) with the [`@pierre/highlights`](https://www.npmjs.com/package/@pierre/highlights) tokenizer                                                                                                                                              |
+| Markdown     | [`@pierre/words`](https://www.npmjs.com/package/@pierre/words), with code fences highlighted by `@pierre/highlights`, TeX math as SVG set in a bundled STIX Two Math, and `mermaid` fences drawn by [Pele](https://pele.run). Pele loads only for a file that holds a diagram |
+| PDF          | [pdf.js](https://mozilla.github.io/pdf.js/), reading the file with range requests                                                                                                                                                                                             |
+| Image        | The app's own viewer: wheel and pinch zoom at the pointer, drag to pan, double-click for 100%                                                                                                                                                                                 |
+| Video, audio | The browser's player                                                                                                                                                                                                                                                          |
+
+A stored source and a decrypted share give the viewers the same two things: a tree of paths, and a URL that serves each file with range support. No viewer knows which one it has.
+
+## Hosting
+
+A Cloudflare Worker with [static assets](https://developers.cloudflare.com/workers/static-assets/) serves the shell, and never touches content. It answers three kinds of request:
+
+- `/ipfs/{cid}` and `/ipns/{name}` on the apex, with a redirect to the content origin.
+- A missing file under `/_fp/`, with a 404. A shell with a 200 in its place could be cached as that file.
+- Every other path on every host, with the shell and its Content Security Policy. A tab that navigates to a root CID's host also gets two `Link` headers that preload the router lookups, so the lookups start before the shell's script has loaded. The service worker's own request for the shell gets none, so a later visit preloads nothing.
+
+`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. Since then the `filecoin-page` workflow deploys on a push to `main`, with a token for that account in the `fil-page-production` environment.
+
+## Live checks on 2026-12-04
+
+On 2026-12-04 the app ran against the real routers, resolvers, and providers, and then on the deployed `filecoin.page`. A website, a folder, single files, a 167 MB video, and a DNSLink name all rendered. No test in the repository depends on the network, so these checks aren't repeated automatically.
+
+Three findings still shape the design:
+
+- **Pinata's gateways refuse CAR requests** and serve raw blocks. The worker stops asking a provider for CARs after one refusal.
+- **`delegated-ipfs.dev` lists every Bitswap peer.** With `filter-protocols`, a 200 kB routing answer is 2 kB.
+- **Most public DNSLink sites have no HTTP provider.** Of 13 names with a record, only `peerpad.net` and `en.wikipedia-on-ipfs.org` listed a trustless gateway. The rest load through the fallback gateway or show "No provider found".
+
+## Load times against the two apps it replaces
+
+On 2026-12-04 the deployed filecoin.page was timed against [inbrowser.link](https://inbrowser.link), which runs the IPFS service worker gateway, and against [viewer.filecoin.cloud](https://viewer.filecoin.cloud), which runs the Filecoin encryption viewer. [`test/e2e/bench.ts`](../../apps/filecoin-page/test/e2e/bench.ts) opens the same content on each site in headless Chromium. Each run starts a browser with an empty profile, visits once (cold), and visits again in the same profile (warm). The numbers are medians of 7 runs from a cloud machine in the United States, so they compare the sites with each other and don't predict a visitor's own connection. No visit failed. Run `node test/e2e/bench.ts 7` from `apps/filecoin-page` to repeat them.
+
+The first run found filecoin.page behind on single files and on shares. Five changes went in the same day, and the second run measured them on the deployed app. "Content" is the time from the navigation until the content is on the screen: the site's heading, the folder's file names, the decoded image, a video that can play, or the share's decrypted file names. Each cell is the cold visit, then the warm one.
+
+| Content                                         | filecoin.page, first run | filecoin.page, second run | The other site, second run |
+| ----------------------------------------------- | ------------------------ | ------------------------- | -------------------------- |
+| Website, walletbeat `bafybeibngr…tyali`         | 2.01 s, 0.24 s           | 2.06 s, 0.26 s            | 2.44 s, 0.29 s             |
+| Folder, the showcase `bafybeie4wf…72ne`         | 2.18 s, 0.22 s           | 2.00 s, 0.25 s            | 1.79 s, 0.09 s             |
+| Image, 120 kB JPEG `bafkreigh2a…52zy`           | 2.15 s, 0.41 s           | 1.33 s, 0.14 s            | 1.62 s, 0.13 s             |
+| Video, 167 MB WebM `bafybeigagd…dbzi`, can play | 1.71 s, 0.41 s           | 1.79 s, 0.15 s            | 2.39 s, 0.37 s             |
+| The same video, seek to 5:00                    | 1.55 s, 0.45 s           | 0.89 s, 0.53 s            | 2.11 s, 1.11 s             |
+| Encrypted share, the demo `bafybeia6ko…ypb4`    | 2.65 s, 1.01 s           | 2.20 s, 0.53 s            | 2.47 s, 0.32 s             |
+
+The other site is inbrowser.link for every row but the share, where it is viewer.filecoin.cloud. The seek time starts when the player is told to seek.
+
+Requests and transfer of the cold visit, in the second run:
+
+| Content                    | filecoin.page        | The other site       |
+| -------------------------- | -------------------- | -------------------- |
+| Website                    | 157 requests, 2.4 MB | 178 requests, 2.0 MB |
+| Folder                     | 59 requests, 2.8 MB  | 18 requests, 0.2 MB  |
+| Image                      | 25 requests, 0.6 MB  | 16 requests, 0.5 MB  |
+| Video, until it can play   | 29 requests, 0.9 MB  | 240 requests, 56 MB  |
+| Video, until the seek ends | 33 requests, 12 MB   | 674 requests, 169 MB |
+| Encrypted share            | 46 requests, 1.5 MB  | 28 requests, 0.6 MB  |
+
+A warm visit made no network request on filecoin.page, except one for the apex page when a share link opens.
+
+Two rows don't compare the same work:
+
+- **The folder.** filecoin.page draws the tree and the rendered README, with its 1600 pixel photo. inbrowser.link draws a plain listing.
+- **The share.** viewer.filecoin.cloud opens only the CID of `encrypted.fee` itself, `bafkreigufh…ybfq`. It answers the folder root that filecoin.page takes with "This link doesn't point to a filecoin-pin encrypted share". It lists the files, and filecoin.page also renders the README.
+
+### What the first run found
+
+- **A viewer mounted 0.3 seconds late.** On a warm visit the image's bytes were in the page 0.1 seconds after the navigation, and the `<img>` mounted at 0.4 seconds. The viewers were `React.lazy` chunks under a `Suspense` boundary, and React keeps a fallback on the screen for at least 300 ms once it has shown one. A share paid the wait twice, for the tree and for the Markdown viewer.
+- **The cold chain was serial.** For the image: the shell arrived at 0.3 seconds, its two scripts at 0.5 seconds, the routers answered at 0.8 seconds, the provider answered `stat` at 1.7 seconds, and only then did the page ask for React, the stylesheet, and the viewer.
+- **One provider was asked, and a second only after 1.5 seconds.** For the image that provider, `a-fil-http.aur.lu`, took 0.85 seconds.
+- **The first paint Chromium reports came at 1.2 to 1.7 seconds**, against 0.2 seconds on inbrowser.link. The loading mark faded in after 350 ms, and Chromium doesn't count that fade as a paint.
+
+### What changed
+
+1. **A viewer mounts without a `Suspense` fallback.** The file browser fetches the viewer's chunk before it changes the pane, and the tree's chunk before it draws the tree.
+2. **The first request for a root races two providers.** The winner serves the requests after it. `HEDGE_MS` still adds a provider when one is slow.
+3. **The file browser loads while the provider answers.** The shell imports it as soon as the service worker controls the page, and no longer waits for `stat`.
+4. **The Worker preloads the router lookups.** A navigation to a root CID's host gets `Link: rel=preload` headers for both routers. The page's lookup sends no `Accept` header, so the browser answers it from the preload.
+5. **The loading mark shows after 100 ms**, not 350 ms.
+
+### What the second run shows
+
+- **Single files are level with inbrowser.link or ahead.** The image shows 0.8 seconds sooner cold and 0.27 seconds sooner warm. A warm video can play at 0.15 seconds, where it took 0.41 seconds.
+- **A seek takes 0.89 seconds, where it took 1.55 seconds.** One run in seven took 5 seconds, cold and warm, and that isn't explained yet.
+- **The share opens 0.45 seconds sooner cold and in half the time warm.** It is now ahead of viewer.filecoin.cloud cold, and 0.2 seconds behind warm. The redirect from the apex to the CID's origin is part of that warm gap.
+- **The website didn't change**, and stays 16% ahead of inbrowser.link. Its first visit now fetches the file browser without using it: 12 more requests and 0.3 MB.
+- **The folder is 0.2 seconds faster cold and still 0.2 seconds behind a plain listing.** Its time is the README and its photo.
+- **Chromium's first paint is at 0.7 to 1.1 seconds.** The page that paints is now the file browser's frame, which arrives before the content.
+- **Video is where the designs differ most.** filecoin.page asks for the byte range the player wants. inbrowser.link fetches the file block by block and had moved 56 MB before the video could play.
+
+## Decision log
+
+| #   | Decision                                                                                                                     | Why                                                                                                                                                                                                                                                                                     |
+| --- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | One origin per root CID, as `{cid}.filecoin.page`                                                                            | Sites and shares are isolated by the browser. One label keeps every host inside the free wildcard certificate                                                                                                                                                                           |
+| 2   | A service worker is the gateway, and a small Worker serves only the shell                                                    | Verification and decryption happen in the browser, so no server has to be trusted with content or keys                                                                                                                                                                                  |
+| 3   | HTTP only: delegated routing and trustless gateways, without Helia or libp2p                                                 | Filecoin providers serve content over https. The worker is 146 kB, 41 kB compressed, where the reference gateway's is several megabytes, and it starts fetching sooner                                                                                                                  |
+| 4   | One CAR request per path, with single blocks as the fallback                                                                 | A path and its file arrive in one round trip. Block-by-block retrieval costs one round trip per level of the DAG                                                                                                                                                                        |
+| 5   | The page looks up providers while the service worker installs                                                                | On a first visit the two run side by side, so the worker's first request already knows where to fetch                                                                                                                                                                                   |
+| 6   | A tab navigation gets bytes only for HTML                                                                                    | It makes one app serve both websites and file viewers, with no second domain                                                                                                                                                                                                            |
+| 7   | A folder without `index.html` gets the file tree, and `/_fp/browse/` forces it                                               | The reading of the request that fits its other lines                                                                                                                                                                                                                                    |
+| 8   | A plain TypeScript shell, React with shadcn/ui on Base UI for every screen, a lazy chunk per viewer                          | Amended on 2026-12-04, when the UI moved to shadcn components. The shell is all a stored website waits for before it shows, so the shell stays free of React and CSS                                                                                                                    |
+| 9   | Decrypt in the page, and relay bytes through the service worker                                                              | The key stays in one page's memory. Media elements and frames still get real URLs with range support                                                                                                                                                                                    |
+| 10  | Remove the key from the address bar before the shell makes a request                                                         | A reload, a bookmark, or a copied address can't leak it. The reference viewer does the same                                                                                                                                                                                             |
+| 11  | A decrypted page gets a Content Security Policy that blocks other sites                                                      | A request to another site would tell it who opened the share                                                                                                                                                                                                                            |
+| 12  | Add byte ranges to `Archive.open` in the encryption package                                                                  | Without them a video in a share can't seek, and every read decrypts from the file's start                                                                                                                                                                                               |
+| 13  | Everything the app owns lives under `/_fp/`                                                                                  | A stored site keeps `/assets/` and every other path                                                                                                                                                                                                                                     |
+| 14  | DNSLink on inlined hostnames, resolved over DNS-over-HTTPS in the service worker. No IPNS keys                               | Requested during the build. A browser can't read TXT records, and two resolvers at once hide one slow or failing resolver                                                                                                                                                               |
+| 15  | A DNSLink name is asked again only on a navigation, and a page keeps the root its document was loaded from                   | Every file of one page load comes from the same version of the site, also when a fresh answer lands in the middle of the load                                                                                                                                                           |
+| 16  | pdf.js for PDFs, drawn to canvas without a text layer                                                                        | It reads by range, so the first page shows before the file has downloaded. Text selection is a follow-up                                                                                                                                                                                |
+| 17  | Unit tests against an in-process gateway, and browser tests against the same gateway over HTTP                               | The retrieval rules are tested without a network, and the service worker, the Worker, and every viewer are tested in a real browser                                                                                                                                                     |
+| 18  | Ask routers for gateway providers only, with `filter-protocols`                                                              | The live answer for a well-known CID shrank from 200 kB to 2 kB, and the page and the worker each fetch it                                                                                                                                                                              |
+| 19  | A provider that refuses one CAR and then serves a block gets no further CAR request                                          | Pinata's gateways answer CAR requests with a 401 the browser can't read. Asking before every file cost a round trip each                                                                                                                                                                |
+| 20  | The Worker answers a stored site's service worker script with a 404                                                          | A second service worker on the origin would replace the gateway                                                                                                                                                                                                                         |
+| 21  | No test depends on the network. The live checks script, `pnpm test:live`, was removed                                        | Its checks read public content that was on providers on 2026-12-04, so they would fail when that content moved                                                                                                                                                                          |
+| 22  | `trustless-gateway.link` is the last provider of every root                                                                  | 11 of 13 public DNSLink sites checked are held only by Bitswap peers. A recursive gateway reaches them, and every block is still verified                                                                                                                                               |
+| 23  | Cloudflare Web Analytics is off for the zone                                                                                 | The shell's Content Security Policy blocks the injected beacon, and the app collects nothing about its visitors                                                                                                                                                                         |
+| 24  | Every test runs on Vitest, as three projects: `unit` in Node.js, `browser` in Vitest Browser Mode, and `e2e` with Playwright | One runner, one assertion style, and the one `apps/filecoin-api` uses. Browser Mode runs a test inside one page, so it runs the unit tests and the components in Chromium. The end-to-end tests cross origins and install service workers, so Playwright still drives them from Node.js |
+| 25  | The file browser fetches a viewer's chunk before it draws the viewer                                                         | React shows a `Suspense` fallback for at least 300 ms. A warm image showed at 0.41 seconds with the wait, and at 0.16 seconds without it                                                                                                                                                |
+| 26  | The first request for a root races two providers                                                                             | The routers' order says nothing about speed. Two requests cost one aborted request per root, and every request after the first goes to the winner                                                                                                                                       |
+| 27  | The shell loads the file browser before it knows that a screen is needed                                                     | It overlaps the provider's first answer. A stored website's first visit downloads 130 kB that it doesn't use, once                                                                                                                                                                      |
+| 28  | The Worker preloads the router lookups with `Link` headers, for tab navigations only                                         | The lookups start with the response headers, not after the shell's script. The service worker's copy of the shell gets no header, so a warm visit stays off the network                                                                                                                 |
+| 29  | Nothing read from Cache Storage is trusted                                                                                   | Page script on a content origin can write it. A stored block is hashed again, a stored DNSLink record and a stored provider list are hints that DNS and the routers replace, and the shell and its assets come from the HTTP cache, which no page can write                             |
+| 30  | A decrypted web page runs no script                                                                                          | A script in a same-origin frame can reach the viewer and, through it, other sites. An opaque-origin frame would stop that, but the service worker doesn't answer its requests, so the share's own files wouldn't load                                                                   |
+| 31  | A stored DNSLink record is a hint, and a request waits for DNS before it uses one. A page sends the worker no DNSLink answer | Page script can send a message and write the store. A stored page could otherwise hold the name on its own CID for as long as visitors keep coming back                                                                                                                                 |
+| 32  | A raw block request runs under a signal of its own and counts its readers                                                    | Two requests share one download. A cancelled video seek no longer fails another request that waits on the same block                                                                                                                                                                    |
+| 33  | One provider's 404 ends a CAR plan only for a guessed path                                                                   | A directory's `index.html` is a guess, and asking every provider for it costs time. A real path that one provider has lost is asked of the next one                                                                                                                                     |
+
+## Limits and follow-ups
+
+- **sha2-256 only.** A block with another hash, such as blake3, fails as unsupported, before any provider is asked.
+- **No IPNS keys.** `/ipns/{key}` and DNSLink records that point at a key aren't resolved.
+- **No `_redirects` file** and no single-page-app fallback for a stored site.
+- **Providers of the root only.** The worker asks routing about the root CID, and assumes its providers hold the whole DAG.
+- **Share links only.** A wallet owner or a session key can't decrypt here yet. The encryption package has the resolvers for both.
+- **No text selection in PDFs**, and no character maps for PDFs that need them.
+- **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
+- **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page now that it is deployed.
+- **One video seek in seven took 5 seconds.** [Load times against the two apps it replaces](#load-times-against-the-two-apps-it-replaces) has the measurements. The cause isn't known.
+- **No preview deploys.** A preview URL on `workers.dev` has no wildcard subdomains, so a pull request can't be opened on a content origin before it merges.
+- **Bitswap-only content depends on one public gateway.** Content held only by IPFS peers loads through `trustless-gateway.link` or not at all, and that covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
+- **A stored site can't register a service worker of its own.**
+- **A decrypted web page runs no script.** A site that needs JavaScript shows only its HTML and CSS when it is opened from a share.
+- **A share link pasted with its content host and no path opens at `/`.** `https://{cid}.filecoin.page/#v1/…` still works, but only links made through the apex or the address box use `/_fp/share`. A root that holds an envelope under its usual name opens in the shell at `/`.
+- **A stored page can write this origin's Cache Storage.** It can't make the gateway show wrong content, because every stored block is checked again. It can replace the stored provider list of its own origin, which costs speed and nothing else, and it can't hold a DNSLink name on an old version, because a stored record is used only when no DNS resolver answers.
