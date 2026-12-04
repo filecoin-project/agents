@@ -477,7 +477,7 @@ function Help() {
                 },
                 {
                   name: <C>?provider=https://…</C>,
-                  text: 'For a piece: a storage provider to ask when no index lists the piece.',
+                  text: "For a piece: a storage provider to ask when no index lists the piece. The value is the provider's URL, or its number in the Filecoin API.",
                 },
               ]}
             />
@@ -702,9 +702,10 @@ function Help() {
               </li>
               <li>
                 <B>A piece that is a CAR file opens as its content</B>: a
-                website, a folder, or a file. When a provider has indexed the
-                CAR for IPFS, the address changes to the root CID's own address,
-                where files load one at a time and the whole piece isn't needed.
+                website, a folder, or a file. It stays on the piece's address.
+                When a provider has also indexed the CAR for IPFS, the Verified
+                menu offers <B>Open under the root CID</B>. There files load one
+                at a time, and the whole piece isn't needed.
               </li>
               <li>
                 <B>Any other piece opens as one file</B>, in the viewer its
@@ -726,7 +727,8 @@ function Help() {
               calibration: first through the Filecoin API at {api}, then through
               the IPFS indexes, and last at the provider a link names. Add{' '}
               <C>?network=calibration</C> to skip the mainnet lookup, and{' '}
-              <C>?provider=https://…</C> to name a provider:
+              <C>?provider=</C> to name a provider by its URL or by its number
+              in the Filecoin API:
             </P>
             <pre className="overflow-x-auto rounded-xl border bg-muted/40 px-4 py-3 font-mono text-[0.8125rem]/6">
               {
