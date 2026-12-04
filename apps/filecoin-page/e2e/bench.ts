@@ -114,7 +114,9 @@ const scenarios: Record<string, Scenario> = {
   },
   image: {
     ready: condition(() =>
-      [...document.images].some((img) => img.complete && img.naturalWidth === 900)
+      [...document.images].some(
+        (img) => img.complete && img.naturalWidth === 900
+      )
     ),
     urls: {
       'filecoin.page': `https://${IMAGE}.filecoin.page/`,
@@ -122,7 +124,9 @@ const scenarios: Record<string, Scenario> = {
     },
   },
   video: {
-    ready: condition(() => (document.querySelector('video')?.readyState ?? 0) >= 3),
+    ready: condition(
+      () => (document.querySelector('video')?.readyState ?? 0) >= 3
+    ),
     video: true,
     urls: {
       'filecoin.page': `https://${VIDEO}.filecoin.page/`,
@@ -163,7 +167,11 @@ async function meter(port: number) {
   let id = 0
   const send = (method: string, params: object = {}, sessionId?: string) =>
     socket.send(JSON.stringify({ id: ++id, method, params, sessionId }))
-  const attach = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }
+  const attach = {
+    autoAttach: true,
+    waitForDebuggerOnStart: true,
+    flatten: true,
+  }
   const requests = new Map<string, Tracked>()
   let started = 0
   let ttfb: number | null = null
@@ -193,7 +201,11 @@ async function meter(port: number) {
           response.fromDiskCache ||
           response.fromPrefetchCache
         )
-        if (ttfb == null && params.type === 'Document' && response.status === 200)
+        if (
+          ttfb == null &&
+          params.type === 'Document' &&
+          response.status === 200
+        )
           ttfb = now - started
         break
       }
@@ -321,7 +333,8 @@ async function run(scenario: Scenario, url: string) {
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           if (entry.name !== 'first-contentful-paint') continue
-          const report = (window as { __painted?: (at: number) => void }).__painted
+          const report = (window as { __painted?: (at: number) => void })
+            .__painted
           report?.(performance.timeOrigin + entry.startTime)
         }
       }).observe({ type: 'paint', buffered: true })
@@ -350,6 +363,11 @@ function median(values: (number | null | undefined)[]): string {
   return String(Math.round(value))
 }
 
+/** Print one line. */
+function print(line: string): void {
+  process.stdout.write(`${line}\n`)
+}
+
 const runs = Number(process.argv[2] ?? 5)
 const only = process.argv[3]?.split(',')
 const results = new Map<string, { cold: Visit; warm: Visit }[]>()
@@ -364,18 +382,18 @@ for (let index = 0; index < runs; index++) {
       const key = `${name} on ${site}`
       const result = await run(scenario, url)
       results.set(key, [...(results.get(key) ?? []), result])
-      console.log(`${key} #${index + 1}: ${JSON.stringify(result)}`)
+      print(`${key} #${index + 1}: ${JSON.stringify(result)}`)
     }
   }
 }
 
-console.log('\nMedians. Times are in ms, and bytes are in kB.')
+print('\nMedians. Times are in ms, and bytes are in kB.')
 for (const [key, list] of results) {
   for (const temperature of ['cold', 'warm'] as const) {
     const visits = list.map((result) => result[temperature])
     const pick = (read: (visit: Visit) => number | null | undefined) =>
       median(visits.map(read))
-    console.log(
+    print(
       [
         `${key}, ${temperature}:`,
         `first byte ${pick((v) => v.ttfb)}`,
