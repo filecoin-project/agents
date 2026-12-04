@@ -396,6 +396,9 @@ scenario('_redirects serves a single-page app', async (page) => {
     return [response.status, response.headers.get('content-type')]
   })
   expect(svg).toStrictEqual([200, 'image/svg+xml; charset=utf-8'])
+  // An image that exists opens in the viewer, and no rule sees it.
+  await page.goto(url(content.redirects, '/photo.svg'))
+  await page.waitForSelector('.view-image img')
   // A missing name that says image still gets the app's page.
   await page.goto(url(content.redirects, '/missing.png'))
   await page.waitForSelector('#spa[data-route="/missing.png"]')

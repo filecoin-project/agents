@@ -1008,6 +1008,42 @@ function siteRules(root: Root): Promise<RedirectRule[] | undefined> {
   return rules
 }
 
+/** Whether each site root has a `_redirects` file, by {@link ruleKey}. */
+const ruleFiles = new Map<string, Promise<boolean>>()
+
+/**
+ * Whether a site root has a `_redirects` file, without reading it. At the
+ * root CID the root's block answers, which the shell asks for next in any
+ * case. A lookup that fails counts as yes for that request.
+ */
+function hasRulesFile(root: Root): Promise<boolean> {
+  const key = ruleKey(root)
+  let found = ruleFiles.get(key)
+  if (found == null) {
+    const { cid, base } = root
+    found = (
+      base.length === 0
+        ? gateway.has(cid, REDIRECTS_FILE)
+        : gateway.stat(cid, [...base, REDIRECTS_FILE]).then(
+            () => true,
+            (error: unknown) => {
+              if (namesNothing(error)) return false
+              throw error
+            }
+          )
+    ).catch(() => {
+      ruleFiles.delete(key)
+      return true
+    })
+    ruleFiles.set(key, found)
+    for (const oldest of ruleFiles.keys()) {
+      if (ruleFiles.size <= MAX_RULE_ROOTS) break
+      ruleFiles.delete(oldest)
+    }
+  }
+  return found
+}
+
 /** Read and parse the `_redirects` file of a site root. */
 async function readRules({
   cid,
@@ -1240,23 +1276,17 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
     // A name that says video, PDF, or image opens in a viewer. The shell asks for what it
     // needs, so no request for the file's bytes is opened here and then thrown away.
     // A path that ends with a slash names a folder, whatever it is called: `three.js/` is one.
-    // A site with `_redirects` rules is the exception: a missing path may get a web page, a
-    // redirect, or a status of its own. The root's block says whether the file is there, and
-    // the shell would ask for that block next in any case.
+    // A site with a `_redirects` file is the exception: a missing path may get a web page, a
+    // redirect, or a status of its own. There the metadata says whether the path is there,
+    // without its bytes, and a miss goes to the rules.
     const named = url.pathname.endsWith('/')
       ? undefined
       : typeFromName(own.at(-1) ?? '')
-    if (
-      page &&
-      !wantsBytes &&
-      named != null &&
-      viewerKind(named) !== 'html' &&
-      !(await siteRules(root).then(
-        (rules) => rules != null,
-        () => true
-      ))
-    )
-      return await shell(event)
+    if (page && !wantsBytes && named != null && viewerKind(named) !== 'html') {
+      if (!(await hasRulesFile(root))) return await shell(event)
+      const info = await gateway.stat(cid, segments, request.signal)
+      if (info.kind === 'file') return await shell(event)
+    }
     if (request.method === 'HEAD') {
       // The metadata answers a HEAD. Opening the file would start a CAR of all its bytes.
       let info = await gateway.stat(cid, segments, request.signal)
