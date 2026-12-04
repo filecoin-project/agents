@@ -137,7 +137,7 @@ A Cloudflare Worker with [static assets](https://developers.cloudflare.com/worke
 - A missing file under `/_fp/`, with a 404. A shell with a 200 in its place could be cached as that file.
 - Every other path on every host, with the shell and its Content Security Policy.
 
-`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The app has no deploy workflow yet: the zone is in a personal Cloudflare account, and nothing here deploys to it.
+`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. No workflow deploys the app.
 
 ## Decision log
 
@@ -171,5 +171,5 @@ A Cloudflare Worker with [static assets](https://developers.cloudflare.com/worke
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page once it is deployed.
-- **No deploy workflow.** The first deploy needs the account that holds the zone, the wildcard DNS record, and a workflow like filecoin-app's.
-- **Not checked against live providers.** The build environment couldn't reach `cid.contact`, so the browser tests run against a local gateway that follows the same specs.
+- **No deploy workflow.** A deploy is `pnpm --filter filecoin-page run deploy` by hand, with access to the account that holds the zone.
+- **Not checked against live providers in a browser.** The build environment couldn't reach `cid.contact`, so the browser tests run against a local gateway that follows the same specs. The deployed Worker's routes, headers, and redirects were checked with curl.
