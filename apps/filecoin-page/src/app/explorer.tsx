@@ -319,7 +319,14 @@ function FilePane(props: { source: Source; opened: Opened }) {
         id={`${path.join('/')}\n${mode}`}
         kind={mode === 'Source' ? 'code' : kind}
       >
-        <View name={name} path={path} source={source} stat={stat} url={url} />
+        <View
+          name={name}
+          path={path}
+          saveAs={path.at(-1) ?? source.cid}
+          source={source}
+          stat={stat}
+          url={url}
+        />
       </ViewFrame>
     </>
   )
@@ -498,7 +505,6 @@ function PieceInfo(props: { piece: PieceOrigin }) {
         render={
           <Button
             aria-label="Download the piece"
-            className="max-sm:hidden"
             data-piece-info
             nativeButton={false}
             render={<a href={PIECE_RAW_PATH} />}
@@ -508,7 +514,9 @@ function PieceInfo(props: { piece: PieceOrigin }) {
         }
       >
         <Package data-icon="inline-start" />
-        <span className="font-mono text-xs">{shorten(piece.cid, 6)}</span>
+        <span className="font-mono text-xs max-sm:hidden">
+          {shorten(piece.cid, 6)}
+        </span>
       </TooltipTrigger>
       <TooltipContent align="end" className="max-w-xs" side="bottom">
         <span className="font-mono break-all">{piece.cid}</span>

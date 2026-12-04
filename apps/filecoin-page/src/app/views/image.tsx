@@ -20,7 +20,7 @@ interface Stage {
  * `1` on the keyboard. The transform is written to the element directly: a
  * drag moves it every frame, which is too often to go through React.
  */
-export default function ImageView({ url, name }: ViewProps) {
+export default function ImageView({ url, name, saveAs }: ViewProps) {
   const stageRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const controls = useRef<Stage>(null)
@@ -173,7 +173,7 @@ export default function ImageView({ url, name }: ViewProps) {
 
   if (failed)
     return (
-      <NoPreview name={name} title={name} url={url}>
+      <NoPreview name={saveAs ?? name} title={name} url={url}>
         This image could not be shown.
       </NoPreview>
     )

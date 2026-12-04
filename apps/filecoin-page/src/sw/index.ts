@@ -324,7 +324,10 @@ async function pieceDownload(event: FetchEvent, url: URL): Promise<Response> {
       cid: file.piece.cid.toString(),
       kind: 'file',
       size: file.piece.size,
-      type: 'application/octet-stream',
+      type:
+        file.kind === 'car'
+          ? 'application/vnd.ipld.car'
+          : 'application/octet-stream',
     }
     const response = fileResponse(openPiece(file, stat, request), request, url)
     response.headers.set(

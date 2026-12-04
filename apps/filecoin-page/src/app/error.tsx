@@ -5,7 +5,7 @@
  * @module
  */
 
-import { CircleAlert, ExternalLink, RotateCw } from 'lucide-react'
+import { ArrowLeft, CircleAlert, ExternalLink, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -64,6 +64,9 @@ const COPY: Record<string, [title: string, next: string]> = {
   'bad-piece-address': ['Not a PieceCID v2', ''],
 }
 
+/** The errors that say the address itself is wrong, which a retry cannot fix. */
+const ADDRESS_ERRORS = new Set(['legacy-piece', 'bad-piece-address'])
+
 /**
  * An error in place of content, with a retry button. An error that carries
  * a provider's own link to a piece also offers that link, marked as not
@@ -101,6 +104,16 @@ export function ErrorNotice(props: { error: unknown }) {
           >
             <ExternalLink data-icon="inline-start" />
             Open from the provider, not verified
+          </Button>
+        ) : typeof code === 'string' && ADDRESS_ERRORS.has(code) ? (
+          // A reload asks for the same address again, so the way on is the address box.
+          <Button
+            nativeButton={false}
+            render={<a href="/" />}
+            variant="outline"
+          >
+            <ArrowLeft data-icon="inline-start" />
+            Open another address
           </Button>
         ) : (
           <Button onClick={() => location.reload()} variant="outline">

@@ -683,6 +683,16 @@ scenario('the apex and the address box open pieces', async (page) => {
   await page.goto(`${apex}/piece/${cid}`)
   await showsCode(page, 'A raw piece')
   expect(page.url()).toBe(piece('file'))
+  // The file is saved under the whole PieceCID, not under the shortened name on screen.
+  expect(
+    await page
+      .locator('a[href*="download=true"]')
+      .evaluateAll((links) =>
+        links.map((link) =>
+          new URL((link as HTMLAnchorElement).href).searchParams.get('filename')
+        )
+      )
+  ).toContain(cid.toString())
   // A legacy PieceCID v1 is refused with the reason: as text for a client that is no tab,
   // as the app's error screen in a tab, and in the address box.
   const v1 = 'baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
@@ -698,6 +708,9 @@ scenario('the apex and the address box open pieces', async (page) => {
   // So is an address under `/piece/` that names no PieceCID.
   await page.goto(`${apex}/piece/bafkzcibca`)
   await page.getByText('Not a PieceCID v2').waitFor()
+  // A retry cannot fix an address, so the error leads back to the address box.
+  await page.getByRole('button', { name: 'Open another address' }).click()
+  await page.waitForSelector('input[name="address"]')
   await page.goto(`${apex}/`)
   await page.fill('input[name="address"]', v1)
   await page.click('button[type="submit"]')
