@@ -55,7 +55,10 @@ pnpm --filter filecoin-page test:e2e  # browser tests
 
 ## Deploy
 
-Nothing deploys this app yet. `wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. Before the first `pnpm --filter filecoin-page deploy`:
+No workflow deploys this app. `wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker, and the zone has a proxied wildcard DNS record: `*` as `AAAA` to `100::`. To deploy, log Wrangler in to the account that holds the `filecoin.page` zone and run:
 
-1. Set `account_id` in `wrangler.jsonc`, or `CLOUDFLARE_ACCOUNT_ID`, to the account that holds the `filecoin.page` zone.
-2. Add a proxied wildcard DNS record to the zone: `*` as `AAAA` to `100::`.
+```bash
+CLOUDFLARE_ACCOUNT_ID=<account id> pnpm --filter filecoin-page run deploy
+```
+
+The script builds the app, then runs `wrangler deploy`.
