@@ -4,5 +4,6 @@
   "packages/encryption": "0.2.0",
   "apps/filecoin-api": "0.8.0",
   "apps/filecoin-app": "0.11.0",
+  "apps/filecoin-page": "0.0.0",
   "plugins/filecoin": "0.4.0"
 }
