@@ -124,7 +124,7 @@ async function ask(
  *
  * @param domain - The DNS name, such as `docs.ipfs.tech`.
  * @param options - The resolvers to ask.
- * @throws {RetrievalError} `not-found` when the name has no DNSLink record,
+ * @throws {RetrievalError} `no-dnslink` when the name has no DNSLink record,
  *   `unsupported` when it points at an IPNS key, and `unavailable` when no
  *   resolver answered.
  */
@@ -136,7 +136,7 @@ export async function resolveDnsLink(
   let ttl = MAX_TTL
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (!isDomain(name))
-      throw new RetrievalError('not-found', `${name} is not a DNS name`)
+      throw new RetrievalError('no-dnslink', `${name} is not a DNS name`)
     let answer: { values: string[]; ttl: number }
     try {
       answer = await Promise.any(
@@ -158,7 +158,7 @@ export async function resolveDnsLink(
       /^\/(ipfs|ipns)\/[^/]/.test(item)
     )
     if (value == null)
-      throw new RetrievalError('not-found', `${name} has no DNSLink record`)
+      throw new RetrievalError('no-dnslink', `${name} has no DNSLink record`)
     const [, namespace, target = '', ...rest] = value.split('/')
     const path = rest
       .filter((segment) => segment !== '')
@@ -174,7 +174,7 @@ export async function resolveDnsLink(
         return { cid: CID.parse(target), path, ttl }
       } catch (error) {
         throw new RetrievalError(
-          'not-found',
+          'no-dnslink',
           `The DNSLink record of ${name} names no valid CID`,
           {
             cause: error,

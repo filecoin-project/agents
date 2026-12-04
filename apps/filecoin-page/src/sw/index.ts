@@ -17,7 +17,12 @@ import { RetrievalError, STATUS } from '../ipfs/errors.ts'
 import { Gateway, MAX_TREE_ENTRIES, type OpenFile } from '../ipfs/gateway.ts'
 import { type ByteStore, Network } from '../ipfs/network.ts'
 import { parseSiteHost, pathSegments } from '../shared/address.ts'
-import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
+import {
+  ALLOW_HTTP,
+  DNS_RESOLVERS,
+  FALLBACK_GATEWAYS,
+  ROUTERS,
+} from '../shared/config.ts'
 import { contentTypeHeader, viewerKind } from '../shared/media.ts'
 import {
   type ApiError,
@@ -74,7 +79,12 @@ const store: ByteStore = {
 }
 
 const gateway = new Gateway(
-  new Network({ routers: ROUTERS, store, allowHttp: ALLOW_HTTP })
+  new Network({
+    routers: ROUTERS,
+    store,
+    allowHttp: ALLOW_HTTP,
+    fallbacks: FALLBACK_GATEWAYS,
+  })
 )
 
 /** The last DNSLink answer of this origin's name, and when it arrived. */
@@ -565,7 +575,9 @@ self.addEventListener('fetch', (event) => {
   }
   if (site == null) {
     // The apex has no content: it serves the shell, which shows the home page.
-    if (navigation && !path.startsWith('/_fp/')) event.respondWith(shell(event))
+    // /ipfs/ and /ipns/ paths are the Worker's redirects, so they go to the network.
+    if (navigation && !path.startsWith('/_fp/') && !/^\/ip[fn]s\//.test(path))
+      event.respondWith(shell(event))
     return
   }
   if (path === STAT_PATH) event.respondWith(stat(url, request.signal))

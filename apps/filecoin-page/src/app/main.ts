@@ -12,6 +12,7 @@ import { resolveDnsLink } from '../ipfs/dnslink.ts'
 import { findProviders } from '../ipfs/routing.ts'
 import {
   contentUrl,
+  dnslinkUrl,
   parseSiteHost,
   pathSegments,
   type Site,
@@ -144,6 +145,23 @@ async function openApex(): Promise<void> {
       return
     } catch {
       // A fragment with no CID falls through to the home page, which says so.
+    }
+  }
+  // A service worker from before 2026-12-04 answers these paths with the shell, so the page redirects too.
+  const linked = /^\/(ipfs|ipns)\/([^/]+)(\/.*)?$/.exec(location.pathname)
+  if (linked != null) {
+    const [, namespace, target = '', path = '/'] = linked
+    const rest = `${path}${location.search}${location.hash}`
+    const { host, protocol } = location
+    try {
+      location.replace(
+        namespace === 'ipfs'
+          ? contentUrl(CID.parse(target), host, protocol, rest)
+          : dnslinkUrl(target, host, protocol, rest)
+      )
+      return
+    } catch {
+      // A path that names nothing valid falls through to the home page.
     }
   }
   void ensureServiceWorker().catch(() => undefined)

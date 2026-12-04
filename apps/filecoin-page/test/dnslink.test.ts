@@ -77,14 +77,14 @@ describe('resolveDnsLink', () => {
       { code: 'unsupported' }
     )
     await assert.rejects(resolveDnsLink('none.example', resolver({})), {
-      code: 'not-found',
+      code: 'no-dnslink',
     })
     await assert.rejects(
       resolveDnsLink(
         'bad.example',
         resolver({ 'bad.example': ['dnslink=/ipfs/nope'] })
       ),
-      { code: 'not-found' }
+      { code: 'no-dnslink' }
     )
   })
 

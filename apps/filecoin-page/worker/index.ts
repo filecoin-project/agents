@@ -76,6 +76,10 @@ export default {
       url.pathname === '/_fp/browse' || url.pathname.startsWith('/_fp/browse/')
     if (url.pathname.startsWith('/_fp/') && !browse)
       return text('Not found', 404)
+    // A stored site that registers a service worker of its own would replace the gateway on this origin.
+    // The browser fetches a worker script past the gateway, so the refusal has to come from here.
+    if (request.headers.get('service-worker') === 'script')
+      return text('A stored site cannot register a service worker here', 404)
     if (parseSiteHost(url.host) == null) {
       const named = /^\/ipns\/([^/]+)(\/.*)?$/.exec(url.pathname)
       if (named != null) {

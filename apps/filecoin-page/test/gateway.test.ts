@@ -194,6 +194,22 @@ describe('gateway', async () => {
     assert.ok(web.log.filter((entry) => entry.kind === 'car').length <= 3)
   })
 
+  it('stops asking for CARs once a provider refuses one and serves a block', async () => {
+    for (const behavior of [{ noCar: true }, { carBlocked: true }]) {
+      const { gateway, web } = setup(dag, { 'https://sp1.test': behavior })
+      opened(await gateway.open(dag.root, ['index.html']))
+      const cars = (): number =>
+        web.log.filter((entry) => entry.kind === 'car').length
+      assert.equal(cars(), 1)
+      const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
+      assert.equal(
+        new TextDecoder().decode(await collect(file.body)),
+        '# Read me\n'
+      )
+      assert.equal(cars(), 1)
+    }
+  })
+
   it('moves to the next provider when one is down or serves damaged blocks', async () => {
     for (const bad of [{ down: true }, { corrupt: true }]) {
       const { gateway, web } = setup(dag, {
@@ -208,6 +224,13 @@ describe('gateway', async () => {
     }
   })
 
+  it('gives up when the only provider fails after the hedge timer fired', async () => {
+    const { gateway } = setup(dag, {
+      'https://slow.test': { down: true, delay: 1700 },
+    })
+    assert.equal(await code(gateway.stat(dag.root, [])), 'unavailable')
+  })
+
   it('never returns a damaged block', async () => {
     const { gateway } = setup(dag, { 'https://bad.test': { corrupt: true } })
     assert.equal(
@@ -219,6 +242,46 @@ describe('gateway', async () => {
   it('reports no-providers when the router lists none', async () => {
     const { gateway } = setup(dag, {})
     assert.equal(await code(gateway.stat(dag.root, [])), 'no-providers')
+  })
+
+  it('uses a fallback gateway after the listed providers, and never ahead of them', async () => {
+    const fallback = 'https://fallback.test'
+    const run = async (listed: Record<string, ProviderBehavior>) => {
+      const web = fakeWeb([dag], { ...listed, [fallback]: {} })
+      // The router lists every origin of the fake web, so the fallback is taken out of its answer.
+      const fetch: typeof web.fetch = async (input, init) => {
+        const response = await web.fetch(input, init)
+        if (!String(input).startsWith(web.router)) return response
+        const lines = (await response.text())
+          .split('\n')
+          .filter((line) => !line.includes('fallback.test'))
+        return new Response(lines.join('\n'), {
+          headers: { 'content-type': 'application/x-ndjson' },
+        })
+      }
+      const gateway = new Gateway(
+        new Network({ routers: [web.router], fetch, fallbacks: [fallback] })
+      )
+      const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
+      await collect(file.body)
+      return web.log
+        .filter((entry) => entry.kind !== 'routing')
+        .map((entry) => entry.origin)
+    }
+    // No listed provider: the fallback serves.
+    assert.deepEqual([...new Set(await run({}))], [fallback])
+    // A listed provider that fails: the fallback serves after it.
+    const afterDown = await run({ 'https://sp1.test': { down: true } })
+    assert.equal(afterDown[0], 'https://sp1.test')
+    assert.ok(afterDown.includes(fallback))
+    // A listed provider that works: the fallback is never asked.
+    assert.ok(!(await run({ 'https://sp1.test': {} })).includes(fallback))
+    // A listed provider that serves only blocks: the fallback is not asked for the CARs it refuses.
+    assert.ok(
+      !(await run({ 'https://sp1.test': { carBlocked: true } })).includes(
+        fallback
+      )
+    )
   })
 
   it('resumes a cut stream from the byte it stopped at', async () => {

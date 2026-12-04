@@ -36,3 +36,22 @@ export const DNS_RESOLVERS: readonly string[] = (
   .split(',')
   .map((resolver) => resolver.trim())
   .filter((resolver) => resolver !== '')
+
+/** The gateway tried last when `VITE_FALLBACK_GATEWAYS` is not set: the IPFS Foundation's public recursive gateway. */
+const DEFAULT_FALLBACK_GATEWAYS = 'https://trustless-gateway.link'
+
+/**
+ * Trustless gateway origins tried after every provider the routers list. A
+ * recursive gateway fetches from IPFS peers that a browser cannot reach,
+ * which is where most DNSLink sites are stored. Set the variable to an empty
+ * string to use listed providers only.
+ *
+ * @see https://docs.ipfs.tech/concepts/public-utilities/#public-ipfs-gateways
+ */
+export const FALLBACK_GATEWAYS: readonly string[] = (
+  (import.meta.env.VITE_FALLBACK_GATEWAYS as string | undefined) ??
+  DEFAULT_FALLBACK_GATEWAYS
+)
+  .split(',')
+  .map((gateway) => gateway.trim().replace(/\/$/, ''))
+  .filter((gateway) => gateway !== '')

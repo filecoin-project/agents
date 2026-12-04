@@ -211,6 +211,8 @@ const env = {
   VITE_ROUTERS: fixture.origin,
   VITE_DNS_RESOLVERS: `${fixture.origin}/dns-query`,
   VITE_ALLOW_HTTP: 'true',
+  // The tests reach nothing outside localhost.
+  VITE_FALLBACK_GATEWAYS: '',
 }
 const built = spawnSync('pnpm', ['build'], {
   cwd: here,
@@ -225,6 +227,8 @@ const preview = spawn(
     cwd: here,
     env,
     stdio: ['ignore', 'pipe', 'inherit'],
+    // Its own process group, so stopping it also stops the Vite process that pnpm starts.
+    detached: true,
   }
 )
 await new Promise<void>((resolve, reject) => {
@@ -295,6 +299,21 @@ await scenario(
     await page.goto(url(site.root.toString(), '/about'))
     await page.waitForSelector('#about')
     assert.ok(page.url().endsWith('/about/'))
+  }
+)
+
+await scenario(
+  'the apex redirects path links after the home page was visited',
+  async (page) => {
+    await page.goto(`http://localhost:${APP_PORT}/`)
+    // The home page installs a service worker, which must leave these paths to the Worker.
+    await page.waitForFunction(() => navigator.serviceWorker.controller != null)
+    await page.goto(`http://localhost:${APP_PORT}/ipfs/${site.root}/about/`)
+    await page.waitForSelector('#about')
+    assert.ok(page.url().startsWith(url(site.root.toString())))
+    await page.goto(`http://localhost:${APP_PORT}/ipns/site.test/`)
+    await page.waitForSelector('#hello')
+    assert.ok(page.url().startsWith(url('site-test')))
   }
 )
 
@@ -480,7 +499,7 @@ await scenario('the home page opens what is pasted', async (page) => {
 })
 
 await browser.close()
-preview.kill()
+process.kill(-(preview.pid as number))
 fixture.close()
 process.stdout.write(
   `${
