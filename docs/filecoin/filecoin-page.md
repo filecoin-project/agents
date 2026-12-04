@@ -17,6 +17,8 @@ This document explains how the app works and why. The [decision log](#decision-l
 | A Markdown file                        | The rendered document, with a switch to its source            |
 | A PDF                                  | The pages, drawn as they scroll into view                     |
 | Any other file                         | Its size and a download button                                |
+| A PieceCID v2 of a CAR                 | The CAR's root, as any of the rows above                      |
+| A PieceCID v2 of any other bytes       | The bytes as one file, in the viewer its first bytes pick     |
 | A share link (`#v1/{cid}&d=…`)         | The decrypted upload in the same file tree and viewers        |
 | An encrypted root CID without its link | A prompt for the share link                                   |
 
@@ -32,10 +34,12 @@ Each root gets an origin of its own, so the browser's same-origin policy keeps o
 | `https://{inlined-name}.filecoin.page/`    | What a DNSLink name points at. `docs.ipfs.tech` is `docs-ipfs-tech`                   |
 | `https://filecoin.page/ipfs/{cid}/{path}`  | A redirect to the CID's origin                                                        |
 | `https://filecoin.page/ipns/{name}/{path}` | A redirect to the name's origin                                                       |
+| `https://p{digest}.filecoin.page/{path}`   | A piece, named by its PieceCID v2. [Pieces](#pieces) has the label's format           |
+| `https://filecoin.page/piece/{pieceCid}`   | A redirect to the piece's origin. `/ipfs/{pieceCid}` redirects there too              |
 | `https://filecoin.page/#v1/{cid}&d=…`      | A share link. The page moves it to `/_fp/share` on the CID's origin, fragment and all |
 | `https://filecoin.page/`                   | The home page, with one box that takes any of the above                               |
 
-The app keeps one path prefix for itself on every content origin: `/_fp/`. It holds the service worker (`/_fp/sw.js`), the built assets (`/_fp/assets/`), the two JSON endpoints the page calls (`/_fp/api/stat` and `/_fp/api/tree`), the file browser's own address (`/_fp/browse/{path}`), the entry of a share link (`/_fp/share`), and decrypted files (`/_fp/enc/{session}/{path}`). A stored site keeps every other path, `/assets/` included.
+The app keeps one path prefix for itself on every content origin: `/_fp/`. It holds the service worker (`/_fp/sw.js`), the built assets (`/_fp/assets/`), the two JSON endpoints the page calls (`/_fp/api/stat` and `/_fp/api/tree`, and `/_fp/api/piece` on a piece's origin), the verified bytes of a piece (`/_fp/piece`), the file browser's own address (`/_fp/browse/{path}`), the entry of a share link (`/_fp/share`), and decrypted files (`/_fp/enc/{session}/{path}`). A stored site keeps every other path, `/assets/` included.
 
 ## How a first visit loads
 
@@ -85,6 +89,73 @@ A page that was open before the worker restarted is bound to what DNS says then.
 A name with no usable record gets its own error screen, "No DNSLink record".
 
 The record is the one part of a load that isn't verified. A resolver that lies can point a name at other content. Every block under the CID it names is still checked.
+
+## Pieces
+
+A PieceCID v2 names the exact bytes of one piece on a storage provider. The gateway opens it without IPFS indexing, which helps when a provider holds the piece and has not announced the CIDs inside it. Hugo decided the rules below on 2026-12-04.
+
+### The piece's address
+
+A PieceCID v2 is 64 characters in base32, one more than a DNS label holds. Every PieceCID v2 starts with the same version, codec, and multihash code, so the label keeps only the multihash digest: `p`, then the digest in base36. The label is 53 to 62 characters long. No CID label starts with `p`, and a DNSLink label always has a hyphen, so a host is one kind and never two. `parsePieceLabel` in `src/shared/piece.ts` reads only the one spelling that `pieceLabel` writes, so a piece has one origin.
+
+The digest holds the padding, the height of the commitment tree, and the root. Padding and height give the size of the piece's bytes, so the gateway knows the size before it asks anyone.
+
+The address box and the apex take a PieceCID, `/piece/{cid}`, a provider's `/piece/` or `/public/` URL, and an API `/get/` URL. A provider's URL keeps the provider as `?provider={origin}`, and `?network=calibration` limits the lookup to one network.
+
+A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v1 names the padded piece and not the size of the bytes, so a download can't be checked against it to the byte.
+
+### Find a provider
+
+`pieceSources` in `src/piece/lookup.ts` yields providers in this order, and the loader stops at the first one whose bytes match:
+
+1. `GET {api}/get/{pieceCid}?network={network}` on `api.filecoin.io`, which redirects to a provider that holds the piece.
+2. `GET {api}/v1/{network}/pieces?cid={pieceCid}`, which lists provider ids, and `GET {api}/v1/{network}/providers/{id}` for each one's URL. Removed pieces and inactive providers are skipped.
+3. The routers, asked for `transport-filecoin-piece-http` providers of the PieceCID.
+4. The `?provider=` hint from the link.
+
+Steps 1 and 2 run for mainnet and then for calibration, or for the one network the link names. A provider that already answered isn't asked again.
+
+The gateway asks a provider for `/public/{pieceCid}` and, after a 404, for `/piece/{pieceCid}`. Curio's source shows `/public/` as the route that serves a piece and `/piece/` as a 301 to it. The API's `/get` redirect still points at `/piece/`, so that path costs two redirects.
+
+### Verify, then serve
+
+The service worker shows nothing from a piece until the whole piece matches its PieceCID. `PieceLoader` in `src/piece/piece.ts` streams the download through the commitment hasher of `@hugomrdias/commp-wasm` and writes it to Cache Storage in 1 MiB chunks. When the last byte arrives, the loader compares the size and the commitment with the PieceCID. A mismatch deletes the chunks and moves to the next provider.
+
+The page polls `/_fp/api/piece` every 400 ms. The poll shows the progress, and it keeps the service worker alive during a long download.
+
+Curio doesn't list `Range` in its allowed CORS headers, so a browser can't ask a provider for part of a piece. The service worker answers range requests from the verified copy.
+
+Page script on the piece's origin can write Cache Storage, so the stored chunks aren't trusted. The service worker keeps a SHA-256 of each chunk in memory and checks a chunk each time it reads one. A chunk that changed ends the response with an error, and the next request downloads the piece again. After the browser restarts the service worker, those hashes are gone. The loader then hashes the stored copy against the PieceCID again before it serves a byte.
+
+### A CAR piece and a raw piece
+
+The loader reads the start of the piece while it downloads. When the bytes parse as a CARv1 from the first byte to the last, with one root whose block is in the piece, the piece is a CAR, and `CarIndexer` records where each block starts.
+
+- **A CAR that the provider has indexed** redirects to the origin of its root CID, where the gateway fetches by path and range and doesn't need the whole piece. The gateway asks the routers about the root as soon as the CAR's header arrives, and stops the download when a router lists a gateway provider.
+- **Any other CAR** opens from the verified piece. The service worker runs the same gateway code as for a root CID, with a block store that reads each block from its offset in the piece and no network. Every block is still checked against its CID.
+- **Any other bytes** open as one file. The first bytes pick the media type and the viewer, and an encrypted envelope gets the prompt for its share link.
+
+The redirect acts on a CAR header that isn't verified yet, because waiting for the whole piece would give up the time the redirect saves. A provider that lies in the header can send the visitor to another root's origin. The content there is verified against that root, and the address bar shows the root, but it isn't proven to be the content of the piece. A CAR that opens from the piece has no such gap.
+
+The header of the file browser on a piece origin shows the PieceCID, the size, and the provider, with a download of the verified piece.
+
+### Size cap
+
+The gateway verifies pieces up to 2 GiB. A larger piece, or a piece larger than the storage the browser offers, gets an error with a link to the provider's own URL, labelled as not verified. The gateway sends a `HEAD` request to find a provider for that link.
+
+### Live checks of pieces on 2026-12-04
+
+The built app ran in Chromium against `api.filecoin.io` and the providers behind it.
+
+| Piece                               | Result                                                     | Time   |
+| ----------------------------------- | ---------------------------------------------------------- | ------ |
+| A 3 kB raw piece on mainnet         | Verified and shown                                         | 2.4 s  |
+| An 11.7 MB CAR of photos on mainnet | Redirected to its root's origin                            | 8 s    |
+| A 12 MB CAR on calibration          | Opened from the verified piece, after the mainnet lookup   | 6 s    |
+| A 31 MB raw piece                   | Verified and shown                                         | 10.8 s |
+| A 325 MB raw piece                  | Verified and shown                                         | 81.6 s |
+| An encrypted CAR on calibration     | Redirected to its root's origin, which asks for the link   |        |
+| A 2.3 GB piece                      | "Piece too large to verify here", with the provider's link | 3.6 s  |
 
 ## Which response a navigation gets
 
@@ -262,8 +333,26 @@ Two rows don't compare the same work:
 | 31  | A stored DNSLink record is a hint, and a request waits for DNS before it uses one. A page sends the worker no DNSLink answer | Page script can send a message and write the store. A stored page could otherwise hold the name on its own CID for as long as visitors keep coming back                                                                                                                                 |
 | 32  | A raw block request runs under a signal of its own and counts its readers                                                    | Two requests share one download. A cancelled video seek no longer fails another request that waits on the same block                                                                                                                                                                    |
 | 33  | One provider's 404 ends a CAR plan only for a guessed path                                                                   | A directory's `index.html` is a guess, and asking every provider for it costs time. A real path that one provider has lost is asked of the next one                                                                                                                                     |
+| 34  | A piece gets an origin of its own: `p` and the multihash digest in base36                                                    | A PieceCID v2 is one character too long for a DNS label in base32. The digest alone fits, and one piece has one origin, as one root has                                                                                                                                                 |
+| 35  | Providers of a piece come from the API's `/get`, then the API's index, then the routers, then the link's `?provider=`        | Hugo's order. The API knows which providers hold a piece without IPFS indexing. A hint in a link is the least trusted source, and a wrong one costs only a failed download                                                                                                              |
+| 36  | The gateway asks a provider for `/public/{pieceCid}` first, and for `/piece/{pieceCid}` after a 404                          | Curio serves pieces at `/public/` and redirects `/piece/` to it. Asking `/public/` saves a redirect, and the fallback covers providers on an older version                                                                                                                              |
+| 37  | A piece downloads whole and is verified before any byte is shown                                                             | A commitment proves the whole piece and no part of it. Providers also refuse the `Range` header from a browser                                                                                                                                                                          |
+| 38  | The verified piece lives in Cache Storage as 1 MiB chunks, each checked by SHA-256 on every read                             | A 2 GiB piece doesn't fit in memory. Page script can write Cache Storage, so a chunk is trusted only while it matches the hash that the service worker holds in memory                                                                                                                  |
+| 39  | The cap is 2 GiB. A larger piece gets the provider's own link, labelled as not verified                                      | Hugo's number. Above it the download and the browser's storage quota become the common failure                                                                                                                                                                                          |
+| 40  | A CAR piece redirects to its root's origin when a router lists a gateway for the root, and opens from the piece otherwise    | Hugo's rule. The root's origin loads by path and range. The redirect uses the CAR header before the piece is verified, which [A CAR piece and a raw piece](#a-car-piece-and-a-raw-piece) weighs                                                                                         |
+| 41  | A legacy PieceCID v1 gets an error that asks for the v2                                                                      | A v1 doesn't carry the size of the bytes, so a download can't be checked to the byte                                                                                                                                                                                                    |
+| 42  | The CLI's and the API's piece links stay as they are                                                                         | Hugo's decision on 2026-12-04                                                                                                                                                                                                                                                           |
 
 ## Limits and follow-ups
+
+- **A piece shows nothing until it is verified.** A 325 MB piece took 82 seconds. Video in a piece can't start before the download ends.
+- **A piece download doesn't resume.** When the browser stops the service worker during a download, the next request starts from zero.
+- **A stored piece is hashed again after each service worker restart.** The hasher reads about 170 MB a second in Node.js.
+- **The redirect of a CAR piece trusts the CAR header before the piece is verified.** [A CAR piece and a raw piece](#a-car-piece-and-a-raw-piece) says what that allows.
+- **A CAR piece with several roots opens as one file.** The gateway serves a CAR as content only when it has one root and holds that root's block.
+- **The API's `/get` redirect goes through `/piece/`.** It costs one more redirect than `/public/`, until the API points at `/public/`.
+- **The check for free storage uses the browser's estimate.** A download can still fail for lack of room, with the same error.
+- **A piece above 2^52 bytes has no address.** The gateway reads sizes as JavaScript numbers.
 
 - **sha2-256 only.** A block with another hash, such as blake3, fails as unsupported, before any provider is asked.
 - **No IPNS keys.** `/ipns/{key}` and DNSLink records that point at a key aren't resolved.
