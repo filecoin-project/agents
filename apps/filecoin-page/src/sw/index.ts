@@ -17,7 +17,12 @@ import { RetrievalError, STATUS } from '../ipfs/errors.ts'
 import { Gateway, MAX_TREE_ENTRIES, type OpenFile } from '../ipfs/gateway.ts'
 import { type ByteStore, Network } from '../ipfs/network.ts'
 import { parseSiteHost, pathSegments } from '../shared/address.ts'
-import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
+import {
+  ALLOW_HTTP,
+  DNS_RESOLVERS,
+  FALLBACK_GATEWAYS,
+  ROUTERS,
+} from '../shared/config.ts'
 import { contentTypeHeader, viewerKind } from '../shared/media.ts'
 import {
   type ApiError,
@@ -74,7 +79,12 @@ const store: ByteStore = {
 }
 
 const gateway = new Gateway(
-  new Network({ routers: ROUTERS, store, allowHttp: ALLOW_HTTP })
+  new Network({
+    routers: ROUTERS,
+    store,
+    allowHttp: ALLOW_HTTP,
+    fallbacks: FALLBACK_GATEWAYS,
+  })
 )
 
 /** The last DNSLink answer of this origin's name, and when it arrived. */

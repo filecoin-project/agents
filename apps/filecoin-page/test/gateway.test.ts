@@ -237,6 +237,40 @@ describe('gateway', async () => {
     assert.equal(await code(gateway.stat(dag.root, [])), 'no-providers')
   })
 
+  it('uses a fallback gateway after the listed providers, and never ahead of them', async () => {
+    const fallback = 'https://fallback.test'
+    const run = async (listed: Record<string, ProviderBehavior>) => {
+      const web = fakeWeb([dag], { ...listed, [fallback]: {} })
+      // The router lists every origin of the fake web, so the fallback is taken out of its answer.
+      const fetch: typeof web.fetch = async (input, init) => {
+        const response = await web.fetch(input, init)
+        if (!String(input).startsWith(web.router)) return response
+        const lines = (await response.text())
+          .split('\n')
+          .filter((line) => !line.includes('fallback.test'))
+        return new Response(lines.join('\n'), {
+          headers: { 'content-type': 'application/x-ndjson' },
+        })
+      }
+      const gateway = new Gateway(
+        new Network({ routers: [web.router], fetch, fallbacks: [fallback] })
+      )
+      const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
+      await collect(file.body)
+      return web.log
+        .filter((entry) => entry.kind !== 'routing')
+        .map((entry) => entry.origin)
+    }
+    // No listed provider: the fallback serves.
+    assert.deepEqual([...new Set(await run({}))], [fallback])
+    // A listed provider that fails: the fallback serves after it.
+    const afterDown = await run({ 'https://sp1.test': { down: true } })
+    assert.equal(afterDown[0], 'https://sp1.test')
+    assert.ok(afterDown.includes(fallback))
+    // A listed provider that works: the fallback is never asked.
+    assert.ok(!(await run({ 'https://sp1.test': {} })).includes(fallback))
+  })
+
   it('resumes a cut stream from the byte it stopped at', async () => {
     const { gateway, web } = setup(dag, {
       'https://sp1.test': { cutAfter: 12 },

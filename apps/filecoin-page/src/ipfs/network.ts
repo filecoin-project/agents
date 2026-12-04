@@ -45,6 +45,13 @@ export interface NetworkOptions {
   store?: ByteStore
   /** Accept plain-http gateways, for local development. */
   allowHttp?: boolean
+  /**
+   * Gateway origins tried after every provider the routers list, for
+   * content that no listed provider serves over HTTP. A recursive gateway
+   * here finds the blocks on the IPFS network itself. Its blocks are
+   * checked like any other provider's.
+   */
+  fallbacks?: readonly string[]
   /** The most bytes of blocks kept in memory. Defaults to 48 MiB. */
   maxMemoryBytes?: number
 }
@@ -82,6 +89,8 @@ export class Providers {
    * block moves to {@link Providers.noCar}.
    */
   readonly carRefused = new Set<string>()
+  /** Origins no router listed for this root. They stay behind the listed ones. */
+  readonly fallbacks = new Set<string>()
 
   /** Add an origin, unless it is already listed. */
   add(origin: string): void {
@@ -90,8 +99,18 @@ export class Providers {
     this.#wake()
   }
 
-  /** Mark the lookup as finished: no further origin arrives. */
-  finish(): void {
+  /**
+   * Mark the lookup as finished: no further origin arrives. The fallback
+   * origins go last, after everything the routers listed.
+   *
+   * @param fallbacks - Origins to try when the listed ones have failed.
+   */
+  finish(fallbacks: readonly string[] = []): void {
+    for (const origin of fallbacks) {
+      if (this.origins.includes(origin)) continue
+      this.fallbacks.add(origin)
+      this.origins.push(origin)
+    }
     this.#done = true
     this.#wake()
   }
@@ -123,6 +142,8 @@ export class Providers {
 
   /** Move an origin that answered first to the front, so later requests start with it. */
   prefer(origin: string): void {
+    // A fallback that wins a race does not move ahead of the providers that list the content.
+    if (this.fallbacks.has(origin)) return
     const index = this.origins.indexOf(origin)
     if (index > 0) {
       this.origins.splice(index, 1)
@@ -241,7 +262,7 @@ export class Network {
     }
     const providers = new Providers()
     for (const origin of origins) providers.add(origin)
-    providers.finish()
+    providers.finish(this.#options.fallbacks)
     this.#providers.set(key, { providers, at: Date.now() })
     void this.#save(root, providers)
   }
@@ -258,7 +279,7 @@ export class Network {
         if (age < PROVIDERS_STALE_MS)
           for (const origin of saved.origins) providers.add(origin)
         if (age < PROVIDERS_FRESH_MS && saved.origins.length > 0) {
-          providers.finish()
+          providers.finish(this.#options.fallbacks)
           return
         }
       }
@@ -273,10 +294,10 @@ export class Network {
         onProvider: (origin) => providers.add(origin),
       })
     } finally {
-      providers.finish()
+      const listed = providers.origins.length
+      providers.finish(this.#options.fallbacks)
       // An empty answer is not kept: the next request asks the routers again.
-      if (providers.origins.length === 0)
-        this.#providers.delete(root.toString())
+      if (listed === 0) this.#providers.delete(root.toString())
       else void this.#save(root, providers)
     }
   }
@@ -284,7 +305,9 @@ export class Network {
   async #save(root: CID, providers: Providers): Promise<void> {
     const saved: StoredProviders = {
       at: Date.now(),
-      origins: providers.origins,
+      origins: providers.origins.filter(
+        (origin) => !providers.fallbacks.has(origin)
+      ),
     }
     await this.store
       ?.set(

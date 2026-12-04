@@ -211,6 +211,8 @@ const env = {
   VITE_ROUTERS: fixture.origin,
   VITE_DNS_RESOLVERS: `${fixture.origin}/dns-query`,
   VITE_ALLOW_HTTP: 'true',
+  // The tests reach nothing outside localhost.
+  VITE_FALLBACK_GATEWAYS: '',
 }
 const built = spawnSync('pnpm', ['build'], {
   cwd: here,

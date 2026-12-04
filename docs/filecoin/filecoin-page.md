@@ -64,7 +64,7 @@ A later visit never reaches the Worker for content. The service worker answers t
 
 The service worker is the gateway. It has no Helia and no libp2p. It speaks two HTTP protocols and verifies everything it reads.
 
-1. **Find providers.** It asks [delegated routing](https://specs.ipfs.tech/routing/http-routing-v1/) at `cid.contact` and `delegated-ipfs.dev` at the same time, and reads each answer as a stream. It asks each router for gateway providers only (`filter-protocols=transport-ipfs-gateway-http`), which leaves Bitswap peers out of the answer. It keeps a provider that lists a [trustless gateway](https://specs.ipfs.tech/http-gateways/trustless-gateway/) on an https DNS address, which is what a browser can fetch. The first usable provider starts the download. The rest arrive as fallbacks.
+1. **Find providers.** It asks [delegated routing](https://specs.ipfs.tech/routing/http-routing-v1/) at `cid.contact` and `delegated-ipfs.dev` at the same time, and reads each answer as a stream. It asks each router for gateway providers only (`filter-protocols=transport-ipfs-gateway-http`), which leaves Bitswap peers out of the answer. It keeps a provider that lists a [trustless gateway](https://specs.ipfs.tech/http-gateways/trustless-gateway/) on an https DNS address, which is what a browser can fetch. The first usable provider starts the download. The rest arrive as fallbacks. One more origin goes after everything the routers list: the public recursive gateway `trustless-gateway.link`, which fetches from IPFS peers a browser can't reach. Its blocks are verified like any other provider's, it is never moved ahead of a listed provider, and `VITE_FALLBACK_GATEWAYS` replaces it or turns it off.
 2. **Fetch one CAR.** For a path, it asks one provider for `/ipfs/{root}/{path}?format=car&dag-scope=entity`, with `entity-bytes` for a range. The answer holds every block from the root to the file's last byte in the order the reader needs them, so resolving a path and reading the file cost one request. Curio answers these requests, as [Retrieval through `/get/{cid}`](retrieval.md) records.
 3. **Verify.** It hashes each block with WebCrypto and compares the hash with the CID before any byte of it is used. A block that fails is dropped, and the provider that sent it is moved to the back.
 4. **Recover.** If a stream stops, the worker asks again from the byte it stopped at, on the same provider or the next. A provider that doesn't serve CARs gets single block requests, six in flight at a time. The worker learns this from a 200 that isn't a CAR, or from a refused CAR request followed by a block the same provider did serve, and stops asking that provider for CARs. A request that hasn't answered in 1.5 seconds is raced against the next provider.
@@ -167,12 +167,12 @@ The runs found these problems, and each is fixed:
 
 The runs also showed what the app can't reach:
 
-- **Most public DNSLink sites have no HTTP provider.** Of 13 names with a record, among them `docs.ipfs.tech`, `ipfs.tech`, `helia.io`, and `specs.ipfs.tech`, only `peerpad.net` and `en.wikipedia-on-ipfs.org` list a trustless gateway, and the second lists it on a plain-http IP address. The rest are held by Kubo nodes that speak Bitswap. They resolve, and then show "No provider found". Reaching them needs a recursive gateway as a last provider, such as `trustless-gateway.link`, which answered 5xx from the test environment and so wasn't tried.
+- **Most public DNSLink sites have no HTTP provider.** Of 13 names with a record, among them `docs.ipfs.tech`, `ipfs.tech`, `helia.io`, and `specs.ipfs.tech`, only `peerpad.net` and `en.wikipedia-on-ipfs.org` list a trustless gateway, and the second lists it on a plain-http IP address. The rest are held by Kubo nodes that speak Bitswap. On their own they resolve, and then show "No provider found". The recursive gateway that now goes last, `trustless-gateway.link`, is there for them. It answered 5xx from the test environment and timed out from a desktop browser on 2026-12-04, so this path is covered by a unit test and hasn't loaded a real site yet.
 - **Records without a `Protocols` field are skipped.** `gateway.octopin.app` lists an https address that way. It answered a CAR request and refused a raw one, so it wasn't added.
 
 The same content was then opened on the deployed `filecoin.page`, which still ran the code from before these fixes. The website, the folder, the image, the video, a Markdown file, and `filecoin.page/ipns/peerpad.net/` all rendered under the deployed Content Security Policy. One thing showed up only there:
 
-- **Cloudflare injects its Web Analytics beacon into the shell**, and the policy blocks it, so every first visit logs one console error. Turning Web Analytics off for the zone removes the script. Allowing `static.cloudflareinsights.com` in `script-src` and `cloudflareinsights.com` in `connect-src` keeps the analytics.
+- **Cloudflare injected its Web Analytics beacon into the shell**, and the policy blocked it, so every first visit logged one console error. Web Analytics was turned off for the zone the same day, and the shell is served without the script.
 
 ## Decision log
 
@@ -199,6 +199,8 @@ The same content was then opened on the deployed `filecoin.page`, which still ra
 | 19  | A provider that refuses one CAR and then serves a block gets no further CAR request            | Pinata's gateways answer CAR requests with a 401 the browser can't read. Asking before every file cost a round trip each                            |
 | 20  | The Worker answers a stored site's service worker script with a 404                            | A second service worker on the origin would replace the gateway                                                                                      |
 | 21  | Live checks are a script of their own, `pnpm test:live`, outside CI                            | They depend on public content staying where it was on 2026-12-04, so a failure isn't always a bug                                                    |
+| 22  | `trustless-gateway.link` is the last provider of every root                                    | 11 of 13 public DNSLink sites checked are held only by Bitswap peers. A recursive gateway reaches them, and every block is still verified           |
+| 23  | Cloudflare Web Analytics is off for the zone                                                   | The shell's Content Security Policy blocks the injected beacon, and the app collects nothing about its visitors                                      |
 
 ## Limits and follow-ups
 
@@ -211,5 +213,5 @@ The same content was then opened on the deployed `filecoin.page`, which still ra
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page once it is deployed.
 - **No deploy workflow.** A deploy is `pnpm --filter filecoin-page run deploy` by hand, with access to the account that holds the zone.
-- **HTTP providers only.** Content held only by IPFS peers that speak Bitswap doesn't load, which covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
+- **Bitswap-only content depends on one public gateway.** Content held only by IPFS peers loads through `trustless-gateway.link` or not at all, and that covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
 - **A stored site can't register a service worker of its own.**
