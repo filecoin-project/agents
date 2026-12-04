@@ -225,14 +225,16 @@
  * The check shows while `data-copied` is set, see `markCopied`.
  */
 .prose [data-markdown="code-header"] {
-  @apply items-center py-1.5 pr-1.5;
+  /* The right padding puts the icon as far from the edge as the label is on the left. */
+  @apply items-center py-1.5 pr-[0.5625rem];
 }
 .prose [data-markdown="code-header"] button {
-  @apply grid size-7 place-items-center rounded-md p-0 text-[0px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+  @apply relative size-7 rounded-md p-0 text-[0px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
 }
 .prose [data-markdown="code-header"] button::before {
   content: "";
-  @apply size-3.5 bg-current;
+  /* Placed by inset and not by a grid: the hidden text would take a row of its own. */
+  @apply absolute inset-0 m-auto size-3.5 bg-current;
   mask: var(--fp-icon-copy) center / contain no-repeat;
 }
 .prose [data-markdown="code-header"] button[data-copied] {

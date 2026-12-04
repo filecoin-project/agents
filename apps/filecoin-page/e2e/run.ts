@@ -380,6 +380,18 @@ await scenario(
     )
     assert.ok(controls.includes('Copy'), 'a code block has Copy')
     assert.ok(!controls.includes('Download'), 'a code block has no Download')
+    // The Copy icon sits in the middle of its button.
+    const offset = await page.evaluate(() => {
+      const button = document.querySelector(
+        '.prose button[data-code-action="copy"]'
+      ) as HTMLElement
+      const icon = getComputedStyle(button, '::before')
+      return (
+        Number.parseFloat(icon.marginTop) -
+        (button.offsetHeight - Number.parseFloat(icon.height)) / 2
+      )
+    })
+    assert.ok(Math.abs(offset) < 0.6, `the Copy icon is centered: ${offset}`)
     // A click on Copy marks the button, which swaps its icon for a check.
     await page.click('.prose button[data-code-action="copy"]')
     await page.waitForSelector('.prose button[data-copied]')
