@@ -102,7 +102,7 @@ The digest holds the padding, the height of the commitment tree, and the root. P
 
 The address box and the apex take a PieceCID, `/piece/{cid}`, a provider's `/piece/` or `/public/` URL, and an API `/get/` URL. A provider's URL keeps the provider as `?provider={origin}`, and `?network=calibration` limits the lookup to one network.
 
-A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v1 names the padded piece and not the size of the bytes, so a download can't be checked against it to the byte.
+A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v1 names the padded piece and not the size of the bytes, so a download can't be checked against it to the byte. The Worker answers a legacy or malformed `/piece/` address with a 400. A tab gets the shell, which shows the reason on the app's error screen, and any other client gets the reason as text.
 
 ### Find a provider
 
