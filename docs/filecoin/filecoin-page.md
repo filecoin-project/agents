@@ -184,6 +184,51 @@ The same content was then opened on the deployed `filecoin.page`, which still ra
 
 - **Cloudflare injected its Web Analytics beacon into the shell**, and the policy blocked it, so every first visit logged one console error. Web Analytics was turned off for the zone the same day, and the shell is served without the script.
 
+## Load times against the two apps it replaces
+
+On 2026-12-04 the deployed filecoin.page was timed against [inbrowser.link](https://inbrowser.link), which runs the IPFS service worker gateway, and against [viewer.filecoin.cloud](https://viewer.filecoin.cloud), which runs the Filecoin encryption viewer. [`e2e/bench.ts`](../../apps/filecoin-page/e2e/bench.ts) opens the same content on each site in headless Chromium. Each run starts a browser with an empty profile, visits once (cold), and visits again in the same profile (warm). The numbers are medians of 7 runs from a cloud machine in the United States, so they compare the sites with each other and don't predict a visitor's own connection. No visit failed. Run `node e2e/bench.ts 7` from `apps/filecoin-page` to repeat them.
+
+"Content" is the time from the navigation until the content is on the screen: the site's heading, the folder's file names, the decoded image, a video that can play, or the share's decrypted file names.
+
+| Content                                           | Site                  | Cold content | Warm content | Cold requests | Cold transfer |
+| ------------------------------------------------- | --------------------- | ------------ | ------------ | ------------- | ------------- |
+| Website, walletbeat `bafybeibngr…tyali`           | filecoin.page         | 2.01 s       | 0.24 s       | 145           | 2.1 MB        |
+|                                                   | inbrowser.link        | 2.40 s       | 0.29 s       | 178           | 2.0 MB        |
+| Folder, the showcase `bafybeie4wf…72ne`           | filecoin.page         | 2.18 s       | 0.22 s       | 59            | 2.8 MB        |
+|                                                   | inbrowser.link        | 1.68 s       | 0.09 s       | 20            | 0.2 MB        |
+| Image, 120 kB JPEG `bafkreigh2a…52zy`             | filecoin.page         | 2.15 s       | 0.41 s       | 25            | 0.6 MB        |
+|                                                   | inbrowser.link        | 1.73 s       | 0.13 s       | 22            | 0.5 MB        |
+| Video, 167 MB WebM `bafybeigagd…dbzi`, can play   | filecoin.page         | 1.71 s       | 0.41 s       | 27            | 0.9 MB        |
+|                                                   | inbrowser.link        | 1.98 s       | 0.24 s       | 163           | 36 MB         |
+| The same video, seek to 5:00                      | filecoin.page         | 1.55 s       | 0.45 s       | 31            | 9 MB          |
+|                                                   | inbrowser.link        | 2.36 s       | 0.64 s       | 647           | 162 MB        |
+| Encrypted share, the demo `bafybeia6ko…ypb4`      | filecoin.page         | 2.65 s       | 1.01 s       | 46            | 1.5 MB        |
+|                                                   | viewer.filecoin.cloud | 2.44 s       | 0.38 s       | 28            | 0.6 MB        |
+
+The seek rows count the requests and the transfer from the navigation until the seek ends. A warm visit made no network request on either gateway. The warm share made one, for the apex page.
+
+Three rows don't compare the same work:
+
+- **The folder.** filecoin.page draws the tree and the rendered README, with its 1600 pixel photo. inbrowser.link draws a plain listing.
+- **The share.** viewer.filecoin.cloud opens only the CID of `encrypted.fee` itself, `bafkreigufh…ybfq`. It answers the folder root that filecoin.page takes with "This link doesn't point to a filecoin-pin encrypted share". It lists the files, and filecoin.page also renders the README.
+- **The image.** The gateways picked different providers. filecoin.page asked `a-fil-http.aur.lu` alone, which took about 0.85 seconds. inbrowser.link asked four providers at once and `gateway-v1.pinata.cloud` answered in about 0.15 seconds.
+
+What the runs show:
+
+- **The website loads 16% sooner on filecoin.page**, with 33 fewer requests. One CAR request per file replaces one request per block.
+- **Video is where the designs differ most.** filecoin.page asks for the byte range the player wants. inbrowser.link fetches the file block by block and had moved 36 MB before the video could play, and 162 MB by the end of the seek.
+- **A single file opens about 0.4 seconds later on filecoin.page**, cold and warm. About 0.3 seconds of the gap is a wait inside the page. On a warm visit the image's bytes are in the page 0.1 seconds after the navigation, and the `<img>` mounts at 0.4 seconds. The viewers are `React.lazy` chunks under a `Suspense` boundary. React keeps a fallback on the screen for at least 300 ms once it has shown it, and that is the likely cause. The warm share pays the wait twice, for the tree and for the Markdown viewer, which is most of its 0.6 seconds behind viewer.filecoin.cloud.
+- **The first paint Chromium reports is late: 1.2 to 1.7 seconds, against 0.2 seconds on inbrowser.link.** A visitor sees the loading mark from about 0.6 seconds, because its fade-in starts after 350 ms and Chromium doesn't count it as a paint. The first real content still depends on the whole chain below.
+- **The cold chain is serial.** For the image: the shell arrives at 0.3 seconds, its two scripts at 0.5 seconds, the routers answer at 0.8 seconds, the provider answers `stat` at 1.7 seconds, and only then does the page ask for React, the stylesheet, and the viewer, which arrive by 2.2 seconds.
+
+Changes these numbers suggest, largest first. None is made yet:
+
+1. **Mount a viewer without a `Suspense` fallback.** Import the viewer's chunk before React renders it, so no fallback shows and no 300 ms wait starts. Expected gain: 0.3 seconds on every file view, cold and warm, and 0.6 seconds on a share.
+2. **Race the first request.** Ask the first two or three providers for the root block at once and stay with the winner, instead of waiting 1.5 seconds (`HEDGE_MS`) before a second provider is asked. Expected gain: up to 0.7 seconds when the first provider listed is slow, as it was for the image.
+3. **Load the UI while the provider answers.** On a first visit, fetch `ui-*.js` and `ui-*.css` as soon as the service worker controls the page, instead of after `stat` answers. A stored website wastes 130 kB once. Expected gain: about 0.35 seconds on every cold viewer.
+4. **Start the router lookups from the HTML.** The Worker knows the CID from the hostname, so the shell can carry `<link rel="preload" as="fetch" crossorigin>` for both router URLs, and the 0.5 kB `rolldown-runtime` chunk can be inlined or preloaded. The lookups then start at 0.3 seconds instead of 0.5 seconds.
+5. **Show the loading mark sooner.** Drop the 350 ms delay to about 100 ms, so a slow first visit shows that it is working earlier.
+
 ## Decision log
 
 | #   | Decision                                                                                            | Why                                                                                                                                                                  |
@@ -222,6 +267,7 @@ The same content was then opened on the deployed `filecoin.page`, which still ra
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page once it is deployed.
+- **Single files open about 0.4 seconds later than on inbrowser.link.** [Load times against the two apps it replaces](#load-times-against-the-two-apps-it-replaces) has the measurements and five changes that would close the gap.
 - **No deploy workflow.** A deploy is `pnpm --filter filecoin-page run deploy` by hand, with access to the account that holds the zone.
 - **Bitswap-only content depends on one public gateway.** Content held only by IPFS peers loads through `trustless-gateway.link` or not at all, and that covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
 - **A stored site can't register a service worker of its own.**
