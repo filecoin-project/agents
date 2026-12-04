@@ -5,7 +5,7 @@
  * @module
  */
 
-import { CircleAlert, RotateCw } from 'lucide-react'
+import { ArrowLeft, CircleAlert, ExternalLink, RotateCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -44,16 +44,40 @@ const COPY: Record<string, [title: string, next: string]> = {
     'This content uses a format this gateway cannot read.',
   ],
   'no-service-worker': ['Service worker unavailable', ''],
+  'no-piece': [
+    'No provider has this piece',
+    'Neither the Filecoin index nor IPNI lists a storage provider for this PieceCID. A piece stored a moment ago can take a minute to appear, and a link can name its provider with ?provider=.',
+  ],
+  'bad-piece': [
+    'Piece failed verification',
+    'Every provider returned bytes that do not match the PieceCID, so nothing was shown.',
+  ],
+  'too-large': [
+    'Piece too large to verify here',
+    'This gateway downloads and checks pieces up to 2 GiB. A larger piece is only available straight from its provider, and nothing checks those bytes.',
+  ],
+  'no-space': [
+    'Not enough room in this browser',
+    'A piece is kept in the browser while it is checked, and this one does not fit in the space the browser allows. The provider can send it directly, and nothing checks those bytes.',
+  ],
+  'legacy-piece': ['PieceCID v1 not supported', ''],
+  'bad-piece-address': ['Not a PieceCID v2', ''],
 }
 
+/** The errors that say the address itself is wrong, which a retry cannot fix. */
+const ADDRESS_ERRORS = new Set(['legacy-piece', 'bad-piece-address'])
+
 /**
- * An error in place of content, with a retry button.
+ * An error in place of content, with a retry button. An error that carries
+ * a provider's own link to a piece also offers that link, marked as not
+ * verified.
  *
  * @param props.error - The error. An object with `code` and `message` picks its own copy.
  */
 export function ErrorNotice(props: { error: unknown }) {
   const { error } = props
   const code = (error as { code?: unknown } | null)?.code
+  const direct = (error as { direct?: unknown } | null)?.direct
   const message =
     error instanceof Error ? error.message : 'Something went wrong'
   const [title, next] = (typeof code === 'string' ? COPY[code] : undefined) ?? [
@@ -72,10 +96,31 @@ export function ErrorNotice(props: { error: unknown }) {
         <EmptyDescription>{next === '' ? message : next}</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button onClick={() => location.reload()} variant="outline">
-          <RotateCw data-icon="inline-start" />
-          Try again
-        </Button>
+        {typeof direct === 'string' && /^https?:\/\//.test(direct) ? (
+          <Button
+            nativeButton={false}
+            render={<a href={direct} rel="noreferrer" />}
+            variant="outline"
+          >
+            <ExternalLink data-icon="inline-start" />
+            Open from the provider, not verified
+          </Button>
+        ) : typeof code === 'string' && ADDRESS_ERRORS.has(code) ? (
+          // A reload asks for the same address again, so the way on is the address box.
+          <Button
+            nativeButton={false}
+            render={<a href="/" />}
+            variant="outline"
+          >
+            <ArrowLeft data-icon="inline-start" />
+            Open another address
+          </Button>
+        ) : (
+          <Button onClick={() => location.reload()} variant="outline">
+            <RotateCw data-icon="inline-start" />
+            Try again
+          </Button>
+        )}
       </EmptyContent>
     </Empty>
   )

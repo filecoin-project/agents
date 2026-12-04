@@ -6,7 +6,7 @@ import { NoPreview, type ViewProps } from './shared.tsx'
  * its range requests, so playback starts before the download ends and a
  * seek fetches only the bytes it needs.
  */
-export default function MediaView({ stat, url, name }: ViewProps) {
+export default function MediaView({ stat, url, name, saveAs }: ViewProps) {
   const video = (stat.type ?? '').startsWith('video/')
   const player = useRef<HTMLVideoElement & HTMLAudioElement>(null)
   const [failed, setFailed] = useState(false)
@@ -47,7 +47,7 @@ export default function MediaView({ stat, url, name }: ViewProps) {
 
   if (failed)
     return (
-      <NoPreview name={name} title={name} url={url}>
+      <NoPreview name={saveAs ?? name} title={name} url={url}>
         This browser cannot play this file. Download it instead.
       </NoPreview>
     )

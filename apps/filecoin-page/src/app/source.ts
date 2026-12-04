@@ -37,6 +37,18 @@ export interface Source {
   pageUrl(path: readonly string[], stat: Stat): string | undefined
   /** Whether Markdown may load images from other sites. A share never does: the request would tell that site who opened it. */
   readonly remoteImages: boolean
+  /** The piece the content was read from, on a piece's origin. */
+  readonly piece?: PieceOrigin | undefined
+}
+
+/** The piece behind a {@link Source}. */
+export interface PieceOrigin {
+  /** The PieceCID v2. */
+  cid: string
+  /** The piece's size in bytes. */
+  size: number
+  /** The origin of the storage provider it came from. */
+  provider: string
 }
 
 /** Whether the service worker answers a top-level navigation to this path with the bytes instead of the file browser. */
@@ -48,11 +60,17 @@ export const rendersAsPage = (stat: Stat): boolean =>
 /**
  * The content of this origin's root CID, served by the service worker.
  *
- * @param title - The name shown for the root: the root CID, or the DNSLink name.
+ * @param title - The name shown for the root: the root CID, the DNSLink name, or the PieceCID.
  * @param root - The root's stat.
+ * @param piece - The piece the content was read from, on a piece's origin.
  */
-export function storedSource(title: string, root: Stat): Source {
+export function storedSource(
+  title: string,
+  root: Stat,
+  piece?: PieceOrigin
+): Source {
   return {
+    piece,
     encrypted: false,
     title,
     cid: root.cid,

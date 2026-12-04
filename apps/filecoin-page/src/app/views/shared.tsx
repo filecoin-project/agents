@@ -26,8 +26,10 @@ export interface ViewProps {
   source: Source
   path: readonly string[]
   stat: Stat
-  /** The file's name. */
+  /** The file's name, as shown. A root without a name shows its CID, shortened. */
   name: string
+  /** The name the file is saved under, when it is not the name shown. */
+  saveAs?: string
   /** The URL that serves the file's bytes. */
   url: string
 }
@@ -125,7 +127,7 @@ export function Loading() {
 export function TextFile(
   props: ViewProps & { children: (text: string) => ReactNode }
 ) {
-  const { url, stat, name } = props
+  const { url, stat, name, saveAs } = props
   const tooLarge = stat.size > MAX_TEXT_BYTES
   const [state, setState] = useState<{ text?: string; error?: unknown }>({})
   useEffect(() => {
@@ -144,7 +146,7 @@ export function TextFile(
   }, [url, tooLarge])
   if (tooLarge)
     return (
-      <NoPreview name={name} title={name} url={url}>
+      <NoPreview name={saveAs ?? name} title={name} url={url}>
         {formatBytes(stat.size)} is too large to show as text.
       </NoPreview>
     )

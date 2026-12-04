@@ -7,8 +7,9 @@
 
 import type { RetrievalCode } from '../ipfs/errors.ts'
 import type { Stat, TreeEntry } from '../ipfs/gateway.ts'
+import type { PieceStatus } from '../piece/piece.ts'
 
-export type { Stat, TreeEntry }
+export type { PieceStatus, Stat, TreeEntry }
 
 /** The service worker's script. Its scope is the whole origin. */
 export const SW_PATH = '/_fp/sw.js'
@@ -23,10 +24,48 @@ export const ENCRYPTED_PREFIX = '/_fp/enc/'
 /** The built assets. Their names carry a content hash. */
 export const ASSETS_PREFIX = '/_fp/assets/'
 
+/**
+ * `GET /_fp/api/piece` on a piece's origin answers with a {@link PieceReply}:
+ * how far the download and the check of the piece are. The first request
+ * starts the load, with the `network` and `provider` of the piece's link.
+ */
+export const PIECE_PATH = '/_fp/api/piece'
+/** `GET /_fp/piece` on a piece's origin is the checked piece itself, as a download. */
+export const PIECE_RAW_PATH = '/_fp/piece'
+
+/**
+ * `GET /_fp/api/providers` answers with a {@link ProvidersReply}: where the
+ * service worker fetches this origin's content from.
+ */
+export const PROVIDERS_PATH = '/_fp/api/providers'
+/** The query parameter that also asks whether the routers list the root of a piece's CAR. A share's page leaves it out, so the root of a share reaches no router. */
+export const PROVIDERS_ROOT_PARAM = 'root'
+
+/** The answer of {@link PROVIDERS_PATH}. */
+export interface ProvidersReply {
+  /** The provider origins, in the order the worker asks them. */
+  providers: {
+    origin: string
+    /** Set for a gateway no router listed for this content, asked after every listed provider. */
+    fallback?: true
+  }[]
+  /** Set on a piece's origin, when asked with {@link PROVIDERS_ROOT_PARAM}, for a CAR whose root a router lists, so the root's own origin can open it too. */
+  rootListed?: true
+}
+
 /** A failure, as the service worker reports it. */
 export interface ApiError {
   code: RetrievalCode | 'failed'
   message: string
+  /** For a piece that is not downloaded here: a provider's own link to it, which nothing checks. */
+  direct?: string
+}
+
+/** The answer of {@link PIECE_PATH}. */
+export interface PieceReply {
+  /** The PieceCID v2 of this origin. */
+  piece: string
+  status: PieceStatus
 }
 
 /** The answer of {@link STAT_PATH}. */

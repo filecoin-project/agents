@@ -15,6 +15,7 @@ import {
   KeyRound,
   Link2,
   type LucideIcon,
+  Package,
   ShieldCheck,
 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
@@ -27,7 +28,13 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group'
-import { contentUrl, dnslinkUrl, parseAddressInput } from '../shared/address.ts'
+import {
+  contentUrl,
+  dnslinkUrl,
+  originUrl,
+  parseAddressInput,
+} from '../shared/address.ts'
+import { LEGACY_PIECE_MESSAGE } from '../shared/piece.ts'
 import { SHARE_PATH } from '../shared/protocol.ts'
 import { mount, Page } from './ui.tsx'
 
@@ -36,6 +43,8 @@ const KINDS = {
   content: { label: 'CID', icon: Box },
   dnslink: { label: 'Domain', icon: Globe },
   share: { label: 'Share link', icon: KeyRound },
+  piece: { label: 'Piece', icon: Package },
+  'legacy-piece': { label: 'PieceCID v1', icon: Package },
 } as const
 
 /** What the gateway does, each as an icon, a term, and its meaning. */
@@ -84,7 +93,8 @@ const EXAMPLES: readonly (readonly [LucideIcon, string, string])[] = [
 /**
  * Where an address opens on this site, or `undefined` when it is not one.
  *
- * @param address - A CID, a DNSLink name, or a share link.
+ * @param address - A CID, a PieceCID, a DNSLink name, or a share link.
+ * @throws {RangeError} For a legacy PieceCID v1, or a CID too long for a subdomain.
  */
 function addressUrl(address: string): string | undefined {
   const parsed = parseAddressInput(address, location.host)
@@ -99,7 +109,8 @@ function addressUrl(address: string): string | undefined {
       protocol,
       `${SHARE_PATH}#${parsed.fragment}`
     )
-  return contentUrl(parsed.cid, host, protocol, parsed.rest)
+  if (parsed.kind === 'legacy-piece') throw new RangeError(LEGACY_PIECE_MESSAGE)
+  return originUrl(parsed.cid, host, protocol, parsed.rest)
 }
 
 /** The home page. */
@@ -113,7 +124,7 @@ function Home() {
   const open = (event: FormEvent): void => {
     event.preventDefault()
     if (parsed == null) {
-      setProblem('That is not a CID, a domain, or a share link.')
+      setProblem('That is not a CID, a PieceCID, a domain, or a share link.')
       return
     }
     try {
@@ -155,7 +166,7 @@ function Home() {
                   setValue(event.target.value)
                   setProblem('')
                 }}
-                placeholder="CID, domain, or share link"
+                placeholder="CID, PieceCID, domain, or share link"
                 spellCheck={false}
                 value={value}
               />

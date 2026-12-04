@@ -2,7 +2,7 @@
  * End-to-end tests. `global-setup.ts` builds the app against fake services
  * and serves it. Each test opens a fresh Chromium profile on the served app
  * and goes through one kind of content: a stored website, a file tree and
- * its viewers, DNSLink names, and share links.
+ * its viewers, DNSLink names, share links, and pieces.
  *
  * These tests drive whole pages from Node.js with Playwright, because each
  * root CID is its own origin with its own service worker. Vitest Browser
@@ -16,10 +16,13 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { CID } from 'multiformats/cid'
 import { type Browser, chromium, type Page } from 'playwright'
 import { afterAll, beforeAll, expect, inject, test } from 'vitest'
 import { dnslinkLabel } from '../../src/shared/address.ts'
+import { pieceLabel } from '../../src/shared/piece.ts'
 import { pattern } from '../helpers/fixture.ts'
+import { pieceOf } from '../helpers/pieces.ts'
 
 const content = inject('e2e')
 const apex = `http://localhost:${content.port}`
@@ -526,4 +529,261 @@ scenario('the home page opens what is pasted', async (page) => {
   await page.fill('input[name="address"]', `ipfs://${content.site}/about/`)
   await page.click('button[type="submit"]')
   await page.waitForSelector('#about')
+})
+
+/** The URL of a path on a piece's origin. */
+const piece = (name: keyof typeof content.pieces, rest = '/'): string =>
+  url(content.pieces[name].label, rest)
+
+/** Wait for an error screen and return its title. */
+async function errorTitle(page: Page): Promise<string | null> {
+  await page.waitForSelector('[role="alert"] h1')
+  return await page.textContent('[role="alert"] h1')
+}
+
+/** Wait until the code viewer shows some text. */
+const showsCode = (page: Page, text: string): Promise<unknown> =>
+  page.waitForFunction((wanted) => {
+    const host = document.querySelector('.view-code')?.firstElementChild
+    return (host?.shadowRoot?.textContent ?? host?.textContent ?? '').includes(
+      wanted
+    )
+  }, text)
+
+scenario('a CAR piece opens from the checked piece', async (page) => {
+  await page.goto(piece('folder'))
+  await page.waitForSelector('[data-trust="verified"]')
+  // No router lists the CAR's root, so the piece keeps its own origin.
+  expect(page.url()).toBe(piece('folder'))
+  // The badge opens the details: how it was checked, the CIDs, and the provider.
+  await page.click('[data-trust="verified"]')
+  await page.waitForSelector('[data-trust-providers]')
+  expect(await page.textContent('[data-trust-how]')).toContain(
+    'checked against its PieceCID'
+  )
+  expect(await page.textContent('[data-trust-providers]')).toContain(
+    new URL(content.provider).host
+  )
+  expect(
+    await page
+      .locator('[data-copy]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-copy')))
+  ).toStrictEqual(['PieceCID', 'Root CID'])
+  // A row copies its whole value, not the shortened one on screen.
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.click('[data-copy="PieceCID"]')
+  await page.waitForSelector('[data-copy="PieceCID"] [aria-label="Copied"]')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    content.pieces.folder.cid
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(
+    () => document.querySelector('.prose h1')?.textContent === 'Piece folder'
+  )
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-slot="tree-status"]')?.textContent ===
+      '4 items'
+  )
+  await shot(page, 'piece')
+  // The stat names the CAR's root, and a path inside it opens its viewer.
+  const root = await page.evaluate(async () => {
+    const response = await fetch('/_fp/api/stat?path=%2F')
+    return ((await response.json()) as { stat: { cid: string } }).stat.cid
+  })
+  expect(root).toBe(content.pieceFolderRoot)
+  await page.goto(piece('folder', '/notes/deep.txt'))
+  await showsCode(page, 'deep inside the piece')
+  // A seek reads a range of the checked copy.
+  await page.goto(piece('folder', '/clip.webm'))
+  await page.waitForSelector('.view-video video')
+  const played = await page.evaluate(SEEK)
+  expect(played.width).toBe(64)
+  expect(played.time).toBeCloseTo(3, 1)
+  const range = await page.evaluate(async () => {
+    const response = await fetch('/clip.webm', {
+      headers: { range: 'bytes=100-299' },
+    })
+    return {
+      status: response.status,
+      length: (await response.arrayBuffer()).byteLength,
+    }
+  })
+  expect(range).toStrictEqual({ status: 206, length: 200 })
+  // The download menu of a file offers the checked piece itself, as the CAR it is.
+  await page.click('[data-download-menu]')
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('[data-download-piece]'),
+  ])
+  expect(download.suggestedFilename()).toBe(`${content.pieces.folder.cid}.car`)
+  const saved = await readFile(await download.path())
+  expect(pieceOf(new Uint8Array(saved)).cid.toString()).toBe(
+    content.pieces.folder.cid
+  )
+})
+
+scenario('a piece that is one file opens in its viewer', async (page) => {
+  // The piece is on calibration only: mainnet is asked first and has no copy.
+  await page.goto(piece('file'))
+  await showsCode(page, 'A raw piece: one text file')
+  await page.waitForSelector('[data-trust="verified"]')
+  const head = await page.evaluate(async () => {
+    const response = await fetch('/', { headers: { range: 'bytes=2-6' } })
+    return {
+      status: response.status,
+      text: await response.text(),
+      type: response.headers.get('content-type'),
+    }
+  })
+  expect(head).toStrictEqual({
+    status: 206,
+    text: 'raw p',
+    type: 'text/plain; charset=utf-8',
+  })
+  // A file has no paths under it.
+  await page.goto(piece('file', '/nothing'))
+  expect(await errorTitle(page)).toBe('Nothing at this path')
+})
+
+scenario(
+  'a CAR piece with an indexed root stays on the piece origin',
+  async (page) => {
+    await page.goto(piece('indexed', '/about/?network=mainnet'))
+    await page.waitForSelector('#about')
+    // The root is only named by the CAR, so the page does not leave the checked piece for it.
+    expect(page.url()).toBe(piece('indexed', '/about/?network=mainnet'))
+    const listed = (path: string) =>
+      page.evaluate(
+        async (at) => ((await (await fetch(at)).json()) as object) ?? {},
+        path
+      )
+    // The checked piece says that its root has an origin of its own.
+    expect(await listed('/_fp/api/providers?root')).toStrictEqual({
+      providers: [{ origin: content.provider }],
+      rootListed: true,
+    })
+    // Only a page that asks about the root has it sent to the routers.
+    expect(await listed('/_fp/api/providers')).toStrictEqual({
+      providers: [{ origin: content.provider }],
+    })
+    await page.goto(piece('folder'))
+    await page.waitForSelector('[data-trust="verified"]')
+    expect(await listed('/_fp/api/providers?root')).toStrictEqual({
+      providers: [{ origin: content.provider }],
+    })
+    await page.click('[data-trust="verified"]')
+    await page.waitForSelector('[data-trust-providers]')
+    expect(await page.locator('[data-trust-root]').count()).toBe(0)
+  }
+)
+
+scenario('a share link opens an encrypted piece', async (page) => {
+  await page.goto(piece('envelope', `/_fp/share${content.pieceShareFragment}`))
+  await page.waitForSelector('[data-trust="encrypted"]')
+  expect(page.url().includes('&k=')).toBe(false)
+  expect(page.url().startsWith(piece('envelope'))).toBeTruthy()
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-slot="tree-status"]')?.textContent ===
+      '1 item'
+  )
+  // The routers list this root, and the unlocked share still offers no way out to it.
+  const asked: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/_fp/api/providers')) asked.push(request.url())
+  })
+  await page.click('[data-trust="encrypted"]')
+  await page.waitForSelector('[data-trust-providers]')
+  await page.waitForTimeout(300)
+  // The share's page does not ask about the root, so the root reaches no router.
+  expect(asked).toStrictEqual([piece('envelope', '/_fp/api/providers')])
+  expect(await page.locator('[data-trust-root]').count()).toBe(0)
+  await page.keyboard.press('Escape')
+  // Without its link the piece asks for one.
+  await page.goto(piece('envelope'))
+  await page.waitForSelector('input[name="share-link"]')
+})
+
+scenario('a piece that fails its check shows nothing', async (page) => {
+  await page.goto(piece('tampered'))
+  expect(await errorTitle(page)).toBe('Piece failed verification')
+  const kept = await page.evaluate(async () => {
+    const cache = await caches.open('fp-piece-v1')
+    return (await cache.keys()).length
+  })
+  expect(kept).toBe(0)
+})
+
+scenario(
+  'a piece over the size limit gets the unverified provider link',
+  async (page) => {
+    await page.goto(piece('large'))
+    expect(await errorTitle(page)).toBe('Piece too large to verify here')
+    const link = await page.getAttribute('[role="alert"] a', 'href')
+    expect(link).toBe(`${content.provider}/public/${content.pieces.large.cid}`)
+    await shot(page, 'piece-too-large')
+  }
+)
+
+scenario('a link can name the provider of a piece', async (page) => {
+  await page.goto(piece('unknown'))
+  expect(await errorTitle(page)).toBe('No provider has this piece')
+  await page.goto(
+    piece('unknown', `/?provider=${encodeURIComponent(content.provider)}`)
+  )
+  await showsCode(page, 'not on chain yet')
+})
+
+scenario('the apex and the address box open pieces', async (page) => {
+  const { cid } = content.pieces.file
+  await page.goto(`${apex}/piece/${cid}`)
+  await showsCode(page, 'A raw piece')
+  expect(page.url()).toBe(piece('file'))
+  // The file is saved under the whole PieceCID, not under the shortened name on screen.
+  expect(
+    await page
+      .locator('a[href*="download=true"]')
+      .evaluateAll((links) =>
+        links.map((link) =>
+          new URL((link as HTMLAnchorElement).href).searchParams.get('filename')
+        )
+      )
+  ).toContain(cid.toString())
+  // A legacy PieceCID v1 is refused with the reason: as text for a client that is no tab,
+  // as the app's error screen in a tab, and in the address box.
+  const v1 = 'baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
+  const refused = await page.request.get(`${apex}/piece/${v1}`, {
+    headers: { accept: '*/*' },
+  })
+  expect(refused.status()).toBe(400)
+  expect(await refused.text()).toContain('legacy PieceCID v1')
+  const shown = await page.goto(`${apex}/piece/${v1}`)
+  expect(shown?.status()).toBe(400)
+  await page.getByText('PieceCID v1 not supported').waitFor()
+  await page.getByText('Use the PieceCID v2').waitFor()
+  // So is an address under `/piece/` that names no PieceCID.
+  await page.goto(`${apex}/piece/bafkzcibca`)
+  await page.getByText('Not a PieceCID v2').waitFor()
+  // A retry cannot fix an address, so the error leads back to the address box.
+  await page.getByRole('button', { name: 'Open another address' }).click()
+  await page.waitForSelector('input[name="address"]')
+  await page.goto(`${apex}/`)
+  await page.fill('input[name="address"]', v1)
+  await page.click('button[type="submit"]')
+  await page.waitForFunction(() =>
+    (document.querySelector('form')?.textContent ?? '').includes(
+      'legacy PieceCID v1'
+    )
+  )
+  // A provider's own URL of a piece opens the piece and asks that provider.
+  await page.fill(
+    'input[name="address"]',
+    `${content.provider}/piece/${content.pieces.unknown.cid}`
+  )
+  await page.click('button[type="submit"]')
+  await showsCode(page, 'not on chain yet')
+  expect(new URL(page.url()).host.split('.')[0]).toBe(
+    pieceLabel(CID.parse(content.pieces.unknown.cid))
+  )
 })

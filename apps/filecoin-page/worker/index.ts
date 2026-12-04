@@ -9,6 +9,8 @@
  * - `filecoin.page/ipfs/{cid}/{path}` redirects to `{cid}.filecoin.page/{path}`.
  * - `filecoin.page/ipns/{domain}/{path}` redirects to the DNSLink name's own
  *   host, `{inlined-domain}.filecoin.page/{path}`.
+ * - `filecoin.page/piece/{pieceCid}` redirects to the piece's own host,
+ *   `p{digest}.filecoin.page`. So does `/ipfs/` with a PieceCID v2.
  * - A path under `/_fp/` that reached the Worker is an asset that does not
  *   exist, and gets a 404. A shell with a 200 in its place could be cached as
  *   that asset. Two paths are exceptions and get the shell: `/_fp/browse/`,
@@ -34,6 +36,15 @@ import {
   pathSegments,
 } from '../src/shared/address.ts'
 import { APEX_HOST, ROUTERS } from '../src/shared/config.ts'
+import {
+  BAD_PIECE_ADDRESS_MESSAGE,
+  isLegacyPiece,
+  LARGE_PIECE_ADDRESS_MESSAGE,
+  LEGACY_PIECE_MESSAGE,
+  parsePiece,
+  pieceLabel,
+  pieceUrl,
+} from '../src/shared/piece.ts'
 
 /** The headers of every shell response. */
 const SHELL_HEADERS: Record<string, string> = {
@@ -97,6 +108,8 @@ export default {
     if (request.headers.get('service-worker') === 'script')
       return text('A stored site cannot register a service worker here', 404)
     const site = parseSiteHost(url.host)
+    /** What is wrong with a piece address. A tab gets the shell, which shows it as the app's error screen. */
+    let refused: string | undefined
     if (site == null) {
       // A plain label under the apex, such as `www`, is no site. Its links would name
       // `{cid}.www.filecoin.page`, two levels down, which the certificate does not cover.
@@ -127,20 +140,37 @@ export default {
           301
         )
       }
-      const match = /^\/ipfs\/([^/]+)(\/.*)?$/.exec(url.pathname)
+      const match = /^\/(ipfs|piece)\/([^/]+)(\/.*)?$/.exec(url.pathname)
       if (match != null) {
-        const cid = parseCid(match[1] ?? '')
-        if (cid == null) return text('The path names no valid CID', 400)
-        if (cidLabel(cid) == null)
-          return text(
-            'The CID is too long for a subdomain (63 characters)',
-            400
+        const cid = parseCid(match[2] ?? '')
+        const rest = `${match[3] ?? '/'}${url.search}`
+        if (cid == null) {
+          if (match[1] !== 'piece')
+            return text('The path names no valid CID', 400)
+          refused = BAD_PIECE_ADDRESS_MESSAGE
+        } else if (isLegacyPiece(cid)) refused = LEGACY_PIECE_MESSAGE
+        else if (parsePiece(cid) != null) {
+          if (pieceLabel(cid) != null)
+            return Response.redirect(
+              pieceUrl(cid, url.host, url.protocol, rest),
+              301
+            )
+          refused = LARGE_PIECE_ADDRESS_MESSAGE
+        } else if (match[1] === 'piece') refused = BAD_PIECE_ADDRESS_MESSAGE
+        else {
+          if (cidLabel(cid) == null)
+            return text(
+              'The CID is too long for a subdomain (63 characters)',
+              400
+            )
+          return Response.redirect(
+            contentUrl(cid, url.host, url.protocol, rest),
+            301
           )
-        const rest = `${match[2] ?? '/'}${url.search}`
-        return Response.redirect(
-          contentUrl(cid, url.host, url.protocol, rest),
-          301
-        )
+        }
+        // Only a tab can show the app's error screen. Any other client gets the reason as text.
+        if (!(request.headers.get('accept') ?? '').includes('text/html'))
+          return text(refused, 400)
       }
     }
     if (request.method !== 'GET' && request.method !== 'HEAD')
@@ -168,8 +198,14 @@ export default {
         )
     if (request.method === 'HEAD') {
       await shell.body?.cancel()
-      return new Response(null, { headers })
+      return new Response(null, {
+        status: refused == null ? 200 : 400,
+        headers,
+      })
     }
-    return new Response(shell.body, { headers })
+    return new Response(shell.body, {
+      status: refused == null ? 200 : 400,
+      headers,
+    })
   },
 } satisfies ExportedHandler<Env>

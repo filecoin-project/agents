@@ -7,12 +7,19 @@
  */
 
 import {
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
   ExternalLink,
+  File as FileIcon,
   FolderOpen,
   LockKeyhole,
+  Package,
   PanelLeft,
   ShieldCheck,
 } from 'lucide-react'
+import { CID } from 'multiformats/cid'
 import {
   Component,
   type ComponentType,
@@ -38,6 +45,14 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Empty,
   EmptyContent,
@@ -62,11 +77,12 @@ import {
 } from '@/components/ui/tooltip'
 import { formatBytes, shorten } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { contentUrl, parseSiteHost } from '../shared/address.ts'
 import { type ViewerKind, viewerKind } from '../shared/media.ts'
-import type { Stat } from '../shared/protocol.ts'
+import { PIECE_RAW_PATH, type Stat } from '../shared/protocol.ts'
 import { ErrorNotice } from './error.tsx'
-import type { Source } from './source.ts'
-import { AppError } from './sw-client.ts'
+import type { PieceOrigin, Source } from './source.ts'
+import { AppError, listProviders } from './sw-client.ts'
 import { homeUrl, mount } from './ui.tsx'
 import { DownloadButton, Loading, type ViewProps } from './views/shared.tsx'
 
@@ -254,7 +270,14 @@ function Toolbar(props: {
 function FilePane(props: { source: Source; opened: Opened }) {
   const { source, opened } = props
   const { path, stat } = opened
-  const name = path.at(-1) ?? shorten(source.title, 12)
+  // A root that is one file has no name. The header already shows its CID, so the pane names what it is.
+  const name =
+    path.at(-1) ??
+    (source.encrypted
+      ? shorten(source.title, 12)
+      : source.piece?.cid === stat.cid
+        ? 'Piece'
+        : 'File')
   const kind = viewerKind(stat.type ?? '')
   const modes = MODES[kind]
   const [mode, setMode] = useState(modes?.[0])
@@ -306,19 +329,30 @@ function FilePane(props: { source: Source; opened: Opened }) {
             <TooltipContent>Open as a web page</TooltipContent>
           </Tooltip>
         )}
-        <DownloadButton
-          compact
+        <Downloads
           name={path.at(-1) ?? source.cid}
-          size="sm"
+          piece={
+            // A piece that is one file is the file, so there is one thing to save.
+            source.piece != null && source.piece.cid !== stat.cid
+              ? source.piece
+              : undefined
+          }
+          size={stat.size}
           url={url}
-          variant="outline"
         />
       </Toolbar>
       <ViewFrame
         id={`${path.join('/')}\n${mode}`}
         kind={mode === 'Source' ? 'code' : kind}
       >
-        <View name={name} path={path} source={source} stat={stat} url={url} />
+        <View
+          name={name}
+          path={path}
+          saveAs={path.at(-1) ?? source.cid}
+          source={source}
+          stat={stat}
+          url={url}
+        />
       </ViewFrame>
     </>
   )
@@ -344,6 +378,7 @@ function DirectoryPane(props: {
         meta={[stat.index === true ? 'Folder with a web page' : 'Folder']}
         name={name}
       >
+        {source.piece != null && <PieceDownload piece={source.piece} />}
         {stat.index === true && !source.encrypted && (
           <Button
             nativeButton={false}
@@ -485,30 +520,248 @@ function Crumbs(props: {
   )
 }
 
-/** Why the content can be trusted: checked against its CID, or decrypted here. */
-function Trust(props: { encrypted: boolean }) {
-  const Icon = props.encrypted ? LockKeyhole : ShieldCheck
+/**
+ * A link that saves the checked piece of this origin, as the CAR it is. A
+ * folder has no file to save, so the piece is its one download.
+ */
+function PieceDownload(props: { piece: PieceOrigin }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
+    <Button
+      data-download-piece
+      nativeButton={false}
+      render={<a href={PIECE_RAW_PATH} />}
+      size="sm"
+      variant="outline"
+    >
+      <Download data-icon="inline-start" />
+      <span className="max-sm:sr-only">
+        Download piece, {formatBytes(props.piece.size)}
+      </span>
+    </Button>
+  )
+}
+
+/**
+ * The downloads of a file. A file has one, a button. A file inside a CAR
+ * piece has two: the button saves the file, and a menu beside it also
+ * offers the whole checked piece.
+ *
+ * @param props.name - The name the file is saved under.
+ * @param props.size - The file's size in bytes.
+ * @param props.url - The URL that serves the file's bytes.
+ * @param props.piece - The piece the file is inside, when the piece is more than this file.
+ */
+function Downloads(props: {
+  name: string
+  size: number
+  url: string
+  piece: PieceOrigin | undefined
+}) {
+  const { name, size, url, piece } = props
+  const file = (
+    <DownloadButton compact name={name} size="sm" url={url} variant="outline" />
+  )
+  if (piece == null) return file
+  return (
+    <ButtonGroup>
+      {file}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              aria-label="More downloads"
+              data-download-menu
+              size="icon-sm"
+              variant="outline"
+            />
+          }
+        >
+          <ChevronDown />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto min-w-64">
+          <DropdownMenuItem
+            render={
+              <a
+                href={`${url}${url.includes('?') ? '&' : '?'}download=true&filename=${encodeURIComponent(name)}`}
+              />
+            }
+          >
+            <FileIcon />
+            <span className="flex flex-col">
+              This file
+              <span className="font-normal text-muted-foreground text-xs">
+                {formatBytes(size)}
+              </span>
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-download-piece
+            render={<a href={PIECE_RAW_PATH} />}
+          >
+            <Package />
+            <span className="flex flex-col">
+              The whole piece
+              <span className="font-normal text-muted-foreground text-xs">
+                CAR, {formatBytes(piece.size)}, checked against its PieceCID
+              </span>
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ButtonGroup>
+  )
+}
+
+/** One line of the details menu that copies its value: a CID or a name. */
+function CopyRow(props: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <DropdownMenuItem
+      // The menu stays open, so the row can say that the value was copied.
+      closeOnClick={false}
+      data-copy={props.label}
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(props.value)
+          .then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+          .catch(() => undefined)
+      }}
+    >
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="font-normal text-muted-foreground text-xs">
+          {props.label}
+        </span>
+        <span className="truncate font-mono text-xs">
+          {props.value.length > 40 ? shorten(props.value, 14) : props.value}
+        </span>
+      </span>
+      {copied ? (
+        <Check aria-label="Copied" className="text-success" />
+      ) : (
+        <Copy aria-label="Copy" className="text-muted-foreground" />
+      )}
+    </DropdownMenuItem>
+  )
+}
+
+/**
+ * Why the content can be trusted, as a badge that opens the details: how
+ * it was checked, the CIDs with a copy action, and where it came from.
+ *
+ * @param props.source - The content.
+ * @param props.current - The file or folder that is open, when it is not the root.
+ */
+function Trust(props: { source: Source; current: Stat | undefined }) {
+  const { source, current } = props
+  const { encrypted, piece } = source
+  const Icon = encrypted ? LockKeyhole : ShieldCheck
+  const [providers, setProviders] = useState<string[]>()
+  const [rootListed, setRootListed] = useState(false)
+  const base = parseSiteHost(location.host)?.base
+  // The link follows the open path, which changes while the menu's answer stays.
+  const rootUrl =
+    rootListed && base != null
+      ? contentUrl(
+          CID.parse(source.cid),
+          base,
+          location.protocol,
+          location.pathname
+        )
+      : undefined
+  const named = !encrypted && piece == null && source.title !== source.cid
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        // The worker reorders its providers as they answer, so each opening asks again.
+        if (!open) return
+        if (piece != null) setProviders([new URL(piece.provider).host])
+        void listProviders(piece != null && !encrypted).then((listed) => {
+          if (piece == null)
+            setProviders(
+              listed.providers.map(
+                ({ origin, fallback }) =>
+                  `${new URL(origin).host}${fallback === true ? ' (public gateway)' : ''}`
+              )
+            )
+          // A CAR that the routers list also opens under its root, block by block. A share
+          // stays where it is unlocked: the root's origin would ask for the link again.
+          setRootListed(!encrypted && listed.rootListed === true)
+        })
+      }}
+    >
+      <DropdownMenuTrigger
         render={
           <Badge
-            className="shrink-0 cursor-default"
-            data-trust={props.encrypted ? 'encrypted' : 'verified'}
-            tabIndex={0}
+            className="shrink-0 cursor-pointer"
+            data-trust={encrypted ? 'encrypted' : 'verified'}
+            render={<button type="button" />}
             variant="outline"
           />
         }
       >
         <Icon className="text-success" data-icon="inline-start" />
-        {props.encrypted ? 'Encrypted' : 'Verified'}
-      </TooltipTrigger>
-      <TooltipContent align="end" side="bottom">
-        {props.encrypted
-          ? 'Decrypted in this browser. The key never leaves this page.'
-          : 'Every block was checked against its CID in this browser.'}
-      </TooltipContent>
-    </Tooltip>
+        {encrypted ? 'Encrypted' : 'Verified'}
+        <ChevronDown data-icon="inline-end" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80 max-w-[90vw]">
+        <p className="px-3 py-2 text-muted-foreground text-xs" data-trust-how>
+          {encrypted
+            ? 'Decrypted in this browser. The key never leaves this page.'
+            : piece == null
+              ? 'Every block was checked against its CID in this browser.'
+              : // A piece that is one file has its size in the toolbar. A CAR's size is shown nowhere else.
+                `The whole piece${piece.cid === source.cid ? '' : `, a CAR of ${formatBytes(piece.size)},`} was checked against its PieceCID in this browser.`}
+        </p>
+        <DropdownMenuSeparator />
+        {named && <CopyRow label="DNSLink name" value={source.title} />}
+        {piece != null && <CopyRow label="PieceCID" value={piece.cid} />}
+        {piece?.cid !== source.cid && (
+          <CopyRow
+            label={encrypted ? 'Encrypted root CID' : 'Root CID'}
+            value={source.cid}
+          />
+        )}
+        {!encrypted && current != null && current.cid !== source.cid && (
+          <CopyRow
+            label={current.kind === 'directory' ? 'This folder' : 'This file'}
+            value={current.cid}
+          />
+        )}
+        {rootUrl != null && (
+          <DropdownMenuItem data-trust-root render={<a href={rootUrl} />}>
+            <ExternalLink />
+            Open under the root CID
+          </DropdownMenuItem>
+        )}
+        {providers != null && providers.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="px-3 py-2 text-xs" data-trust-providers>
+              <span className="text-muted-foreground">
+                {providers.length === 1
+                  ? 'Storage provider'
+                  : 'Storage providers'}
+              </span>
+              <ul className="mt-1 flex flex-col gap-0.5 font-mono">
+                {providers.slice(0, 6).map((host) => (
+                  <li className="truncate" key={host}>
+                    {host}
+                  </li>
+                ))}
+                {providers.length > 6 && (
+                  <li className="font-sans text-muted-foreground">
+                    and {providers.length - 6} more
+                  </li>
+                )}
+              </ul>
+            </div>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -675,7 +928,14 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
         </a>
         <Crumbs onOpen={open} path={path} source={source} wide={wide} />
         <span className="flex-1" />
-        <Trust encrypted={source.encrypted} />
+        <Trust
+          current={
+            shown != null && 'stat' in shown && shown.path.length > 0
+              ? shown.stat
+              : undefined
+          }
+          source={source}
+        />
       </header>
       <div className="flex min-h-0">
         {hasTree && wide && (

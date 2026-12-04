@@ -21,6 +21,14 @@ export type RetrievalCode =
   | 'bad-range'
   /** A DNSLink name has no record that points at a CID. */
   | 'no-dnslink'
+  /** No index and no router lists a storage provider for a piece. */
+  | 'no-piece'
+  /** A piece did not match its PieceCID, on every provider that sent it. */
+  | 'bad-piece'
+  /** A piece is larger than the gateway downloads and checks. */
+  | 'too-large'
+  /** The browser has no room to keep a piece while it is checked. */
+  | 'no-space'
 
 /** A failed retrieval. */
 export class RetrievalError extends Error {
@@ -29,6 +37,8 @@ export class RetrievalError extends Error {
   readonly code: RetrievalCode
   /** For `bad-range`, the file's size, which a 416 reports in `Content-Range`. */
   size?: number
+  /** For a piece that is not downloaded here: a provider's own link to it, which nothing checks. */
+  direct?: string
 
   /**
    * @param code - The stable code.
@@ -50,4 +60,8 @@ export const STATUS: Record<RetrievalCode, number> = {
   unsupported: 501,
   'bad-range': 416,
   'no-dnslink': 404,
+  'no-piece': 404,
+  'bad-piece': 502,
+  'too-large': 413,
+  'no-space': 507,
 }

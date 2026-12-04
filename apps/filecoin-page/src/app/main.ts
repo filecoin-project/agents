@@ -16,11 +16,20 @@ import {
   asksDownload,
   contentUrl,
   dnslinkUrl,
+  originUrl,
   parseSiteHost,
   pathSegments,
   type Site,
 } from '../shared/address.ts'
 import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
+import {
+  BAD_PIECE_ADDRESS_MESSAGE,
+  isLegacyPiece,
+  LARGE_PIECE_ADDRESS_MESSAGE,
+  LEGACY_PIECE_MESSAGE,
+  parsePiece,
+  pieceLabel,
+} from '../shared/piece.ts'
 import {
   BROWSE_PREFIX,
   ENVELOPE_NAME,
@@ -30,8 +39,14 @@ import {
   SHARE_PATH,
   type Stat,
 } from '../shared/protocol.ts'
-import { rendersAsPage, storedSource } from './source.ts'
-import { AppError, ensureServiceWorker, statPath } from './sw-client.ts'
+import { type PieceOrigin, rendersAsPage, storedSource } from './source.ts'
+import {
+  AppError,
+  ensureServiceWorker,
+  fromApi,
+  pieceStatus,
+  statPath,
+} from './sw-client.ts'
 
 /** The pages that serve decrypted files, by session. The encrypted module adds to it. */
 export const sessions = new Map<string, (request: ReadRequest) => void>()
@@ -115,7 +130,9 @@ function currentPath(): { path: string[]; browse: boolean } {
  * What the worker needs to start fast, found while it installs: the
  * providers of the root CID and, for a DNSLink name, what the name points at.
  */
-async function prepare(site: Site): Promise<ProvidersMessage | undefined> {
+async function prepare(
+  site: Exclude<Site, { kind: 'piece' }>
+): Promise<ProvidersMessage | undefined> {
   if (site.kind === 'cid')
     return {
       type: 'fp-providers',
@@ -205,17 +222,45 @@ function reloadOnce(): boolean {
 /** Whether no service worker controlled this page when its script started. */
 const firstLoad = navigator.serviceWorker?.controller == null
 
-/** Open the content of this origin: a root CID, or what a DNSLink name points at. */
+/** Milliseconds between two questions about a piece that is on its way. */
+const PIECE_POLL_MS = 400
+
+/**
+ * Wait for this origin's piece: the service worker downloads and checks it,
+ * and the page shows how far it is. Each question also keeps the worker
+ * running, which a browser stops when no request reaches it for a while.
+ *
+ * @returns The piece.
+ * @throws {AppError} When the piece cannot be loaded.
+ */
+async function waitForPiece(): Promise<PieceOrigin> {
+  let screen: typeof import('./piece.tsx') | undefined
+  for (let first = true; ; first = false) {
+    const { piece, status } = await pieceStatus(first)
+    if (status.phase === 'failed') throw fromApi(status.error)
+    if (status.phase === 'ready')
+      return { cid: piece, size: status.size, provider: status.provider }
+    // A piece that is ready at the first question shows no progress screen.
+    if (!first) {
+      screen ??= await import('./piece.tsx')
+      screen.showPieceProgress(piece, status)
+    }
+    await new Promise((resolve) => setTimeout(resolve, PIECE_POLL_MS))
+  }
+}
+
+/** Open the content of this origin: a root CID, what a DNSLink name points at, or a piece. */
 async function openContent(site: Site): Promise<void> {
   // First of all: the key leaves the address bar before the shell makes any request
   // or waits for anything. The key is in the fragment, which the browser never sends to a server.
   const shareLink =
-    site.kind === 'cid' && location.hash.startsWith('#v1/')
+    site.kind !== 'dnslink' && location.hash.startsWith('#v1/')
       ? takeShareLink()
       : undefined
   const firstVisit = navigator.serviceWorker?.controller == null
-  const early = firstVisit ? prepare(site) : undefined
+  const early = firstVisit && site.kind !== 'piece' ? prepare(site) : undefined
   await ensureServiceWorker()
+  const piece = site.kind === 'piece' ? await waitForPiece() : undefined
   // Every outcome but a stored web page's first visit draws a screen, so the
   // screens load while the providers answer. That one visit fetches them unused.
   // The browser's HTTP cache keeps them for the next visit.
@@ -229,14 +274,27 @@ async function openContent(site: Site): Promise<void> {
     await openShare(site.cid, shareLink)
     return
   }
+  if (site.kind === 'piece' && shareLink != null) {
+    // A share link names the root CID of the CAR, which the checked piece gives.
+    const { openShare } = await import('./encrypted.tsx')
+    await openShare(CID.parse((await statPath([])).cid), shareLink)
+    return
+  }
   const { path, browse } = currentPath()
   // The path first: its request brings the root's block with it, and the root then costs no request.
   const there = path.length === 0 ? undefined : await statPath(path)
   const root = await statPath([])
   const here = there ?? root
+  /** The CID a share link for this origin names: the root CID, or the root of a piece's CAR. */
+  const own =
+    site.kind === 'cid'
+      ? site.cid
+      : site.kind === 'piece'
+        ? CID.parse(root.cid)
+        : undefined
   // Before the reload below: a root with an `index.html` beside an envelope gets the shell from
   // the worker again, and would reload once for nothing.
-  const locked = site.kind === 'cid' && (await holdsEnvelope(root, path))
+  const locked = own != null && (await holdsEnvelope(root, path))
   const download =
     !browse && here.kind === 'file' && asksDownload(new URL(location.href))
   if (download) {
@@ -261,14 +319,19 @@ async function openContent(site: Site): Promise<void> {
     // If it returned this shell a moment ago all the same, the viewer opens instead of a second reload.
     if (reloadOnce()) return
   }
-  if (locked && site.kind === 'cid') {
+  if (locked && own != null) {
     const { showUnlock } = await import('./encrypted.tsx')
-    showUnlock(site.cid, root.encrypted === true ? '/' : `/${ENVELOPE_NAME}`)
+    showUnlock(own, root.encrypted === true ? '/' : `/${ENVELOPE_NAME}`)
     return
   }
   const { openExplorer } = await import('./explorer.tsx')
-  const title = site.kind === 'cid' ? site.cid.toString() : site.domain
-  openExplorer(storedSource(title, root), path)
+  const title =
+    site.kind === 'cid'
+      ? site.cid.toString()
+      : site.kind === 'piece'
+        ? site.piece.toString()
+        : site.domain
+  openExplorer(storedSource(title, root, piece), path)
 }
 
 /** The apex: forward a share link or a path link to its own origin, else show the home page. */
@@ -291,21 +354,34 @@ async function openApex(): Promise<void> {
     }
   }
   // A service worker from before 2026-12-04 answers these paths with the shell, so the page redirects too.
-  const linked = /^\/(ipfs|ipns)\/([^/]+)(\/.*)?$/.exec(location.pathname)
-  if (linked != null && (linked[1] === 'ipfs' || isDomain(linked[2] ?? ''))) {
+  const linked = /^\/(ipfs|ipns|piece)\/([^/]+)(\/.*)?$/.exec(location.pathname)
+  if (linked != null && (linked[1] !== 'ipns' || isDomain(linked[2] ?? ''))) {
     const [, namespace, target = '', path = '/'] = linked
     const rest = `${path}${location.search}${location.hash}`
     const { host, protocol } = location
+    /** What is wrong with a piece address, which the error screen shows. */
+    let refused: [code: string, message: string] | undefined
     try {
-      location.replace(
-        namespace === 'ipfs'
-          ? contentUrl(CID.parse(target), host, protocol, rest)
-          : dnslinkUrl(target, host, protocol, rest)
-      )
-      return
+      if (namespace === 'ipns')
+        location.replace(dnslinkUrl(target, host, protocol, rest))
+      else {
+        const cid = CID.parse(target)
+        const piece = parsePiece(cid)
+        if (isLegacyPiece(cid)) refused = ['legacy-piece', LEGACY_PIECE_MESSAGE]
+        else if (piece != null && pieceLabel(cid) == null)
+          refused = ['bad-piece-address', LARGE_PIECE_ADDRESS_MESSAGE]
+        else if (piece == null && namespace === 'piece')
+          refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
+        // A PieceCID goes to the piece's own origin, under either path.
+        else location.replace(originUrl(cid, host, protocol, rest))
+      }
+      if (refused == null) return
     } catch {
-      // A path that names nothing valid falls through to the home page.
+      // A path that names nothing valid falls through to the home page, except under `/piece/`.
+      if (namespace === 'piece')
+        refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
     }
+    if (refused != null) throw new AppError(...refused)
   }
   void ensureServiceWorker().catch(() => undefined)
   const { showHome } = await import('./home.tsx')

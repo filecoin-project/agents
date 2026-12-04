@@ -22,6 +22,7 @@ Built with:
 | Path                | Contents                                                                                                                                         |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/ipfs`          | The retrieval engine: routing, CAR streams, block verification, UnixFS, DNSLink. No DOM and no service worker APIs, so Node tests it             |
+| `src/piece`         | Pieces: provider lookup, the download that verifies a PieceCID v2, and the index of a CAR inside a piece                                         |
 | `src/sw`            | The service worker: the fetch handler, the block store, and the relay of decrypted files                                                         |
 | `src/app`           | The page: the shell's entry `main.ts`, the React root `ui.tsx`, the file browser, the share flow, and one module per viewer under `views`        |
 | `src/components`    | The Filecoin logo, and the shadcn/ui components under `ui`                                                                                       |
@@ -39,7 +40,7 @@ Built with:
 pnpm --filter filecoin-page dev
 ```
 
-Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`. Browsers resolve every `*.localhost` name to this machine and treat it as a secure context, so the service worker runs. In development the service worker loads as a module from `src/sw/index.ts`, and plain-http providers count.
+Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`. For a piece, open `http://localhost:5173/piece/{pieceCid}`, which redirects to the piece's origin. Browsers resolve every `*.localhost` name to this machine and treat it as a secure context, so the service worker runs. In development the service worker loads as a module from `src/sw/index.ts`, and plain-http providers count.
 
 | Variable                 | Default                                                           | Meaning                                                          |
 | ------------------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -47,6 +48,8 @@ Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`.
 | `VITE_DNS_RESOLVERS`     | `https://cloudflare-dns.com/dns-query,https://dns.google/resolve` | DNS-over-HTTPS endpoints for DNSLink                             |
 | `VITE_FALLBACK_GATEWAYS` | `https://trustless-gateway.link`                                  | Gateways tried after every listed provider. Empty turns them off |
 | `VITE_ALLOW_HTTP`        | off                                                               | `true` counts plain-http providers, for tests                    |
+| `VITE_FILECOIN_API`      | `https://api.filecoin.io`                                         | The API that finds the providers of a piece                      |
+| `VITE_MAX_PIECE_BYTES`   | 2 GiB                                                             | The largest piece the gateway verifies, for tests                |
 
 ## Components
 
