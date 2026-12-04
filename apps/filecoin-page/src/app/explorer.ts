@@ -289,14 +289,25 @@ export async function openExplorer(
         signal,
       })
     }
-    for (const readme of ['README.md', 'readme.md', 'Readme.md']) {
+    // Uploads from a command line often carry a README with no extension.
+    for (const readme of [
+      'README.md',
+      'readme.md',
+      'Readme.md',
+      'README',
+      'readme',
+      'README.txt',
+    ]) {
       const readmePath = [...path, readme]
       const found = await source.stat(readmePath).catch(() => undefined)
       if (signal.aborted) return undefined
       if (found?.kind !== 'file') continue
-      content.className = 'view view-markdown'
-      const { markdownView } = await import('./views/markdown.ts')
-      return await markdownView({
+      const kind = viewerKind(found.type ?? '')
+      if (kind !== 'markdown' && kind !== 'code') continue
+      content.className = `view view-${kind}`
+      const view = await loadView(kind, MODES[kind]?.[0])
+      if (signal.aborted) return undefined
+      return await view({
         pane: content,
         source,
         path: readmePath,

@@ -225,6 +225,8 @@ const preview = spawn(
     cwd: here,
     env,
     stdio: ['ignore', 'pipe', 'inherit'],
+    // Its own process group, so stopping it also stops the Vite process that pnpm starts.
+    detached: true,
   }
 )
 await new Promise<void>((resolve, reject) => {
@@ -480,7 +482,7 @@ await scenario('the home page opens what is pasted', async (page) => {
 })
 
 await browser.close()
-preview.kill()
+process.kill(-(preview.pid as number))
 fixture.close()
 process.stdout.write(
   `${

@@ -19,6 +19,8 @@ export type RetrievalCode =
   | 'unsupported'
   /** The requested byte range starts past the end of the file. */
   | 'bad-range'
+  /** A DNSLink name has no record that points at a CID. */
+  | 'no-dnslink'
 
 /** A failed retrieval. */
 export class RetrievalError extends Error {
@@ -45,4 +47,5 @@ export const STATUS: Record<RetrievalCode, number> = {
   'bad-block': 502,
   unsupported: 501,
   'bad-range': 416,
+  'no-dnslink': 404,
 }

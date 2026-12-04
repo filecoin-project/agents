@@ -49,9 +49,12 @@ Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`.
 ```bash
 pnpm --filter filecoin-page check     # types, unit tests, lint
 pnpm --filter filecoin-page test:e2e  # browser tests
+pnpm --filter filecoin-page test:live # the gateway code against real routers and providers
 ```
 
 `test:e2e` builds the app against a local router, gateway, and DNS resolver, serves it with `vite preview`, and drives Chromium through a stored website, a file tree, every viewer, DNSLink names, and open and restricted share links. Set `E2E_SHOTS` to a directory to save a screenshot of each view.
+
+`test:live` needs the network, and isn't part of `check`. It reads public content that was on HTTP providers on 2026-12-04, so a failure can mean the content moved. [Live checks](../../docs/filecoin/filecoin-page.md#live-checks-on-2026-12-04) records the first run.
 
 ## Deploy
 

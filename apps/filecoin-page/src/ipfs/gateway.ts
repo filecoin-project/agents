@@ -109,11 +109,21 @@ export class Gateway {
     this.network = network
   }
 
-  /** Describe a resolved node. Reads a file's first bytes only when its name gives no type. */
+  /**
+   * Describe a resolved node. Reads a file's first bytes only when its name
+   * gives no type. Those bytes go to the store whatever the file's size, so a
+   * later range request does not ask for them again.
+   *
+   * @param apart - The root CID, when `retrieval` holds a CAR open for a
+   *   range that starts past the first bytes. The first bytes then come
+   *   from a request of their own, and the open CAR is not read through to
+   *   look for them.
+   */
   async #describe(
     retrieval: Retrieval,
     node: FileNode | DirectoryNode,
-    name: string
+    name: string,
+    apart?: CID
   ): Promise<Stat> {
     if (node.kind === 'directory') {
       const index = await lookup(retrieval, node, 'index.html')
@@ -131,8 +141,18 @@ export class Gateway {
     }
     const named = typeFromName(name)
     if (named != null) return { ...stat, type: named }
-    retrieval.persistLeaves = node.size <= PERSIST_FILE_BYTES
-    const first = await head(retrieval, node, SNIFF_BYTES)
+    let first: Uint8Array
+    if (apart == null) {
+      retrieval.persistLeaves = true
+      first = await head(retrieval, node, SNIFF_BYTES)
+    } else {
+      const sniff = new Retrieval(this.network, apart, retrieval.signal)
+      try {
+        first = await head(sniff, node, SNIFF_BYTES)
+      } finally {
+        sniff.close()
+      }
+    }
     if (looksEncrypted(first))
       return { ...stat, type: 'application/octet-stream', encrypted: true }
     return { ...stat, type: typeFromBytes(first) }
@@ -221,7 +241,12 @@ export class Gateway {
           )
       }
       const file = node
-      const stat = await this.#describe(retrieval, file, name)
+      const stat = await this.#describe(
+        retrieval,
+        file,
+        name,
+        bytes != null && bytes[0] > 0 ? root : undefined
+      )
       const selected = resolveRange(range, file.size)
       if (selected == null)
         throw new RetrievalError(

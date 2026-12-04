@@ -194,6 +194,22 @@ describe('gateway', async () => {
     assert.ok(web.log.filter((entry) => entry.kind === 'car').length <= 3)
   })
 
+  it('stops asking for CARs once a provider refuses one and serves a block', async () => {
+    for (const behavior of [{ noCar: true }, { carBlocked: true }]) {
+      const { gateway, web } = setup(dag, { 'https://sp1.test': behavior })
+      opened(await gateway.open(dag.root, ['index.html']))
+      const cars = (): number =>
+        web.log.filter((entry) => entry.kind === 'car').length
+      assert.equal(cars(), 1)
+      const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
+      assert.equal(
+        new TextDecoder().decode(await collect(file.body)),
+        '# Read me\n'
+      )
+      assert.equal(cars(), 1)
+    }
+  })
+
   it('moves to the next provider when one is down or serves damaged blocks', async () => {
     for (const bad of [{ down: true }, { corrupt: true }]) {
       const { gateway, web } = setup(dag, {

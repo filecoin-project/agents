@@ -4,6 +4,7 @@
  * block request starts before the slowest router answers.
  *
  * @see https://specs.ipfs.tech/routing/http-routing-v1/
+ * @see https://specs.ipfs.tech/ipips/ipip-0484/
  * @module
  */
 
@@ -138,7 +139,10 @@ export async function findProviders(
   await Promise.allSettled(
     options.routers.map(async (router) => {
       const base = router.endsWith('/') ? router : `${router}/`
-      const response = await run(new URL(`routing/v1/providers/${cid}`, base), {
+      // The router leaves out peers that only speak Bitswap. For a well-known CID that is 2 kB in place of 200 kB.
+      const url = new URL(`routing/v1/providers/${cid}`, base)
+      url.searchParams.set('filter-protocols', GATEWAY_PROTOCOL)
+      const response = await run(url, {
         headers: { Accept: 'application/x-ndjson' },
         signal: AbortSignal.any([
           stop.signal,

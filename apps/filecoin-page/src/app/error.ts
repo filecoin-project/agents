@@ -11,7 +11,7 @@ import { h } from './dom.ts'
 const COPY: Record<string, [title: string, next: string]> = {
   'no-providers': [
     'No provider found',
-    'No storage provider that a browser can reach lists this CID. Content stored a moment ago can take a minute to appear. Try again shortly.',
+    'No storage provider that a browser can reach lists this CID. This gateway fetches over HTTPS, so content held only by IPFS peers does not load here. Content stored a moment ago can take a minute to appear.',
   ],
   unavailable: [
     'Providers did not answer',
@@ -24,6 +24,10 @@ const COPY: Record<string, [title: string, next: string]> = {
   'bad-block': [
     'Content failed verification',
     'Every provider returned bytes that do not match the CID, so nothing was shown.',
+  ],
+  'no-dnslink': [
+    'No DNSLink record',
+    'This name has no DNSLink record that points at a CID.',
   ],
   unsupported: [
     'Format not supported',

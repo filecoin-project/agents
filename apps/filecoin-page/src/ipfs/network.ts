@@ -73,8 +73,15 @@ export class Providers {
   readonly origins: string[] = []
   #done = false
   #waiting: (() => void)[] = []
-  /** Origins that answered a CAR request with something else. */
+  /** Origins that do not serve CARs. They get single block requests. */
   readonly noCar = new Set<string>()
+  /**
+   * Origins that refused a CAR request: with a status a CAR server does not
+   * give, or with an answer the browser kept from the page, as Pinata's
+   * gateways do with a 401 that has no CORS headers. One that then serves a
+   * block moves to {@link Providers.noCar}.
+   */
+  readonly carRefused = new Set<string>()
 
   /** Add an origin, unless it is already listed. */
   add(origin: string): void {
@@ -600,15 +607,22 @@ export class Retrieval {
         (origin) =>
           this.#providers.noCar.has(origin) || this.#failed.has(origin),
         async (origin, signal) => {
-          const response = await this.#network.fetch(
-            `${origin}/ipfs/${plan.cid}${path}${query}`,
-            {
-              headers: {
-                Accept: 'application/vnd.ipld.car;version=1;order=dfs;dups=y',
-              },
-              signal,
-            }
-          )
+          let response: Response
+          try {
+            response = await this.#network.fetch(
+              `${origin}/ipfs/${plan.cid}${path}${query}`,
+              {
+                headers: {
+                  Accept: 'application/vnd.ipld.car;version=1;order=dfs;dups=y',
+                },
+                signal,
+              }
+            )
+          } catch (error) {
+            // Not a timeout or a cancelled request: the browser got no answer it could show.
+            if (!signal.aborted) this.#providers.carRefused.add(origin)
+            throw error
+          }
           const type = response.headers.get('content-type') ?? ''
           if (
             !response.ok ||
@@ -616,15 +630,25 @@ export class Retrieval {
             !type.includes('application/vnd.ipld.car')
           ) {
             await response.body?.cancel().catch(() => undefined)
-            // A 200 that is not a CAR is a gateway without CAR support. An error status says nothing about it.
+            // A 200 that is not a CAR is a gateway without CAR support.
             if (response.ok) this.#providers.noCar.add(origin)
             if (response.status === 404 || response.status === 410)
               throw new PlanMiss()
+            // A missing path, a slow server, and a busy one say nothing about CAR support. Other refusals may.
+            if (
+              response.status === 501 ||
+              (response.status >= 400 &&
+                response.status < 500 &&
+                response.status !== 408 &&
+                response.status !== 429)
+            )
+              this.#providers.carRefused.add(origin)
             throw new RetrievalError(
               'unavailable',
               `The provider answered ${response.status}`
             )
           }
+          this.#providers.carRefused.delete(origin)
           return response.body
         },
         (error) => error instanceof PlanMiss
@@ -663,6 +687,9 @@ export class Retrieval {
         }
         const bytes = new Uint8Array(await response.arrayBuffer())
         await verifyBlock(cid, bytes)
+        // It serves blocks and refused a CAR, so it gets no further CAR request.
+        if (this.#providers.carRefused.delete(origin))
+          this.#providers.noCar.add(origin)
         return bytes
       }
     )

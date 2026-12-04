@@ -128,6 +128,8 @@ export interface Served {
 export interface ProviderBehavior {
   /** Answer CAR requests with 501, like a gateway that serves only blocks. */
   noCar?: boolean
+  /** Fail CAR requests with a network error, like a gateway that answers them without CORS headers. */
+  carBlocked?: boolean
   /** Flip a bit in every block, like a provider that serves damaged data. */
   corrupt?: boolean
   /** Fail every request with a network error. */
@@ -298,6 +300,10 @@ export function fakeWeb(
           headers: { 'content-type': 'application/vnd.ipld.raw' },
         }
       )
+    }
+    if (behavior.carBlocked === true) {
+      served(0)
+      throw new TypeError('Failed to fetch')
     }
     if (behavior.noCar === true) {
       served(501)
