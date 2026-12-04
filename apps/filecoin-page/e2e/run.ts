@@ -302,6 +302,21 @@ await scenario(
   }
 )
 
+await scenario(
+  'the apex redirects path links after the home page was visited',
+  async (page) => {
+    await page.goto(`http://localhost:${APP_PORT}/`)
+    // The home page installs a service worker, which must leave these paths to the Worker.
+    await page.waitForFunction(() => navigator.serviceWorker.controller != null)
+    await page.goto(`http://localhost:${APP_PORT}/ipfs/${site.root}/about/`)
+    await page.waitForSelector('#about')
+    assert.ok(page.url().startsWith(url(site.root.toString())))
+    await page.goto(`http://localhost:${APP_PORT}/ipns/site.test/`)
+    await page.waitForSelector('#hello')
+    assert.ok(page.url().startsWith(url('site-test')))
+  }
+)
+
 await scenario('the apex redirects /ipfs/ and /ipns/ paths', async (page) => {
   await page.goto(`http://localhost:${APP_PORT}/ipfs/${site.root}/about/`)
   await page.waitForSelector('#about')

@@ -575,7 +575,9 @@ self.addEventListener('fetch', (event) => {
   }
   if (site == null) {
     // The apex has no content: it serves the shell, which shows the home page.
-    if (navigation && !path.startsWith('/_fp/')) event.respondWith(shell(event))
+    // /ipfs/ and /ipns/ paths are the Worker's redirects, so they go to the network.
+    if (navigation && !path.startsWith('/_fp/') && !/^\/ip[fn]s\//.test(path))
+      event.respondWith(shell(event))
     return
   }
   if (path === STAT_PATH) event.respondWith(stat(url, request.signal))
