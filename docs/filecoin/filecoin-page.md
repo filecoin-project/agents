@@ -98,9 +98,9 @@ A PieceCID v2 names the exact bytes of one piece on a storage provider. The gate
 
 A PieceCID v2 is 64 characters in base32, one more than a DNS label holds. Every PieceCID v2 starts with the same version, codec, and multihash code, so the label keeps only the multihash digest: `p`, then the digest in base36. The label is 53 to 62 characters long. No CID label starts with `p`, and a DNSLink label always has a hyphen, so a host is one kind and never two. `parsePieceLabel` in `src/shared/piece.ts` reads only the one spelling that `pieceLabel` writes, so a piece has one origin.
 
-The digest holds the padding, the height of the commitment tree, and the root. Padding and height give the size of the piece's bytes, so the gateway knows the size before it asks anyone.
+The digest holds the padding, the height of the commitment tree, and the root. Padding and height give the size of the piece's bytes, so the gateway knows the size before it asks anyone. [FRC-0069](https://github.com/filecoin-project/FIPs/blob/master/FRCs/frc-0069.md#validity) allows one height for each size, the smallest that holds the data. The gateway reads a digest with a taller tree as no PieceCID.
 
-The address box and the apex take a PieceCID, `/piece/{cid}`, a provider's `/piece/` or `/public/` URL, and an API `/get/` URL. A provider's URL keeps the provider as `?provider={origin}`, and `?network=calibration` limits the lookup to one network.
+The address box and the apex take a PieceCID, `/piece/{cid}`, a provider's `/piece/` or `/public/` URL, and an API `/get/` URL. A provider's URL keeps the provider as `?provider={origin}`, and `?network=calibration` limits the lookup to one network. An API `/get/` URL keeps the provider number it names, as `?provider={id}`, which is how the CLI's link works before the piece is indexed. A pasted `filecoin.page/piece/{cid}` link keeps its path and query, as a visit to it does.
 
 A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v1 names the padded piece and not the size of the bytes, so a download can't be checked against it to the byte. The Worker answers a legacy or malformed `/piece/` address with a 400. A tab gets the shell, which shows the reason on the app's error screen, and any other client gets the reason as text.
 
@@ -108,7 +108,7 @@ A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v
 
 `pieceSources` in `src/piece/lookup.ts` yields providers in this order, and the loader stops at the first one whose bytes match:
 
-1. `GET {api}/get/{pieceCid}?network={network}` on `api.filecoin.io`, which redirects to a provider that holds the piece.
+1. `GET {api}/get/{pieceCid}?network={network}` on `api.filecoin.io`, which redirects to a provider that holds the piece. A provider number from the link goes along as `&provider={id}`, and the API falls back to that provider when its index has no copy.
 2. `GET {api}/v1/{network}/pieces?cid={pieceCid}`, which lists provider ids, and `GET {api}/v1/{network}/providers/{id}` for each one's URL. Removed pieces and inactive providers are skipped.
 3. The routers, asked for `transport-filecoin-piece-http` providers of the PieceCID.
 4. The `?provider=` hint from the link.
@@ -351,7 +351,7 @@ Two rows don't compare the same work:
 - **The redirect of a CAR piece trusts the CAR header before the piece is verified.** [A CAR piece and a raw piece](#a-car-piece-and-a-raw-piece) says what that allows.
 - **A CAR piece with several roots opens as one file.** The gateway serves a CAR as content only when it has one root and holds that root's block.
 - **The API's `/get` redirect goes through `/piece/`.** It costs one more redirect than `/public/`, until the API points at `/public/`.
-- **The check for free storage uses the browser's estimate.** A download can still fail for lack of room, with the same error.
+- **The check for free storage uses the browser's estimate.** A download can still fail for lack of room, with the same error and the same link to the provider's copy.
 - **A piece above 2^52 bytes has no address.** The gateway reads sizes as JavaScript numbers.
 
 - **sha2-256 only.** A block with another hash, such as blake3, fails as unsupported, before any provider is asked.
