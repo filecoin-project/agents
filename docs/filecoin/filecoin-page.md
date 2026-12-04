@@ -139,7 +139,7 @@ A Cloudflare Worker with [static assets](https://developers.cloudflare.com/worke
 - A missing file under `/_fp/`, with a 404. A shell with a 200 in its place could be cached as that file.
 - Every other path on every host, with the shell and its Content Security Policy.
 
-`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The app has no deploy workflow yet: the zone is in a personal Cloudflare account, and nothing here deploys to it.
+`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. No workflow deploys the app.
 
 ## Live checks on 2026-12-04
 
@@ -169,7 +169,10 @@ The runs also showed what the app can't reach:
 
 - **Most public DNSLink sites have no HTTP provider.** Of 13 names with a record, among them `docs.ipfs.tech`, `ipfs.tech`, `helia.io`, and `specs.ipfs.tech`, only `peerpad.net` and `en.wikipedia-on-ipfs.org` list a trustless gateway, and the second lists it on a plain-http IP address. The rest are held by Kubo nodes that speak Bitswap. They resolve, and then show "No provider found". Reaching them needs a recursive gateway as a last provider, such as `trustless-gateway.link`, which answered 5xx from the test environment and so wasn't tried.
 - **Records without a `Protocols` field are skipped.** `gateway.octopin.app` lists an https address that way. It answered a CAR request and refused a raw one, so it wasn't added.
-- **The deployed Content Security Policy wasn't exercised.** The Worker leaves it off on `localhost`.
+
+The same content was then opened on the deployed `filecoin.page`, which still ran the code from before these fixes. The website, the folder, the image, the video, a Markdown file, and `filecoin.page/ipns/peerpad.net/` all rendered under the deployed Content Security Policy. One thing showed up only there:
+
+- **Cloudflare injects its Web Analytics beacon into the shell**, and the policy blocks it, so every first visit logs one console error. Turning Web Analytics off for the zone removes the script. Allowing `static.cloudflareinsights.com` in `script-src` and `cloudflareinsights.com` in `connect-src` keeps the analytics.
 
 ## Decision log
 
@@ -207,6 +210,6 @@ The runs also showed what the app can't reach:
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page once it is deployed.
-- **No deploy workflow.** The first deploy needs the account that holds the zone, the wildcard DNS record, and a workflow like filecoin-app's.
+- **No deploy workflow.** A deploy is `pnpm --filter filecoin-page run deploy` by hand, with access to the account that holds the zone.
 - **HTTP providers only.** Content held only by IPFS peers that speak Bitswap doesn't load, which covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
 - **A stored site can't register a service worker of its own.**
