@@ -1,0 +1,30 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "env": ["VITE_*"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      // The Cloudflare Vite plugin writes `.wrangler/deploy/config.json`,
+      // which points `wrangler deploy` at the built `dist/filecoin_page/wrangler.json`.
+      // A cache hit has to bring it back with the build.
+      "outputs": ["dist/**", ".wrangler/deploy/**"]
+    },
+    // The unit tests again in Chromium, and the component tests. They need a
+    // browser, so they are a task of their own and not part of `test`.
+    "test:browser": {
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["PLAYWRIGHT_BROWSERS_PATH"]
+    },
+    // The end-to-end tests build the app against a local router and gateway,
+    // into the same `dist`, and remove it when they end. They run after
+    // `build`, so the two never write `dist` at the same time.
+    "test:e2e": {
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["E2E_SHOTS", "PLAYWRIGHT_BROWSERS_PATH"]
+    },
+    "deploy": {
+      "dependsOn": ["^build", "build", "typecheck", "test", "lint"]
+    }
+  }
+}

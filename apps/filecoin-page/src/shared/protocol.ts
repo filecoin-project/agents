@@ -1,0 +1,116 @@
+/**
+ * What the page and the service worker say to each other: the reserved
+ * paths, the JSON shapes, and the messages that carry decrypted bytes.
+ *
+ * @module
+ */
+
+import type { RetrievalCode } from '../ipfs/errors.ts'
+import type { Stat, TreeEntry } from '../ipfs/gateway.ts'
+
+export type { Stat, TreeEntry }
+
+/** The service worker's script. Its scope is the whole origin. */
+export const SW_PATH = '/_fp/sw.js'
+/** `GET /_fp/api/stat?path=/a/b` answers with a {@link StatReply}. */
+export const STAT_PATH = '/_fp/api/stat'
+/** `GET /_fp/api/tree?path=/a` streams one JSON {@link TreeLine} per line. */
+export const TREE_PATH = '/_fp/api/tree'
+/** A navigation under this prefix always gets the file browser, even for a web page. */
+export const BROWSE_PREFIX = '/_fp/browse'
+/** `/_fp/enc/{session}/{path}` is a decrypted file, served by the page that holds the key. */
+export const ENCRYPTED_PREFIX = '/_fp/enc/'
+/** The built assets. Their names carry a content hash. */
+export const ASSETS_PREFIX = '/_fp/assets/'
+
+/** A failure, as the service worker reports it. */
+export interface ApiError {
+  code: RetrievalCode | 'failed'
+  message: string
+}
+
+/** The answer of {@link STAT_PATH}. */
+export type StatReply = { stat: Stat } | { error: ApiError }
+
+/** One line of {@link TREE_PATH}. */
+export type TreeLine =
+  | { entries: TreeEntry[] }
+  | { error: ApiError }
+  | { done: true; truncated: boolean }
+
+/**
+ * Where a share link opens on a content origin. The path is reserved, so the
+ * shell answers it whatever the root holds. At `/`, a root folder with an
+ * `index.html` beside the envelope would get that page, and its script
+ * could read the key in the fragment before the shell removes it.
+ */
+export const SHARE_PATH = '/_fp/share'
+
+/**
+ * The name an upload made as a folder gives its envelope. It is
+ * `ENCRYPTED_FILE_NAME` of `@filecoin-project/encryption`, repeated here so
+ * that the shell and the service worker do not load that package.
+ */
+export const ENVELOPE_NAME = 'encrypted.fee'
+
+/** Page to service worker: gateways found before the worker started. */
+export interface ProvidersMessage {
+  type: 'fp-providers'
+  cid: string
+  origins: string[]
+  /** Set when a router answered in full, so an empty list means that no gateway is listed. */
+  complete?: boolean
+}
+
+/**
+ * Service worker to page: which share sessions does this page hold? The
+ * page answers on `port` with a list of session ids. The worker then sends
+ * a session's reads to that page alone, so no other page on the origin
+ * learns the session's id or can answer in its place.
+ */
+export interface SessionsRequest {
+  type: 'fp-sessions'
+  port: MessagePort
+}
+
+/**
+ * Service worker to page: read a decrypted file. The page answers on `port`
+ * with one {@link ReadHead}, then one {@link ReadChunk} for each `'pull'` the
+ * worker posts. The worker posts `'cancel'` when the browser stops reading.
+ */
+export interface ReadRequest {
+  type: 'fp-read'
+  session: string
+  /** The path inside the archive, as decoded segments. */
+  path: string[]
+  /** The request's `Range` header. */
+  range: string | null
+  port: MessagePort
+}
+
+/** The first answer to a {@link ReadRequest}. */
+export type ReadHead =
+  | {
+      ok: true
+      type: string
+      size: number
+      start: number
+      end: number
+      /** Whether a range picked the bytes. */
+      partial: boolean
+      /** Whether the path named a folder, and the file is its `index.html`. */
+      directory?: boolean
+    }
+  | {
+      ok: false
+      status: number
+      message: string
+      /** For a 416, the file's size. */
+      size?: number
+    }
+
+/** One piece of a decrypted file, or its end. */
+export type ReadChunk =
+  | { bytes: Uint8Array }
+  | { done: true }
+  | { error: string }

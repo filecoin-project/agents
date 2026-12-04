@@ -1,0 +1,157 @@
+/**
+ * The page's side of the service worker: registration and the two JSON
+ * endpoints.
+ *
+ * @module
+ */
+
+import { encodePath } from '../shared/address.ts'
+import {
+  type ApiError,
+  STAT_PATH,
+  type Stat,
+  type StatReply,
+  SW_PATH,
+  TREE_PATH,
+  type TreeEntry,
+  type TreeLine,
+} from '../shared/protocol.ts'
+
+/** A failure the page shows: a stable code and a message. */
+export class AppError extends Error {
+  override readonly name = 'AppError'
+  /** The stable code, such as `not-found` or `no-providers`. */
+  readonly code: string
+
+  /**
+   * @param code - The stable code.
+   * @param message - What failed, safe to show.
+   */
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fromApi = (error: ApiError): AppError =>
+  new AppError(error.code, error.message)
+
+/** Milliseconds to wait for the worker to take control before one reload. */
+const CONTROL_TIMEOUT_MS = 4000
+
+/**
+ * Register the service worker and wait until it controls this page. A page
+ * loaded with a forced reload is never controlled, so after a timeout the
+ * page reloads once.
+ *
+ * @see https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/register
+ * @throws {AppError} `no-service-worker` when the browser has none, such as some private windows.
+ */
+export async function ensureServiceWorker(): Promise<void> {
+  const container = navigator.serviceWorker as
+    | ServiceWorkerContainer
+    | undefined
+  if (container == null)
+    throw new AppError(
+      'no-service-worker',
+      'This browser has service workers turned off, so filecoin.page cannot verify content here. Try a normal window or another browser.'
+    )
+  const controlled = new Promise<void>((resolve) => {
+    if (container.controller == null)
+      container.addEventListener('controllerchange', () => resolve(), {
+        once: true,
+      })
+    else resolve()
+  })
+  await container.register(SW_PATH, {
+    scope: '/',
+    type: import.meta.env.DEV ? 'module' : 'classic',
+    updateViaCache: 'none',
+  })
+  const timeout = new Promise<'timeout'>((resolve) =>
+    setTimeout(() => resolve('timeout'), CONTROL_TIMEOUT_MS)
+  )
+  if ((await Promise.race([controlled, timeout])) !== 'timeout') {
+    sessionStorage.removeItem('fp-reloaded')
+    return
+  }
+  if (sessionStorage.getItem('fp-reloaded') == null) {
+    sessionStorage.setItem('fp-reloaded', '1')
+    location.reload()
+    await new Promise(() => undefined)
+  }
+  throw new AppError(
+    'no-service-worker',
+    'The service worker did not start. Reload the page.'
+  )
+}
+
+/**
+ * Ask the service worker what a path names.
+ *
+ * @param segments - The decoded path segments.
+ * @param guess - Set for a name in the root that may well be missing. The worker then asks no provider for a file the root does not list.
+ * @throws {AppError} With the retrieval code.
+ */
+export async function statPath(
+  segments: readonly string[],
+  guess = false
+): Promise<Stat> {
+  const response = await fetch(
+    `${STAT_PATH}?path=${encodeURIComponent(encodePath(segments))}${guess ? '&guess=1' : ''}`
+  )
+  if (!(response.headers.get('content-type') ?? '').includes('json'))
+    throw new AppError(
+      'failed',
+      'The service worker did not answer. Reload the page.'
+    )
+  const reply = (await response.json()) as StatReply
+  if ('error' in reply) throw fromApi(reply.error)
+  return reply.stat
+}
+
+/**
+ * List a directory and everything under it, one batch per directory.
+ *
+ * @param segments - The decoded path segments of the directory.
+ * @param onEntries - Called with each batch. Paths are relative to the directory.
+ * @param signal - Stops the listing.
+ * @returns Whether the listing stopped at its entry limit.
+ * @throws {AppError} With the retrieval code.
+ */
+export async function listTree(
+  segments: readonly string[],
+  onEntries: (entries: TreeEntry[]) => void,
+  signal?: AbortSignal
+): Promise<{ truncated: boolean }> {
+  const response = await fetch(
+    `${TREE_PATH}?path=${encodeURIComponent(encodePath(segments))}`,
+    signal == null ? {} : { signal }
+  )
+  // Without the worker, the server answers this path with a plain 404.
+  if (
+    !response.ok ||
+    response.body == null ||
+    !(response.headers.get('content-type') ?? '').includes('ndjson')
+  )
+    throw new AppError(
+      'failed',
+      'The service worker did not answer. Reload the page.'
+    )
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (value != null) buffer += value
+    const lines = buffer.split('\n')
+    buffer = done ? '' : (lines.pop() ?? '')
+    for (const text of lines) {
+      if (text === '') continue
+      const line = JSON.parse(text) as TreeLine
+      if ('error' in line) throw fromApi(line.error)
+      if ('done' in line) return { truncated: line.truncated }
+      onEntries(line.entries)
+    }
+    if (done) return { truncated: false }
+  }
+}
