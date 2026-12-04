@@ -45,7 +45,7 @@ import {
   ROUTERS,
 } from '../shared/config.ts'
 import { contentTypeHeader, typeFromName, viewerKind } from '../shared/media.ts'
-import { parsePiece } from '../shared/piece.ts'
+import { PROVIDER_ID, parsePiece } from '../shared/piece.ts'
 import {
   type ApiError,
   ASSETS_PREFIX,
@@ -223,9 +223,11 @@ async function loadRequest(event: FetchEvent, url: URL): Promise<LoadRequest> {
     const from = client?.url ?? event.request.referrer
     if (from !== '') params = new URL(from).searchParams
   }
+  const given = params.get('provider')
   return {
     network: parseNetwork(params.get('network')),
-    hint: providerBase(params.get('provider'), ALLOW_HTTP),
+    hint: providerBase(given, ALLOW_HTTP),
+    ...(given != null && PROVIDER_ID.test(given) && { providerId: given }),
   }
 }
 

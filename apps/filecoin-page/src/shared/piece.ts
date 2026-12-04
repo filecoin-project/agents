@@ -43,6 +43,9 @@ export interface Piece {
   height: number
 }
 
+/** A storage provider's number in the Filecoin API, as `?provider=` can carry it. */
+export const PROVIDER_ID = /^\d{1,20}$/
+
 /** Read an unsigned varint. Returns the value and its length, or `undefined` when it is not minimal or too long. */
 function readVarint(
   bytes: Uint8Array
@@ -70,6 +73,8 @@ function readDigest(digest: Uint8Array): Omit<Piece, 'cid'> | undefined {
   // A tree of this height covers 32 * 2^height bytes after Fr32 padding, which turns every 127 bytes into 128.
   const capacity = (2 ** height * 32 * 127) / 128
   if (!Number.isInteger(capacity) || zeros >= capacity) return undefined
+  // FRC-0069: the height is the smallest that holds the data, so a taller tree is not half padding.
+  if (height > 2 && zeros >= capacity / 2) return undefined
   return { size: capacity - zeros, padding: zeros, height }
 }
 

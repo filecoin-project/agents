@@ -78,6 +78,8 @@ export interface LoadRequest {
   network?: PieceNetwork | undefined
   /** A provider's base URL to ask when no other source has the piece. */
   hint?: string | undefined
+  /** A provider's number in the Filecoin API, which the API falls back to. */
+  providerId?: string | undefined
 }
 
 /** What {@link PieceLoader} needs. */
@@ -377,11 +379,19 @@ export class VerifiedPiece {
 const full = (error: unknown): boolean =>
   error instanceof Error && error.name === 'QuotaExceededError'
 
-const noSpace = (): RetrievalError =>
-  new RetrievalError(
+/**
+ * The error for storage that filled up during a download.
+ *
+ * @param direct - The provider's URL of the piece, which the error screen offers instead.
+ */
+const noSpace = (direct: string): RetrievalError => {
+  const error = new RetrievalError(
     'no-space',
     'This browser has no room to keep the piece while it is checked.'
   )
+  error.direct = direct
+  return error
+}
 
 /** Read from a stream, and fail when no byte arrives in time. */
 async function readOrStall(
@@ -489,6 +499,7 @@ export class PieceLoader {
           : [request.network],
       routers: this.#options.routers,
       hint: request.hint,
+      providerId: request.providerId,
       fetch: this.#fetch,
       allowHttp: this.#options.allowHttp === true,
     })
@@ -735,7 +746,7 @@ export class PieceLoader {
     } catch (error) {
       await drop()
       if (redirect && root != null) return { redirect: root, provider }
-      if (full(error)) throw noSpace()
+      if (full(error)) throw noSpace(response.url || url)
       return 'failed'
     }
     if (listed != null && root != null && (await listed)) {
@@ -752,7 +763,7 @@ export class PieceLoader {
     } catch (error) {
       // The last chunk could not be stored.
       await drop()
-      if (full(error)) throw noSpace()
+      if (full(error)) throw noSpace(response.url || url)
       return 'failed'
     }
     if (!matches) {
