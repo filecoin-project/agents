@@ -198,14 +198,53 @@
 .prose {
   @apply mx-auto max-w-[72ch] px-6 pt-8 pb-24 text-[15px];
 }
+/* Pele reads its colors from these, so a diagram follows light and dark with the page. */
+.prose {
+  --pele-bg: transparent;
+  --pele-fg: var(--foreground);
+  --pele-fg-on-light: var(--foreground);
+  --pele-fg-on-dark: var(--background);
+  --pele-muted: var(--muted-foreground);
+  --pele-line: var(--muted-foreground);
+  --pele-surface: var(--muted);
+  --pele-surface-alt: var(--sunken);
+  --pele-border: var(--border);
+  --pele-accent: var(--primary);
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+}
 .prose [data-markdown="a"] {
   @apply text-primary decoration-primary/40 transition-colors hover:decoration-primary;
 }
 .prose img {
   @apply max-w-full rounded-md;
 }
-.prose button {
-  @apply h-6 rounded-md border bg-background px-2 text-xs text-muted-foreground transition-colors hover:text-foreground;
+/*
+ * The Copy button of a code block, as an icon. `@pierre/words` writes the
+ * button and its text, so the text is hidden and a mask draws the icon.
+ * The check shows while `data-copied` is set, see `markCopied`.
+ */
+.prose [data-markdown="code-header"] {
+  @apply items-center py-1.5 pr-1.5;
+}
+.prose [data-markdown="code-header"] button {
+  @apply grid size-7 place-items-center rounded-md p-0 text-[0px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+}
+.prose [data-markdown="code-header"] button::before {
+  content: "";
+  @apply size-3.5 bg-current;
+  mask: var(--fp-icon-copy) center / contain no-repeat;
+}
+.prose [data-markdown="code-header"] button[data-copied] {
+  @apply text-success;
+}
+.prose [data-markdown="code-header"] button[data-copied]::before {
+  mask-image: var(--fp-icon-check);
+}
+.prose {
+  /* Lucide `copy` and `check`. */
+  --fp-icon-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E");
+  --fp-icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
 }
 
 /* An image on a checkerboard, so transparency shows. */

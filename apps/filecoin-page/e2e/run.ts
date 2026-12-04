@@ -380,6 +380,13 @@ await scenario(
     )
     assert.ok(controls.includes('Copy'), 'a code block has Copy')
     assert.ok(!controls.includes('Download'), 'a code block has no Download')
+    // A click on Copy marks the button, which swaps its icon for a check.
+    await page.click('.prose button[data-code-action="copy"]')
+    await page.waitForSelector('.prose button[data-copied]')
+    // The diagram takes its colors from the page, so it follows dark mode.
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.prose svg')].at(-1)?.scrollIntoView()
+    )
     await shot(page, 'readme')
     // Code.
     await page.goto(url(folder.root.toString(), '/src/main.ts'))

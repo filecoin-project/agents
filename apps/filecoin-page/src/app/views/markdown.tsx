@@ -88,6 +88,20 @@ export default function MarkdownView(props: ViewProps) {
   )
 }
 
+/**
+ * Mark a code block's Copy button for 2 seconds after a click, so the
+ * styles can swap its icon for a check. `@pierre/words` does the copying.
+ *
+ * @param target - What was clicked inside the page.
+ */
+function markCopied(target: EventTarget) {
+  if (!(target instanceof Element)) return
+  const button = target.closest<HTMLElement>('button[data-code-action="copy"]')
+  if (button == null) return
+  button.dataset.copied = ''
+  setTimeout(() => delete button.dataset.copied, 2000)
+}
+
 /** The text of a Markdown file, drawn. */
 function Page(props: ViewProps & { text: string }) {
   const { source, path, text } = props
@@ -100,6 +114,7 @@ function Page(props: ViewProps & { text: string }) {
       controls={{ code: { copy: true, download: false } }}
       math
       mode="static"
+      onClick={(event) => markCopied(event.target)}
       plugins={plugins}
       urlTransform={(url, key) => {
         if (url.startsWith('#')) return url
