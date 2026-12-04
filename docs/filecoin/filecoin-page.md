@@ -195,7 +195,7 @@ A single-page app opts in with `/* /index.html 200`, and a custom 404 page with 
 Three places apply the rules:
 
 - **A request for content.** It gets the redirect, or the target's bytes with the rule's status.
-- **`/_fp/api/stat`.** The shell asks it about the path in the address bar. It answers with the target's stat, or with `{ redirect }`, which the shell follows. A navigation to a name that says image or video gets the shell without a lookup, so on a site with rules the shell's question is what finds the rule. Once the worker knows that a root has rules, such a navigation looks the path up first.
+- **`/_fp/api/stat`.** The shell asks it about the path in the address bar. It answers with the target's stat, or with `{ redirect }`, which the shell follows. A navigation to a name that says image or video first asks whether the root has a `_redirects` file, from the root's block. Without one it gets the shell without a lookup. With one it looks the path up, so a missing path gets the rule's status and not a 200.
 - **A share.** The page that holds the key applies the folder's own `_redirects` to a path that names nothing. A redirect stays under the share's `/_fp/enc/{session}/` prefix. A rule that leads to another site gets a 404, because following it would tell that site who opened the share.
 
 ## Encrypted shares
