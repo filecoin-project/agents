@@ -695,7 +695,8 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
             ? 'Decrypted in this browser. The key never leaves this page.'
             : piece == null
               ? 'Every block was checked against its CID in this browser.'
-              : `The whole piece, ${formatBytes(piece.size)}, was checked against its PieceCID in this browser.`}
+              : // A piece that is one file has its size in the toolbar. A CAR's size is shown nowhere else.
+                `The whole piece${piece.cid === source.cid ? '' : `, a CAR of ${formatBytes(piece.size)},`} was checked against its PieceCID in this browser.`}
         </p>
         <DropdownMenuSeparator />
         {named && <CopyRow label="DNSLink name" value={source.title} />}
