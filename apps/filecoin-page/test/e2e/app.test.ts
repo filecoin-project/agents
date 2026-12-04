@@ -300,6 +300,14 @@ scenario(
       'Nothing at this path'
     )
     await shot(page, 'error')
+    // A retry cannot find a missing path, so the error leads to the root.
+    // The root is asked whether it is a share. "No" is an answer, so it logs no 404 in the console.
+    const probe = page.waitForResponse((response) =>
+      response.url().includes('guess=1')
+    )
+    await page.getByRole('button', { name: 'Open the root' }).click()
+    await page.waitForURL(url(content.folder, '/'))
+    expect((await probe).status()).toBe(200)
   }
 )
 
@@ -818,6 +826,16 @@ scenario('the apex and the address box open pieces', async (page) => {
   // A retry cannot fix an address, so the error leads back to the address box.
   await page.getByRole('button', { name: 'Open another address' }).click()
   await page.waitForSelector('input[name="address"]')
+  // An address under `/ipfs/` that names no CID gets the error screen too, and text for other clients.
+  const noCid = await page.request.get(`${apex}/ipfs/notacid`, {
+    headers: { accept: '*/*' },
+  })
+  expect(noCid.status()).toBe(400)
+  expect(await noCid.text()).toContain('names no CID')
+  const noCidShown = await page.goto(`${apex}/ipfs/notacid`)
+  expect(noCidShown?.status()).toBe(400)
+  await page.getByText('Not a CID').waitFor()
+  await page.getByRole('button', { name: 'Open another address' }).waitFor()
   await page.goto(`${apex}/`)
   await page.fill('input[name="address"]', v1)
   await page.click('button[type="submit"]')

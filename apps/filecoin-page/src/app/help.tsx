@@ -771,7 +771,7 @@ function Help() {
                 },
                 {
                   name: 'Nothing at this path',
-                  text: 'The CID is stored, but it has no file or folder at that path.',
+                  text: 'The CID is stored, but it has no file or folder at that path. Open the root takes you to what it does hold.',
                 },
                 {
                   name: 'Content failed verification',

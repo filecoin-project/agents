@@ -37,6 +37,7 @@ import {
 } from '../src/shared/address.ts'
 import { APEX_HOST, ROUTERS } from '../src/shared/config.ts'
 import {
+  BAD_CID_ADDRESS_MESSAGE,
   BAD_PIECE_ADDRESS_MESSAGE,
   isLegacyPiece,
   LARGE_PIECE_ADDRESS_MESSAGE,
@@ -145,9 +146,10 @@ export default {
         const cid = parseCid(match[2] ?? '')
         const rest = `${match[3] ?? '/'}${url.search}`
         if (cid == null) {
-          if (match[1] !== 'piece')
-            return text('The path names no valid CID', 400)
-          refused = BAD_PIECE_ADDRESS_MESSAGE
+          refused =
+            match[1] === 'piece'
+              ? BAD_PIECE_ADDRESS_MESSAGE
+              : BAD_CID_ADDRESS_MESSAGE
         } else if (isLegacyPiece(cid)) refused = LEGACY_PIECE_MESSAGE
         else if (parsePiece(cid) != null) {
           if (pieceLabel(cid) != null)

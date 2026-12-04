@@ -463,7 +463,12 @@ function Crumbs(props: {
     </BreadcrumbLink>
   )
   const root = (
-    <span className={cn(!source.encrypted && 'font-mono text-[13px]')}>
+    <span
+      className={cn(
+        'whitespace-nowrap',
+        !source.encrypted && 'font-mono text-[13px]'
+      )}
+    >
       {shorten(source.title, wide ? 8 : 5)}
     </span>
   )
@@ -473,7 +478,7 @@ function Crumbs(props: {
   return (
     <Breadcrumb aria-label="Path" className="min-w-0">
       <BreadcrumbList className="flex-nowrap">
-        <BreadcrumbItem>
+        <BreadcrumbItem className="shrink-0">
           {path.length === 0 ? (
             <BreadcrumbPage>{root}</BreadcrumbPage>
           ) : (

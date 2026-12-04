@@ -720,6 +720,8 @@ const json = (body: unknown, status = 200): Response =>
 /** `GET /_fp/api/stat`. */
 async function stat(event: FetchEvent, url: URL): Promise<Response> {
   const { signal } = event.request
+  /** Set when a guessed name is missing, which is an answer and not a failure. */
+  let missed = false
   try {
     const own = pathSegments(url.searchParams.get('path') ?? '/')
     if (loader != null) {
@@ -738,13 +740,19 @@ async function stat(event: FetchEvent, url: URL): Promise<Response> {
       own.length === 1 &&
       name != null &&
       !(await gateway.has(cid, name, signal))
-    )
+    ) {
+      missed = true
       throw new RetrievalError('not-found', 'Nothing at this path')
+    }
     return json({
       stat: await gateway.stat(cid, segments, signal),
     } satisfies StatReply)
   } catch (error) {
-    return json({ error: apiError(error) } satisfies StatReply, statusOf(error))
+    // A 404 would put an error in the console of every folder that is not a share.
+    return json(
+      { error: apiError(error) } satisfies StatReply,
+      missed ? 200 : statusOf(error)
+    )
   }
 }
 
