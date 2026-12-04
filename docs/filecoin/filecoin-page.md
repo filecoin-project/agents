@@ -128,14 +128,14 @@ The Pierre viewers come from the packages' React entries: `@pierre/trees/react`,
 
 One listing per source lives outside React, in `src/app/views/tree.tsx`. On a narrow window the tree is in a sheet that unmounts when it closes, and the folder must not be listed again each time the sheet opens.
 
-| Content      | Drawn by                                                                                                                         |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| File tree    | [`@pierre/trees`](https://trees.software), which draws only the rows in view                                                     |
-| Code         | [`@pierre/diffs`](https://diffs.com) with the [`@pierre/highlights`](https://www.npmjs.com/package/@pierre/highlights) tokenizer |
-| Markdown     | [`@pierre/words`](https://www.npmjs.com/package/@pierre/words), with code fences highlighted by `@pierre/highlights`             |
-| PDF          | [pdf.js](https://mozilla.github.io/pdf.js/), reading the file with range requests                                                |
-| Image        | The app's own viewer: wheel and pinch zoom at the pointer, drag to pan, double-click for 100%                                    |
-| Video, audio | The browser's player                                                                                                             |
+| Content      | Drawn by                                                                                                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| File tree    | [`@pierre/trees`](https://trees.software), which draws only the rows in view                                                                                                                                                                   |
+| Code         | [`@pierre/diffs`](https://diffs.com) with the [`@pierre/highlights`](https://www.npmjs.com/package/@pierre/highlights) tokenizer                                                                                                               |
+| Markdown     | [`@pierre/words`](https://www.npmjs.com/package/@pierre/words), with code fences highlighted by `@pierre/highlights`, TeX math as SVG, and `mermaid` fences drawn by [Pele](https://pele.run). Pele loads only for a file that holds a diagram |
+| PDF          | [pdf.js](https://mozilla.github.io/pdf.js/), reading the file with range requests                                                                                                                                                              |
+| Image        | The app's own viewer: wheel and pinch zoom at the pointer, drag to pan, double-click for 100%                                                                                                                                                  |
+| Video, audio | The browser's player                                                                                                                                                                                                                           |
 
 A stored source and a decrypted share give the viewers the same two things: a tree of paths, and a URL that serves each file with range support. No viewer knows which one it has.
 
