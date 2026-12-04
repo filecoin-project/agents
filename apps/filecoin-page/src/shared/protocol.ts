@@ -68,8 +68,15 @@ export interface PieceReply {
   status: PieceStatus
 }
 
-/** The answer of {@link STAT_PATH}. */
-export type StatReply = { stat: Stat } | { error: ApiError }
+/**
+ * The answer of {@link STAT_PATH}. For a path that names nothing, the site's
+ * `_redirects` file may answer instead: with the file a rule serves in its
+ * place, and the rule's status when it is not 200, or with a URL to go to.
+ */
+export type StatReply =
+  | { stat: Stat; status?: number }
+  | { redirect: string }
+  | { error: ApiError }
 
 /** One line of {@link TREE_PATH}. */
 export type TreeLine =
@@ -124,6 +131,8 @@ export interface ReadRequest {
   path: string[]
   /** The request's `Range` header. */
   range: string | null
+  /** The request's query, such as `?a=1`, which a rule of the share's `_redirects` keeps. */
+  search: string
   port: MessagePort
 }
 
@@ -139,6 +148,8 @@ export type ReadHead =
       partial: boolean
       /** Whether the path named a folder, and the file is its `index.html`. */
       directory?: boolean
+      /** The status of a file that a rule of the share's `_redirects` serves in place of a missing path, when it is not 200. */
+      status?: number
     }
   | {
       ok: false
@@ -146,6 +157,8 @@ export type ReadHead =
       message: string
       /** For a 416, the file's size. */
       size?: number
+      /** For a redirect, where to: a path under this share's session. */
+      location?: string
     }
 
 /** One piece of a decrypted file, or its end. */

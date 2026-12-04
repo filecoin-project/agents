@@ -44,6 +44,10 @@ export interface E2eContext {
   site: string
   /** The root CID of a folder without one. */
   folder: string
+  /** The root CID of a single-page app with a `_redirects` file, also at the DNSLink name `spa.test`. */
+  redirects: string
+  /** The root CID of a site whose `_redirects` file does not parse. */
+  brokenRedirects: string
   /** The root CID of an encrypted folder's envelope. */
   envelope: string
   /** The root CID of a folder that holds that envelope. */
@@ -307,6 +311,34 @@ export default async function setup(project: TestProject): Promise<() => void> {
       '<!doctype html><title>Three</title><p id="three">Folder page</p>',
   })
 
+  // A single-page app. Its `_redirects` file has a rule of each kind.
+  const redirects = await buildDag({
+    'index.html':
+      '<!doctype html><title>App</title><p id="spa">App shell</p><script>document.getElementById("spa").dataset.route = location.pathname + location.search</script>',
+    'missing.html':
+      '<!doctype html><title>Missing</title><p id="custom-404">Custom not found</p>',
+    'new/index.html':
+      '<!doctype html><title>New</title><p id="new">New page</p>',
+    'photo.svg': SVG,
+    _redirects: [
+      '# Every kind of rule, and the single-page app last.',
+      '/old/* /new/ 301',
+      '/posts/:id /new/?post=:id 302',
+      '/pic/:id /photo.svg 200',
+      '/away https://example.net/landing 302',
+      `/elsewhere ipfs://${site.root}/about/ 302`,
+      '/private/* /missing.html 404',
+      '/gone /missing.html 410',
+      '/* /index.html 200',
+      '',
+    ].join('\n'),
+  })
+  const brokenRedirects = await buildDag({
+    'index.html':
+      '<!doctype html><title>Broken</title><p id="broken-home">Home</p>',
+    _redirects: '/ok /index.html 200\n/bad /index.html 999\n',
+  })
+
   const clip = new Uint8Array(
     readFileSync(new URL('./fixtures/clip.webm', import.meta.url))
   )
@@ -329,6 +361,10 @@ export default async function setup(project: TestProject): Promise<() => void> {
     'secret/notes.md': '# Secret notes\n\nOnly for you.\n',
     'secret/index.html':
       '<!doctype html><title>Secret site</title><link rel="stylesheet" href="/style.css"><p id="secret">Decrypted page</p><a id="more" href="/more">More</a><script>parent.document.title = "scripted"</script>',
+    'secret/_redirects':
+      '/old /more/ 301\n/away https://example.net/ 302\n/* /missing.html 404\n',
+    'secret/missing.html':
+      '<!doctype html><title>Missing</title><p id="share-404">Not in the share</p>',
     'secret/more/index.html':
       '<!doctype html><title>More</title><link rel="stylesheet" href="/style.css"><p id="more-page">Second page</p><img id="dot" src="dot.svg">',
     'secret/more/dot.svg':
@@ -404,9 +440,10 @@ export default async function setup(project: TestProject): Promise<() => void> {
   }
 
   const fixture = await startFixture(
-    [site, folder, envelopeDag],
+    [site, folder, envelopeDag, redirects, brokenRedirects],
     {
       'site.test': `/ipfs/${site.root}`,
+      'spa.test': `/ipfs/${redirects.root}`,
       'alias.test': '/ipns/site.test',
       'key.test':
         '/ipns/k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
@@ -489,6 +526,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
     port: APP_PORT,
     site: site.root.toString(),
     folder: folder.root.toString(),
+    redirects: redirects.root.toString(),
+    brokenRedirects: brokenRedirects.root.toString(),
     envelope: envelopeRoot.toString(),
     envelopeFolder: envelopeDag.root.toString(),
     shareLink: share.link,

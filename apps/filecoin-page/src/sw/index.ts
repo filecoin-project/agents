@@ -71,6 +71,15 @@ import {
   type TreeLine,
 } from '../shared/protocol.ts'
 import { parseRange, resolveRange } from '../shared/range.ts'
+import {
+  MAX_REDIRECTS_BYTES,
+  matchRedirects,
+  parseRedirects,
+  REDIRECTS_FILE,
+  type RedirectMatch,
+  type RedirectRule,
+  RedirectsError,
+} from '../shared/redirects.ts'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -722,6 +731,8 @@ async function stat(event: FetchEvent, url: URL): Promise<Response> {
   const { signal } = event.request
   /** Set when a guessed name is missing, which is an answer and not a failure. */
   let missed = false
+  /** The site's root and the path under it, once they are known. A `_redirects` rule needs both. */
+  let found: { root: Root; own: string[] } | undefined
   try {
     const own = pathSegments(url.searchParams.get('path') ?? '/')
     if (loader != null) {
@@ -729,7 +740,8 @@ async function stat(event: FetchEvent, url: URL): Promise<Response> {
       if (file.kind === 'file')
         return json({ stat: pieceFileStat(file, own) } satisfies StatReply)
     }
-    const { cid, base } = await currentRoot(event)
+    const root = await currentRoot(event)
+    const { cid, base } = root
     const segments = [...base, ...own]
     // `guess` says that the name may well be missing, as the envelope of a root is. The root's
     // own block then answers "not there", and no provider is asked for a file it does not have.
@@ -744,14 +756,24 @@ async function stat(event: FetchEvent, url: URL): Promise<Response> {
       missed = true
       throw new RetrievalError('not-found', 'Nothing at this path')
     }
+    found = { root, own }
     return json({
       stat: await gateway.stat(cid, segments, signal),
     } satisfies StatReply)
   } catch (error) {
+    let failed = error
+    if (found != null && namesNothing(error)) {
+      try {
+        const answer = await statByRule(found.root, found.own, url, signal)
+        if (answer != null) return json(answer)
+      } catch (ruleError) {
+        failed = ruleError
+      }
+    }
     // A 404 would put an error in the console of every folder that is not a share.
     return json(
-      { error: apiError(error) } satisfies StatReply,
-      missed ? 200 : statusOf(error)
+      { error: apiError(failed) } satisfies StatReply,
+      missed ? 200 : statusOf(failed)
     )
   }
 }
@@ -830,8 +852,17 @@ function tree(event: FetchEvent, url: URL): Response {
   )
 }
 
-/** The response of an opened file: 200, or 206 for a range. */
-function fileResponse(file: OpenFile, request: Request, url: URL): Response {
+/**
+ * The response of an opened file: 200, or 206 for a range.
+ *
+ * @param status - The status of a whole file, such as a `_redirects` rule's 404.
+ */
+function fileResponse(
+  file: OpenFile,
+  request: Request,
+  url: URL,
+  status = 200
+): Response {
   const { stat: info, start, end, partial } = file
   const headers = new Headers({
     'content-type': contentTypeHeader(info.type ?? 'application/octet-stream'),
@@ -861,9 +892,9 @@ function fileResponse(file: OpenFile, request: Request, url: URL): Response {
   }
   if (request.method === 'HEAD') {
     void file.body.cancel()
-    return new Response(null, { status: partial ? 206 : 200, headers })
+    return new Response(null, { status: partial ? 206 : status, headers })
   }
-  return new Response(file.body, { status: partial ? 206 : 200, headers })
+  return new Response(file.body, { status: partial ? 206 : status, headers })
 }
 
 /**
@@ -940,6 +971,251 @@ function holdsEnvelope(cid: CID): Promise<boolean> {
 }
 let envelope: Promise<boolean> | undefined
 
+/** Site roots whose `_redirects` rules are kept, at most. A DNSLink name brings a new root with each release. */
+const MAX_RULE_ROOTS = 8
+
+/** The `_redirects` rules of each site root, by {@link ruleKey}: `undefined` for a root without the file. */
+const ruleBook = new Map<string, Promise<RedirectRule[] | undefined>>()
+
+/** The rules of each root whose file has been read, so a navigation can tell without waiting. */
+const knownRules = new Map<string, RedirectRule[] | undefined>()
+
+/** The key of a site root in {@link ruleBook}. */
+const ruleKey = ({ cid, base }: Root): string =>
+  [cid.toString(), ...base].join('/')
+
+/**
+ * The rules of a site's `_redirects` file, read once for each root. A root
+ * never changes, so neither do its rules. A read that fails is tried again
+ * by the next request.
+ *
+ * @see https://specs.ipfs.tech/http-gateways/web-redirects-file/
+ * @throws {RetrievalError} `bad-redirects` when the file is not a file, is too large, or does not parse.
+ */
+function siteRules(root: Root): Promise<RedirectRule[] | undefined> {
+  const key = ruleKey(root)
+  let rules = ruleBook.get(key)
+  if (rules == null) {
+    rules = readRules(root).then(
+      (found) => {
+        knownRules.set(key, found)
+        return found
+      },
+      (error: unknown) => {
+        // A broken file stays broken. Any other failure is tried again.
+        if (
+          !(error instanceof RetrievalError && error.code === 'bad-redirects')
+        )
+          ruleBook.delete(key)
+        throw error
+      }
+    )
+    ruleBook.set(key, rules)
+    for (const oldest of ruleBook.keys()) {
+      if (ruleBook.size <= MAX_RULE_ROOTS) break
+      ruleBook.delete(oldest)
+      knownRules.delete(oldest)
+    }
+  }
+  return rules
+}
+
+/** Read and parse the `_redirects` file of a site root. */
+async function readRules({
+  cid,
+  base,
+}: Root): Promise<RedirectRule[] | undefined> {
+  const path = [...base, REDIRECTS_FILE]
+  // At the root CID the root's block says whether the file is there, so no provider is asked for a file most sites lack.
+  if (base.length === 0 && !(await gateway.has(cid, REDIRECTS_FILE)))
+    return undefined
+  let info: Stat
+  try {
+    info = await gateway.stat(cid, path)
+  } catch (error) {
+    if (error instanceof RetrievalError && error.code === 'not-found')
+      return undefined
+    throw error
+  }
+  if (info.kind !== 'file')
+    throw new RetrievalError(
+      'bad-redirects',
+      `${REDIRECTS_FILE} is a folder, not a file`
+    )
+  if (info.size > MAX_REDIRECTS_BYTES)
+    throw new RetrievalError(
+      'bad-redirects',
+      `${REDIRECTS_FILE}: the file is ${info.size} bytes, and the limit is ${MAX_REDIRECTS_BYTES} (64 KiB)`
+    )
+  const opened = await gateway.open(cid, path)
+  if (!('body' in opened))
+    throw new RetrievalError(
+      'bad-redirects',
+      `${REDIRECTS_FILE} is a folder, not a file`
+    )
+  const bytes = new Uint8Array(await new Response(opened.body).arrayBuffer())
+  try {
+    return parseRedirects(bytes)
+  } catch (error) {
+    if (error instanceof RedirectsError)
+      throw new RetrievalError(
+        'bad-redirects',
+        `${REDIRECTS_FILE}: ${error.message}`,
+        { cause: error }
+      )
+    throw error
+  }
+}
+
+/** Whether a failure says that the path names nothing, the one failure a `_redirects` rule can answer. */
+const namesNothing = (error: unknown): boolean =>
+  error instanceof RetrievalError && error.code === 'not-found'
+
+/**
+ * What the site's `_redirects` says about a path that names nothing, or
+ * `undefined` when the site has no such file or no rule matches.
+ *
+ * @param own - The path's segments under the site's root.
+ * @throws {RetrievalError} `bad-redirects` for a broken file, or the failure that kept it from being read.
+ */
+async function ruleFor(
+  root: Root,
+  own: readonly string[],
+  url: URL
+): Promise<RedirectMatch | undefined> {
+  const rules = await siteRules(root)
+  return rules == null ? undefined : matchRedirects(rules, own, url.search)
+}
+
+/**
+ * The absolute URL of a rule's redirect. An `ipfs://` or `ipns://` target
+ * goes through the apex, which sends it to the origin of its CID or name.
+ */
+function redirectUrl(location: string, url: URL): string {
+  if (location.startsWith('/')) return `${url.origin}${location}`
+  const target = new URL(location)
+  if (
+    (target.protocol === 'ipfs:' || target.protocol === 'ipns:') &&
+    site != null
+  ) {
+    const namespace = target.protocol.slice(0, -1)
+    // A URL with a scheme the browser does not know keeps its host as written.
+    return `${url.protocol}//${site.base}/${namespace}/${target.host}${target.pathname === '' ? '/' : target.pathname}${target.search}${target.hash}`
+  }
+  return target.href
+}
+
+/**
+ * The segments of the file a rule serves, under the site's root.
+ *
+ * @throws {RetrievalError} `bad-redirects` when the target climbs above the root.
+ */
+function ruleTarget(path: string): string[] {
+  try {
+    return pathSegments(path)
+  } catch {
+    throw new RetrievalError(
+      'bad-redirects',
+      `${REDIRECTS_FILE}: the target ${path} leaves the site`
+    )
+  }
+}
+
+/**
+ * Answer a request whose path names nothing with the site's `_redirects`:
+ * a redirect, or the file a rule serves with the rule's status. A page
+ * whose file opens in a viewer gets the shell, which asks
+ * `/_fp/api/stat` about the same path. A rule whose file is missing as
+ * well answers nothing: rules are applied once, as the spec says.
+ *
+ * @returns The response, or `undefined` when no rule applies.
+ */
+async function contentByRule(
+  event: FetchEvent,
+  url: URL,
+  root: Root,
+  own: readonly string[]
+): Promise<Response | undefined> {
+  const { request } = event
+  const match = await ruleFor(root, own, url)
+  if (match == null) return undefined
+  if (match.kind === 'redirect')
+    return Response.redirect(redirectUrl(match.location, url), match.status)
+  const segments = [...root.base, ...ruleTarget(match.path)]
+  const status = match.status
+  const page = request.mode === 'navigate' && request.destination === 'document'
+  const wantsBytes = asksDownload(url)
+  try {
+    if (request.method === 'HEAD') {
+      let info = await gateway.stat(root.cid, segments, request.signal)
+      if (info.kind === 'directory' && info.index === true)
+        info = await gateway.stat(
+          root.cid,
+          [...segments, 'index.html'],
+          request.signal
+        )
+      if (info.kind === 'directory') return undefined
+      const none = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.close(),
+      })
+      return fileResponse(
+        { stat: info, start: 0, end: info.size, partial: false, body: none },
+        request,
+        url,
+        status
+      )
+    }
+    // A range applies to the file a rewrite serves. An error page is sent whole.
+    const opened =
+      status === 200
+        ? await openRanged(root.cid, segments, request)
+        : await gateway.open(root.cid, segments, {
+            index: true,
+            signal: request.signal,
+          })
+    if (!('body' in opened)) return undefined
+    if (page && !wantsBytes && viewerKind(opened.stat.type ?? '') !== 'html') {
+      void opened.body.cancel()
+      return await shell(event)
+    }
+    return fileResponse(opened, request, url, status)
+  } catch (error) {
+    if (namesNothing(error)) return undefined
+    throw error
+  }
+}
+
+/**
+ * The stat of a path that names nothing, as the site's `_redirects`
+ * answers it, or `undefined` when no rule applies.
+ */
+async function statByRule(
+  root: Root,
+  own: readonly string[],
+  url: URL,
+  signal: AbortSignal
+): Promise<StatReply | undefined> {
+  // The query of the page's own address, which a redirect keeps. The stat request's own query holds the path.
+  const page = new URL(url.origin)
+  page.search = url.searchParams.get('search') ?? ''
+  const match = await ruleFor(root, own, page)
+  if (match == null) return undefined
+  if (match.kind === 'redirect')
+    return { redirect: redirectUrl(match.location, page) }
+  try {
+    const segments = [...root.base, ...ruleTarget(match.path)]
+    let stat = await gateway.stat(root.cid, segments, signal)
+    // The page stays at its own address, so a folder's page is the file it gets, not a folder to add a slash to.
+    if (stat.kind === 'directory' && stat.index === true)
+      stat = await gateway.stat(root.cid, [...segments, 'index.html'], signal)
+    if (stat.kind === 'directory') return undefined
+    return match.status === 200 ? { stat } : { stat, status: match.status }
+  } catch (error) {
+    if (namesNothing(error)) return undefined
+    throw error
+  }
+}
+
 /**
  * A request for stored content. A top-level navigation gets the bytes only
  * when they are HTML: a file a viewer opens, a directory without
@@ -950,6 +1226,8 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
   const { request } = event
   const page = request.mode === 'navigate' && request.destination === 'document'
   const wantsBytes = asksDownload(url)
+  /** The site's root and the path under it, once they are known. A `_redirects` rule needs both. */
+  let found: { root: Root; own: string[] } | undefined
   try {
     const own = pathSegments(url.pathname)
     if (loader != null) {
@@ -963,7 +1241,9 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
         return fileResponse(openPiece(file, info, request), request, url)
       }
     }
-    const { cid, base } = await currentRoot(event)
+    const root = await currentRoot(event)
+    const { cid, base } = root
+    found = { root, own }
     const segments = [...base, ...own]
     // An old share link names the root with the key in the fragment, which never reaches the
     // worker. An `index.html` beside the envelope would get that fragment, so such a root opens in the shell.
@@ -972,10 +1252,17 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
     // A name that says video, PDF, or image opens in a viewer. The shell asks for what it
     // needs, so no request for the file's bytes is opened here and then thrown away.
     // A path that ends with a slash names a folder, whatever it is called: `three.js/` is one.
+    // A site with `_redirects` rules is the exception: a missing path may get a web page.
     const named = url.pathname.endsWith('/')
       ? undefined
       : typeFromName(own.at(-1) ?? '')
-    if (page && !wantsBytes && named != null && viewerKind(named) !== 'html')
+    if (
+      page &&
+      !wantsBytes &&
+      named != null &&
+      viewerKind(named) !== 'html' &&
+      knownRules.get(ruleKey(root)) == null
+    )
       return await shell(event)
     if (request.method === 'HEAD') {
       // The metadata answers a HEAD. Opening the file would start a CAR of all its bytes.
@@ -1029,8 +1316,18 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
     return fileResponse(opened, request, url)
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 })
+    let failed = error
+    if (found != null && namesNothing(error)) {
+      try {
+        const answer = await contentByRule(event, url, found.root, found.own)
+        if (answer != null) return answer
+      } catch (ruleError) {
+        if (request.signal.aborted) return new Response(null, { status: 499 })
+        failed = ruleError
+      }
+    }
     if (page) return await shell(event)
-    return failure(error)
+    return failure(failed)
   }
 }
 
@@ -1200,12 +1497,23 @@ async function relay(
               head || request.headers.has('if-range')
                 ? null
                 : request.headers.get('range'),
+            search: new URL(request.url).search,
             port: port2,
           }
           holder.postMessage(message, [port2])
         })
   const first = answer.head
   const port1 = answer.port
+  // A rule of the share's `_redirects` sends the frame elsewhere in the same share, and nowhere else.
+  if (
+    !first.ok &&
+    first.location?.startsWith(`${ENCRYPTED_PREFIX}${session}/`) === true &&
+    [301, 302, 303, 307, 308].includes(first.status)
+  )
+    return Response.redirect(
+      `${self.location.origin}${first.location}`,
+      first.status
+    )
   if (!first.ok || port1 == null) {
     const headers = new Headers({ 'cache-control': 'no-store' })
     if (!first.ok && first.size != null)
@@ -1247,7 +1555,7 @@ async function relay(
       'content-range',
       `bytes ${first.start}-${first.end - 1}/${first.size}`
     )
-  const status = first.partial ? 206 : 200
+  const status = first.partial ? 206 : (first.status ?? 200)
   if (head) {
     // Nothing is read, so the page's side of the read is told to stop.
     stop()

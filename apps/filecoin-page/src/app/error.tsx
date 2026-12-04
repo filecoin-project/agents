@@ -71,6 +71,7 @@ const COPY: Record<string, [title: string, next: string]> = {
   'legacy-piece': ['PieceCID v1 not supported', ''],
   'bad-piece-address': ['Not a PieceCID v2', ''],
   'bad-cid-address': ['Not a CID', ''],
+  'bad-redirects': ['This site has a broken _redirects file', ''],
 }
 
 /** The errors that say the address itself is wrong, which a retry cannot fix. */
@@ -144,7 +145,8 @@ export function ErrorNotice(props: { error: unknown }) {
             <ArrowLeft data-icon="inline-start" />
             Open another address
           </Button>
-        ) : rootHref != null && code === 'not-found' ? (
+        ) : rootHref != null &&
+          (code === 'not-found' || code === 'bad-redirects') ? (
           // The content is there and this path is not, so the way on is the root.
           <Button
             nativeButton={false}

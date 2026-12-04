@@ -17,6 +17,7 @@ import {
   Link2,
   type LucideIcon,
   Package,
+  Route,
   Ruler,
   ShieldCheck,
   SunMoon,
@@ -48,6 +49,7 @@ const SECTIONS: readonly (readonly [id: string, title: string, LucideIcon])[] =
     ['addresses', 'Addresses', Link2],
     ['verification', 'Verification', ShieldCheck],
     ['websites', 'Websites and folders', AppWindow],
+    ['redirects', 'Redirects and single-page apps', Route],
     ['viewers', 'Viewers', Eye],
     ['downloads', 'Downloads', Download],
     ['shares', 'Encrypted shares', KeyRound],
@@ -560,6 +562,68 @@ function Help() {
             </P>
           </Section>
 
+          <Section id="redirects">
+            <P>
+              A site can put a <C>_redirects</C> file at its root, as the{' '}
+              <A href="https://specs.ipfs.tech/http-gateways/web-redirects-file/">
+                IPFS web redirects spec
+              </A>{' '}
+              describes. Its rules apply only to a path that names nothing, so
+              they never hide a file that exists. A single-page app needs one
+              line:
+            </P>
+            <pre className="overflow-x-auto rounded-xl border bg-muted/40 px-4 py-3 font-mono text-[0.8125rem]/6">
+              {'# Every route of the app gets index.html\n/* /index.html 200'}
+            </pre>
+            <P>
+              Each line is <C>from to [status]</C>, and the first rule that
+              matches wins. In <C>from</C>, <C>:name</C> matches one segment and
+              a trailing <C>*</C> matches the rest, which <C>to</C> names as{' '}
+              <C>:splat</C>:
+            </P>
+            <pre className="overflow-x-auto rounded-xl border bg-muted/40 px-4 py-3 font-mono text-[0.8125rem]/6">
+              {
+                '/blog/:year/:slug  /posts/:year/:slug/  301\n/docs/*            https://docs.example.com/:splat  302\n/private/*         /404.html  404'
+              }
+            </pre>
+            <Rows
+              head={['Status', 'What a missing path gets']}
+              rows={[
+                {
+                  name: '200',
+                  text: 'The file the rule names, at the address that was asked for.',
+                },
+                {
+                  name: '301, 302, 303, 307, 308',
+                  text: (
+                    <>
+                      A redirect. 301 is the default. The visitor's query goes
+                      with it, and an <C>ipfs://</C> or <C>ipns://</C> target
+                      opens on filecoin.page.
+                    </>
+                  ),
+                },
+                {
+                  name: '404, 410, 451',
+                  text: 'The page the rule names, with that status.',
+                },
+              ]}
+            />
+            <P>
+              Without a matching rule, a missing path shows{' '}
+              <B>Nothing at this path</B>. The gateway doesn't guess: it uses a{' '}
+              <C>404.html</C> or a single-page app's <C>index.html</C> only when
+              a rule names it.
+            </P>
+            <P>
+              The rules work the same on a DNSLink name and in a CAR piece. In a
+              share they stay inside the share: a rule that leads to another
+              site gets a 404, because following it would tell that site who
+              opened the share. A decrypted page still runs no script, so a
+              single-page app shows only its HTML there.
+            </P>
+          </Section>
+
           <Section id="viewers">
             <P>
               A file opens in the viewer for its type. The type comes from the
@@ -774,6 +838,10 @@ function Help() {
                   text: 'The CID is stored, but it has no file or folder at that path. Open the root takes you to what it does hold.',
                 },
                 {
+                  name: 'This site has a broken _redirects file',
+                  text: "A line of the site's _redirects file breaks the format, and the page names it. Paths that exist still open.",
+                },
+                {
                   name: 'Content failed verification',
                   text: "Every provider returned bytes that don't match the CID, so nothing was shown.",
                 },
@@ -820,10 +888,6 @@ function Help() {
               </li>
               <li>
                 Blocks are checked with SHA-256. Other hashes aren't read.
-              </li>
-              <li>
-                A stored website gets no <C>_redirects</C> file and no fallback
-                page for a single-page app.
               </li>
               <li>
                 A piece shows nothing until it is verified, so a video in a

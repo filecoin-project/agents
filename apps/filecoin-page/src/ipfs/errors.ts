@@ -29,6 +29,8 @@ export type RetrievalCode =
   | 'too-large'
   /** The browser has no room to keep a piece while it is checked. */
   | 'no-space'
+  /** The site's `_redirects` file cannot be read. */
+  | 'bad-redirects'
 
 /** A failed retrieval. */
 export class RetrievalError extends Error {
@@ -64,4 +66,5 @@ export const STATUS: Record<RetrievalCode, number> = {
   'bad-piece': 502,
   'too-large': 413,
   'no-space': 507,
+  'bad-redirects': 500,
 }
