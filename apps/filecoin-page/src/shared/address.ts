@@ -267,9 +267,10 @@ export function parseAddressInput(
   const own =
     route === 'piece' &&
     (storedHost == null || storedHost === base?.toLowerCase())
-  if (stored != null && storedCid != null && own) {
+  if (stored != null && own && (storedCid != null || storedHost != null)) {
+    // Anything but a piece under this gateway's `/piece/` is no address, as on the gateway itself.
+    if (storedCid == null) return undefined
     const input = cidInput(storedCid, withSlash(stored[4]))
-    // Any other CID under `/piece/` is no address, as on the gateway itself.
     return input.kind === 'content' ? undefined : input
   }
   const storedQuery = /^\?[^#]*$/.exec(stored?.[4] ?? '?')

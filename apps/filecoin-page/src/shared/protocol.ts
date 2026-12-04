@@ -38,6 +38,8 @@ export const PIECE_RAW_PATH = '/_fp/piece'
  * service worker fetches this origin's content from.
  */
 export const PROVIDERS_PATH = '/_fp/api/providers'
+/** The query parameter that also asks whether the routers list the root of a piece's CAR. A share's page leaves it out, so the root of a share reaches no router. */
+export const PROVIDERS_ROOT_PARAM = 'root'
 
 /** The answer of {@link PROVIDERS_PATH}. */
 export interface ProvidersReply {
@@ -47,7 +49,7 @@ export interface ProvidersReply {
     /** Set for a gateway no router listed for this content, asked after every listed provider. */
     fallback?: true
   }[]
-  /** Set on a piece's origin when the piece is a CAR whose root a router lists, so the root's own origin can open it too. */
+  /** Set on a piece's origin, when asked with {@link PROVIDERS_ROOT_PARAM}, for a CAR whose root a router lists, so the root's own origin can open it too. */
   rootListed?: true
 }
 

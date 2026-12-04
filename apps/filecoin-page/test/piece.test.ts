@@ -234,6 +234,12 @@ describe('piece addresses', () => {
         'filecoin.page'
       )
     ).toMatchObject({ kind: 'piece', rest: '/docs/a.md?x=1' })
+    expect(
+      parseAddressInput(
+        'https://filecoin.page/piece/not-a-cid',
+        'filecoin.page'
+      )
+    ).toBeUndefined()
     // A root CID under this gateway's `/piece/` is refused, as a visit to it is.
     expect(
       parseAddressInput(

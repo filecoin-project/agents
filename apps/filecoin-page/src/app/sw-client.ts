@@ -11,6 +11,7 @@ import {
   PIECE_PATH,
   type PieceReply,
   PROVIDERS_PATH,
+  PROVIDERS_ROOT_PARAM,
   type ProvidersReply,
   STAT_PATH,
   type Stat,
@@ -132,9 +133,11 @@ export async function statPath(
  * Ask the service worker where this origin's content comes from. An origin
  * whose worker does not answer has no known provider.
  */
-export async function listProviders(): Promise<ProvidersReply> {
+export async function listProviders(root = false): Promise<ProvidersReply> {
   try {
-    const response = await fetch(PROVIDERS_PATH)
+    const response = await fetch(
+      root ? `${PROVIDERS_PATH}?${PROVIDERS_ROOT_PARAM}` : PROVIDERS_PATH
+    )
     if (!(response.headers.get('content-type') ?? '').includes('json'))
       return { providers: [] }
     return (await response.json()) as ProvidersReply

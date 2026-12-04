@@ -56,6 +56,7 @@ import {
   PIECE_RAW_PATH,
   type PieceReply,
   PROVIDERS_PATH,
+  PROVIDERS_ROOT_PARAM,
   type ProvidersMessage,
   type ProvidersReply,
   type ReadChunk,
@@ -760,7 +761,7 @@ async function providers(event: FetchEvent, url: URL): Promise<Response> {
       return json({
         providers: [{ origin: file.provider }],
         ...(file.root != null &&
-          !file.encrypted &&
+          url.searchParams.has(PROVIDERS_ROOT_PARAM) &&
           (await rootListed(file.root)) && { rootListed: true as const }),
       } satisfies ProvidersReply)
     }

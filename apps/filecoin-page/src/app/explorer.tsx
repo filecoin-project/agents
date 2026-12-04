@@ -659,7 +659,18 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
   const { encrypted, piece } = source
   const Icon = encrypted ? LockKeyhole : ShieldCheck
   const [providers, setProviders] = useState<string[]>()
-  const [rootUrl, setRootUrl] = useState<string>()
+  const [rootListed, setRootListed] = useState(false)
+  const base = parseSiteHost(location.host)?.base
+  // The link follows the open path, which changes while the menu's answer stays.
+  const rootUrl =
+    rootListed && base != null
+      ? contentUrl(
+          CID.parse(source.cid),
+          base,
+          location.protocol,
+          location.pathname
+        )
+      : undefined
   const named = !encrypted && piece == null && source.title !== source.cid
   return (
     <DropdownMenu
@@ -667,7 +678,7 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
         // The worker reorders its providers as they answer, so each opening asks again.
         if (!open) return
         if (piece != null) setProviders([new URL(piece.provider).host])
-        void listProviders().then((listed) => {
+        void listProviders(piece != null && !encrypted).then((listed) => {
           if (piece == null)
             setProviders(
               listed.providers.map(
@@ -677,16 +688,7 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
             )
           // A CAR that the routers list also opens under its root, block by block. A share
           // stays where it is unlocked: the root's origin would ask for the link again.
-          const base = parseSiteHost(location.host)?.base
-          if (!encrypted && listed.rootListed === true && base != null)
-            setRootUrl(
-              contentUrl(
-                CID.parse(source.cid),
-                base,
-                location.protocol,
-                location.pathname
-              )
-            )
+          setRootListed(!encrypted && listed.rootListed === true)
         })
       }}
     >
