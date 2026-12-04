@@ -188,42 +188,45 @@ The same content was then opened on the deployed `filecoin.page`, which still ra
 
 On 2026-12-04 the deployed filecoin.page was timed against [inbrowser.link](https://inbrowser.link), which runs the IPFS service worker gateway, and against [viewer.filecoin.cloud](https://viewer.filecoin.cloud), which runs the Filecoin encryption viewer. [`e2e/bench.ts`](../../apps/filecoin-page/e2e/bench.ts) opens the same content on each site in headless Chromium. Each run starts a browser with an empty profile, visits once (cold), and visits again in the same profile (warm). The numbers are medians of 7 runs from a cloud machine in the United States, so they compare the sites with each other and don't predict a visitor's own connection. No visit failed. Run `node e2e/bench.ts 7` from `apps/filecoin-page` to repeat them.
 
-"Content" is the time from the navigation until the content is on the screen: the site's heading, the folder's file names, the decoded image, a video that can play, or the share's decrypted file names.
+The first run found filecoin.page behind on single files and on shares. Five changes went in the same day, and the second run measured them on the deployed app. "Content" is the time from the navigation until the content is on the screen: the site's heading, the folder's file names, the decoded image, a video that can play, or the share's decrypted file names. Each cell is the cold visit, then the warm one.
 
-| Content                                           | Site                  | Cold content | Warm content | Cold requests | Cold transfer |
-| ------------------------------------------------- | --------------------- | ------------ | ------------ | ------------- | ------------- |
-| Website, walletbeat `bafybeibngr…tyali`           | filecoin.page         | 2.01 s       | 0.24 s       | 145           | 2.1 MB        |
-|                                                   | inbrowser.link        | 2.40 s       | 0.29 s       | 178           | 2.0 MB        |
-| Folder, the showcase `bafybeie4wf…72ne`           | filecoin.page         | 2.18 s       | 0.22 s       | 59            | 2.8 MB        |
-|                                                   | inbrowser.link        | 1.68 s       | 0.09 s       | 20            | 0.2 MB        |
-| Image, 120 kB JPEG `bafkreigh2a…52zy`             | filecoin.page         | 2.15 s       | 0.41 s       | 25            | 0.6 MB        |
-|                                                   | inbrowser.link        | 1.73 s       | 0.13 s       | 22            | 0.5 MB        |
-| Video, 167 MB WebM `bafybeigagd…dbzi`, can play   | filecoin.page         | 1.71 s       | 0.41 s       | 27            | 0.9 MB        |
-|                                                   | inbrowser.link        | 1.98 s       | 0.24 s       | 163           | 36 MB         |
-| The same video, seek to 5:00                      | filecoin.page         | 1.55 s       | 0.45 s       | 31            | 9 MB          |
-|                                                   | inbrowser.link        | 2.36 s       | 0.64 s       | 647           | 162 MB        |
-| Encrypted share, the demo `bafybeia6ko…ypb4`      | filecoin.page         | 2.65 s       | 1.01 s       | 46            | 1.5 MB        |
-|                                                   | viewer.filecoin.cloud | 2.44 s       | 0.38 s       | 28            | 0.6 MB        |
+| Content                                         | filecoin.page, first run | filecoin.page, second run | The other site, second run |
+| ----------------------------------------------- | ------------------------ | ------------------------- | -------------------------- |
+| Website, walletbeat `bafybeibngr…tyali`         | 2.01 s, 0.24 s           | 2.06 s, 0.26 s            | 2.44 s, 0.29 s             |
+| Folder, the showcase `bafybeie4wf…72ne`         | 2.18 s, 0.22 s           | 2.00 s, 0.25 s            | 1.79 s, 0.09 s             |
+| Image, 120 kB JPEG `bafkreigh2a…52zy`           | 2.15 s, 0.41 s           | 1.33 s, 0.14 s            | 1.62 s, 0.13 s             |
+| Video, 167 MB WebM `bafybeigagd…dbzi`, can play | 1.71 s, 0.41 s           | 1.79 s, 0.15 s            | 2.39 s, 0.37 s             |
+| The same video, seek to 5:00                    | 1.55 s, 0.45 s           | 0.89 s, 0.53 s            | 2.11 s, 1.11 s             |
+| Encrypted share, the demo `bafybeia6ko…ypb4`    | 2.65 s, 1.01 s           | 2.20 s, 0.53 s            | 2.47 s, 0.32 s             |
 
-The seek rows count the requests and the transfer from the navigation until the seek ends. A warm visit made no network request on either gateway. The warm share made one, for the apex page.
+The other site is inbrowser.link for every row but the share, where it is viewer.filecoin.cloud. The seek time starts when the player is told to seek.
 
-Three rows don't compare the same work:
+Requests and transfer of the cold visit, in the second run:
+
+| Content                    | filecoin.page        | The other site        |
+| -------------------------- | -------------------- | --------------------- |
+| Website                    | 157 requests, 2.4 MB | 178 requests, 2.0 MB  |
+| Folder                     | 59 requests, 2.8 MB  | 18 requests, 0.2 MB   |
+| Image                      | 25 requests, 0.6 MB  | 16 requests, 0.5 MB   |
+| Video, until it can play   | 29 requests, 0.9 MB  | 240 requests, 56 MB   |
+| Video, until the seek ends | 33 requests, 12 MB   | 674 requests, 169 MB  |
+| Encrypted share            | 46 requests, 1.5 MB  | 28 requests, 0.6 MB   |
+
+A warm visit made no network request on filecoin.page, except one for the apex page when a share link opens.
+
+Two rows don't compare the same work:
 
 - **The folder.** filecoin.page draws the tree and the rendered README, with its 1600 pixel photo. inbrowser.link draws a plain listing.
 - **The share.** viewer.filecoin.cloud opens only the CID of `encrypted.fee` itself, `bafkreigufh…ybfq`. It answers the folder root that filecoin.page takes with "This link doesn't point to a filecoin-pin encrypted share". It lists the files, and filecoin.page also renders the README.
-- **The image.** The gateways picked different providers. filecoin.page asked `a-fil-http.aur.lu` alone, which took about 0.85 seconds. inbrowser.link asked four providers at once and `gateway-v1.pinata.cloud` answered in about 0.15 seconds.
 
-What the runs show:
+### What the first run found
 
-- **The website loads 16% sooner on filecoin.page**, with 33 fewer requests. One CAR request per file replaces one request per block.
-- **Video is where the designs differ most.** filecoin.page asks for the byte range the player wants. inbrowser.link fetches the file block by block and had moved 36 MB before the video could play, and 162 MB by the end of the seek.
-- **A single file opens about 0.4 seconds later on filecoin.page**, cold and warm. About 0.3 seconds of the gap is a wait inside the page. On a warm visit the image's bytes are in the page 0.1 seconds after the navigation, and the `<img>` mounts at 0.4 seconds. The viewers are `React.lazy` chunks under a `Suspense` boundary. React keeps a fallback on the screen for at least 300 ms once it has shown it, and that is the likely cause. The warm share pays the wait twice, for the tree and for the Markdown viewer, which is most of its 0.6 seconds behind viewer.filecoin.cloud.
-- **The first paint Chromium reports is late: 1.2 to 1.7 seconds, against 0.2 seconds on inbrowser.link.** A visitor sees the loading mark from about 0.6 seconds, because its fade-in starts after 350 ms and Chromium doesn't count it as a paint. The first real content still depends on the whole chain below.
-- **The cold chain is serial.** For the image: the shell arrives at 0.3 seconds, its two scripts at 0.5 seconds, the routers answer at 0.8 seconds, the provider answers `stat` at 1.7 seconds, and only then does the page ask for React, the stylesheet, and the viewer, which arrive by 2.2 seconds.
+- **A viewer mounted 0.3 seconds late.** On a warm visit the image's bytes were in the page 0.1 seconds after the navigation, and the `<img>` mounted at 0.4 seconds. The viewers were `React.lazy` chunks under a `Suspense` boundary, and React keeps a fallback on the screen for at least 300 ms once it has shown one. A share paid the wait twice, for the tree and for the Markdown viewer.
+- **The cold chain was serial.** For the image: the shell arrived at 0.3 seconds, its two scripts at 0.5 seconds, the routers answered at 0.8 seconds, the provider answered `stat` at 1.7 seconds, and only then did the page ask for React, the stylesheet, and the viewer.
+- **One provider was asked, and a second only after 1.5 seconds.** For the image that provider, `a-fil-http.aur.lu`, took 0.85 seconds.
+- **The first paint Chromium reports came at 1.2 to 1.7 seconds**, against 0.2 seconds on inbrowser.link. The loading mark faded in after 350 ms, and Chromium doesn't count that fade as a paint.
 
-### What changed after the measurement
-
-The same day, five changes went in. They are not deployed yet, so the table above is still the deployed app.
+### What changed
 
 1. **A viewer mounts without a `Suspense` fallback.** The file browser fetches the viewer's chunk before it changes the pane, and the tree's chunk before it draws the tree.
 2. **The first request for a root races two providers.** The winner serves the requests after it. `HEDGE_MS` still adds a provider when one is slow.
@@ -231,19 +234,15 @@ The same day, five changes went in. They are not deployed yet, so the table abov
 4. **The Worker preloads the router lookups.** A navigation to a root CID's host gets `Link: rel=preload` headers for both routers. The page's lookup sends no `Accept` header, so the browser answers it from the preload.
 5. **The loading mark shows after 100 ms**, not 350 ms.
 
-Both builds were then served from the same machine with `vite preview` and measured with the same script, 5 runs each, against the real routers and providers. A local shell arrives in 20 ms, so these numbers show the wait inside the page and hide most of what changes 3 and 4 save on a real connection.
+### What the second run shows
 
-| Content         | Warm, before | Warm, after | Cold, before | Cold, after |
-| --------------- | ------------ | ----------- | ------------ | ----------- |
-| Website         | 0.29 s       | 0.28 s      | 1.46 s       | 1.48 s      |
-| Folder          | 0.22 or 0.83 s | 0.27 s    | 1.36 s       | 1.35 s      |
-| Image           | 0.41 s       | 0.16 s      | 0.74 s       | 0.72 s      |
-| Video, can play | 0.41 s       | 0.20 s      | 1.54 s       | 1.26 s      |
-| Encrypted share | 0.88 s       | 0.37 s      | 1.37 s       | 1.36 s      |
-
-The warm numbers are the 300 ms wait going away, once for a file and twice for a share. The warm folder took either 0.22 or 0.83 seconds before, and takes 0.27 seconds now. The cold numbers moved less than they vary from run to run, between 0.85 and 1.9 seconds for the folder, so they show no loss and no clear gain. The provider race picked `trustless.filebase.io` over `a-fil-http.aur.lu` for the image, and both took about 0.5 seconds. Pinata's gateway, the fast one in the first measurement, is fourth in the routers' list and refuses CAR requests.
-
-Run `node e2e/bench.ts 7` again after the next deploy to replace the first table.
+- **Single files are level with inbrowser.link or ahead.** The image shows 0.8 seconds sooner cold and 0.27 seconds sooner warm. A warm video can play at 0.15 seconds, where it took 0.41 seconds.
+- **A seek takes 0.89 seconds, where it took 1.55 seconds.** One run in seven took 5 seconds, cold and warm, and that isn't explained yet.
+- **The share opens 0.45 seconds sooner cold and in half the time warm.** It is now ahead of viewer.filecoin.cloud cold, and 0.2 seconds behind warm. The redirect from the apex to the CID's origin is part of that warm gap.
+- **The website didn't change**, and stays 16% ahead of inbrowser.link. Its first visit now fetches the file browser without using it: 12 more requests and 0.3 MB.
+- **The folder is 0.2 seconds faster cold and still 0.2 seconds behind a plain listing.** Its time is the README and its photo.
+- **Chromium's first paint is at 0.7 to 1.1 seconds.** The page that paints is now the file browser's frame, which arrives before the content.
+- **Video is where the designs differ most.** filecoin.page asks for the byte range the player wants. inbrowser.link fetches the file block by block and had moved 56 MB before the video could play.
 
 ## Decision log
 
@@ -288,7 +287,7 @@ Run `node e2e/bench.ts 7` again after the next deploy to replace the first table
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page once it is deployed.
-- **The speedups of 2026-12-04 are not measured on the deployed app.** [Load times against the two apps it replaces](#load-times-against-the-two-apps-it-replaces) has the numbers from before them, and the local numbers after.
+- **One video seek in seven took 5 seconds.** [Load times against the two apps it replaces](#load-times-against-the-two-apps-it-replaces) has the measurements. The cause isn't known.
 - **No deploy workflow.** A deploy is `pnpm --filter filecoin-page run deploy` by hand, with access to the account that holds the zone.
 - **Bitswap-only content depends on one public gateway.** Content held only by IPFS peers loads through `trustless-gateway.link` or not at all, and that covers most public DNSLink sites today. [Live checks](#live-checks-on-2026-12-04) has the numbers.
 - **A stored site can't register a service worker of its own.**
