@@ -4,15 +4,17 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { getBlockNumber } from 'viem/actions'
 import type { App } from '../app.ts'
 import {
+  askedGroup,
   checkGroupInput,
   encryptCommand,
   groupOf,
   holdsGrant,
-  importGrant,
   nodeOf,
+  openPastedGrant,
   precheck,
   requestGrant,
   widestNode,
+  withGrant,
 } from '../auth/grants.ts'
 import {
   buildAuthorizeUrl,
@@ -91,20 +93,55 @@ function authorizeUrl(app: App, session: StoredSession): string {
   })
 }
 
+/** `session` with the owner and expiry of its approval. */
+function withApproval(
+  session: StoredSession,
+  grants: ScopeGrants & { root: Address }
+): ApprovedSession {
+  const expiresAt = grants.expiresAt?.toString()
+  return {
+    ...session,
+    rootAddress: grants.root,
+    ...(expiresAt ? { expiresAt } : {}),
+  }
+}
+
 /** Save the owner and expiry of an approved session and return it. */
 function saveApproval(
   app: App,
   session: StoredSession,
   grants: ScopeGrants & { root: Address }
 ): ApprovedSession {
-  const expiresAt = grants.expiresAt?.toString()
-  const approved: ApprovedSession = {
-    ...session,
-    rootAddress: grants.root,
-    ...(expiresAt ? { expiresAt } : {}),
-  }
+  const approved = withApproval(session, grants)
   saveSession(app.config, app.network, approved)
   return approved
+}
+
+/**
+ * Change the saved session of key `address` in one locked read and write of
+ * `config.json`, so no other `filecoin` process writes between them. Also
+ * drops the record of the key `logout` last forgot, as `saveSession` does.
+ * Throws `auth_required` or `session_conflict`, saving nothing, when the
+ * saved key is no longer `address`.
+ */
+function updateSession(
+  app: App,
+  address: string,
+  change: (latest: StoredSession) => StoredSession
+): StoredSession {
+  let saved: StoredSession | undefined
+  app.config.update((store) => {
+    const latest = store.sessions?.[app.network]
+    if (latest?.address !== address) throw sessionChanged(app, latest)
+    saved = change(latest)
+    const { [app.network]: _, ...forgotten } = store.forgotten ?? {}
+    return {
+      ...store,
+      sessions: { ...store.sessions, [app.network]: saved },
+      forgotten,
+    }
+  })
+  return saved as StoredSession
 }
 
 /**
@@ -148,12 +185,24 @@ function replaceSteps(
  * was granted; throws `permission_denied` with the missing scopes when some
  * were not.
  */
-async function finishLogin(
+function finishLogin(
   app: App,
   session: StoredSession,
   grants: ScopeGrants & { root: Address }
 ): Promise<LoginResult> {
   saveApproval(app, session, grants)
+  return loginResult(app, session, grants)
+}
+
+/**
+ * The result of an approved session that is already saved. Throws
+ * `permission_denied` with the missing scopes when some were not granted.
+ */
+async function loginResult(
+  app: App,
+  session: StoredSession,
+  grants: ScopeGrants & { root: Address }
+): Promise<LoginResult> {
   if (grants.missing.length > 0) {
     const held = await heldScopes(app, grants.root, getAddress(session.address))
     throw new CliError({
@@ -223,14 +272,21 @@ type FinishWithGrantOptions = {
   grants?: ScopeGrants | undefined
   /** The group the login asked for, for the `grant_refused` next step. */
   group?: string | undefined
+  /**
+   * The prompt's console link. A pasted Grant answers the one request the
+   * prompt showed, so a Grant for an unrelated group is saved, and the login
+   * stays `login_pending` with this link. `--grant` imports any group.
+   */
+  url?: string | undefined
 }
 
 /**
  * Check the key's scopes, import a pasted Grant, and save the session once.
  * A key that holds none of its scopes is `session_expired`, and one the
  * owner approved with fewer scopes is `permission_denied`; neither saves the
- * Grant. The session is read again just before it is saved, so a Grant never
- * restores a key that `logout` or `--fresh` replaced meanwhile. Throws
+ * Grant. The save is one locked read and write of the session as it is then,
+ * so a Grant never restores a key that `logout` or `--fresh` replaced
+ * meanwhile, and two imports never drop each other's Grant. Throws
  * `grant_refused` for a Grant that fails a check.
  */
 async function finishWithGrant(
@@ -241,25 +297,38 @@ async function finishWithGrant(
   const root = getAddress(approved.rootAddress)
   const signer = getAddress(approved.address)
   const scopes = savedScopes(approved)
-  const grants =
-    options.grants ??
-    (await readScopes({ client: app.client, root, signer, scopes }))
+  const grants = {
+    root,
+    ...(options.grants ??
+      (await readScopes({ client: app.client, root, signer, scopes }))),
+  }
   if (grants.granted.length === 0) {
     throw sessionExpired(app, scopes, await heldScopes(app, root, signer))
   }
   if (grants.missing.length > 0) {
-    // Saves the approval and throws permission_denied.
-    return finishLogin(app, approved, { root, ...grants })
+    // Save the approval on the session as it is now, then permission_denied.
+    const latest = updateSession(app, approved.address, (session) =>
+      withApproval(session, grants)
+    )
+    return loginResult(app, latest, grants)
   }
-  const latest = app.config.get(`sessions.${app.network}`)
-  if (latest?.address !== approved.address) throw sessionChanged(app, latest)
-  const { session } = await importGrant({
-    app,
-    session: { ...latest, rootAddress: approved.rootAddress },
-    text,
-    group,
+  const opened = await openPastedGrant({ app, session: approved, text, group })
+  let answered = true
+  const session = updateSession(app, approved.address, (latest) => {
+    const merged = withGrant(latest, opened, app.network, group)
+    answered = merged.answered || latest.grantRequest == null
+    return withApproval(merged.session, grants)
   })
-  return finishLogin(app, session, { root, ...grants })
+  if (options.url !== undefined && !answered) {
+    const held = groupOf(opened.grant.node)
+    const asked = groupOf(session.grantRequest?.node ?? '')
+    throw loginPending(app.network, options.url, {
+      grant: true,
+      approved: true,
+      message: `Saved the pasted Grant for ${held == null ? 'the group key' : `group ${held}`}, but this login asked for ${asked == null ? 'the group key' : `group ${asked}`} and still waits for that Grant.`,
+    })
+  }
+  return loginResult(app, session, grants)
 }
 
 /** Options for {@link awaitGrant}. */
@@ -290,7 +359,8 @@ async function awaitGrant(options: AwaitGrantOptions): Promise<LoginResult> {
   return finishWithGrant(app, {
     approved: session,
     text,
-    group: groupOf(session.grantRequest?.node ?? ''),
+    group: askedGroup(session, text),
+    url,
   })
 }
 
@@ -323,7 +393,8 @@ function noKeyForGrant(network: Network): CliError {
 function sessionConflict(
   app: App,
   session: StoredSession,
-  requested: readonly ScopeId[]
+  requested: readonly ScopeId[],
+  node: string | undefined
 ): CliError {
   const scopes = savedScopes(session)
   const state = session.rootAddress ? 'approved' : 'pending'
@@ -353,7 +424,12 @@ function sessionConflict(
       },
       ...afterUserAgrees(
         `Decide whether to replace the saved ${state} key with a new one the wallet owner approves`,
-        loginCommand({ network: app.network, fresh: true, scopes: requested })
+        loginCommand({
+          network: app.network,
+          fresh: true,
+          scopes: requested,
+          node,
+        })
       ),
     ],
   })
@@ -451,7 +527,7 @@ export default defineHandler(login, async (ctx) => {
 
   if (input.grant !== undefined) {
     if (!saved) throw noKeyForGrant(app.network)
-    const asked = groupOf(saved.grantRequest?.node ?? '')
+    const asked = askedGroup(saved, input.grant)
     // Refuse a Grant for another key, or an expired one, before any wait.
     await precheck(input.grant, saved.privateKey as Hex, app.network, asked)
     if (saved.rootAddress) {
@@ -527,7 +603,7 @@ export default defineHandler(login, async (ctx) => {
           fromBlock: BigInt(current.fromBlock),
         })
         if (state.status === 'pending') {
-          throw sessionConflict(app, current, scopes)
+          throw sessionConflict(app, current, scopes, wanted)
         }
         current = saveApproval(app, current, state)
       }
@@ -545,13 +621,42 @@ export default defineHandler(login, async (ctx) => {
         signer,
         scopes,
       })
-      // An approved key that holds every scope asks the console for a
-      // Grant it lacks, without --fresh: the Grant is for the same key.
-      if (
+      // An approved key asks the console for a Grant it lacks, without
+      // --fresh: the Grant is for the same key. The link carries the key's
+      // saved scopes, and the console issues a Grant only once all of them
+      // are live, so they are what this checks.
+      const keyScopes = savedScopes(current)
+      const keyGrants =
         wanted !== undefined &&
-        grants.missing.length === 0 &&
+        covered &&
+        keyScopes.includes('addPieces') &&
         !holdsGrant(current, wanted)
+          ? input.scopes == null
+            ? grants
+            : await readScopes({
+                client: app.client,
+                root,
+                signer,
+                scopes: keyScopes,
+              })
+          : undefined
+      // --encrypt with --scopes the key's request doesn't cover needs a new
+      // key; while this one holds a scope, the user decides.
+      if (encrypt && !covered && !holdsGrant(current, nodeOf(group))) {
+        const held = await heldScopes(app, root, signer)
+        if (held.length > 0) throw sessionConflict(app, current, scopes, wanted)
+      }
+      // --encrypt on a key approved with fewer scopes is permission_denied;
+      // a request kept from an earlier login is dropped.
+      if (
+        encrypt &&
+        keyGrants !== undefined &&
+        keyGrants.missing.length > 0 &&
+        keyGrants.granted.length > 0
       ) {
+        return ctx.ok(await finishLogin(app, current, { root, ...keyGrants }))
+      }
+      if (wanted !== undefined && keyGrants?.missing.length === 0) {
         const asking: ApprovedSession = {
           ...current,
           rootAddress: current.rootAddress,
@@ -590,7 +695,7 @@ export default defineHandler(login, async (ctx) => {
           scopes: savedScopes(current),
         })
         if (held.granted.length > 0) {
-          throw sessionConflict(app, current, scopes)
+          throw sessionConflict(app, current, scopes, wanted)
         }
       }
       if (input.check) {

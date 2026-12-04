@@ -44,7 +44,9 @@ export const status = defineCommand({
               group: z
                 .string()
                 .optional()
-                .describe('Group it opens; absent for the whole group key'),
+                .describe(
+                  'Group it opens; absent for the whole group key, or for a refused Grant that does not say'
+                ),
               expiresAt: z.string().optional(),
               state: z.enum(['valid', 'expired', 'refused']),
               reason: z
@@ -129,7 +131,12 @@ export const status = defineCommand({
     if (session.encryption) {
       lines.push(`grants (${session.encryption.source}):`)
       for (const grant of session.encryption.grants) {
-        const covers = grant.group ? `group ${grant.group}` : 'group key'
+        // A refused Grant may not say what it opens.
+        const covers = grant.group
+          ? `group ${grant.group}`
+          : grant.state === 'refused'
+            ? 'grant'
+            : 'group key'
         const until = grant.expiresAt ? ` until ${grant.expiresAt}` : ''
         const reason = grant.reason ? ` (${grant.reason})` : ''
         lines.push(`  ${covers}: ${grant.state}${until}${reason}`)
