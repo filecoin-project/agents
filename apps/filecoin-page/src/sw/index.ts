@@ -191,7 +191,7 @@ let served: VerifiedPiece | undefined
 /** Milliseconds the routers get to say whether a CAR's root is listed. */
 const ROOT_LISTED_MS = 5000
 
-/** The answer of {@link rootListed} for the piece that is served, asked once. */
+/** The answer of {@link rootListed} for the piece that is served: one that is on its way, or a yes. */
 let rootAnswer: { root: CID; listed: Promise<boolean> } | undefined
 
 /**
@@ -223,7 +223,12 @@ function rootListed(root: CID): Promise<boolean> {
             () => resolve(false)
           )
         })
-  rootAnswer = { root, listed }
+  const answer = { root, listed }
+  rootAnswer = answer
+  // Only a yes is kept: a router that was slow or down is asked again the next time.
+  void listed.then((yes) => {
+    if (!yes && rootAnswer === answer) rootAnswer = undefined
+  })
   return listed
 }
 

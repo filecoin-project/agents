@@ -684,6 +684,19 @@ scenario('a share link opens an encrypted piece', async (page) => {
       document.querySelector('[data-slot="tree-status"]')?.textContent ===
       '1 item'
   )
+  // The routers list this root, and the unlocked share still offers no way out to it.
+  const reply = await page.evaluate(
+    async () =>
+      (await (await fetch('/_fp/api/providers')).json()) as {
+        rootListed?: boolean
+      }
+  )
+  expect(reply.rootListed).toBe(true)
+  await page.click('[data-trust="encrypted"]')
+  await page.waitForSelector('[data-trust-providers]')
+  await page.waitForTimeout(300)
+  expect(await page.locator('[data-trust-root]').count()).toBe(0)
+  await page.keyboard.press('Escape')
   // Without its link the piece asks for one.
   await page.goto(piece('envelope'))
   await page.waitForSelector('input[name="share-link"]')

@@ -675,9 +675,10 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
                   `${new URL(origin).host}${fallback === true ? ' (public gateway)' : ''}`
               )
             )
-          // A CAR that the routers list also opens under its root, block by block.
+          // A CAR that the routers list also opens under its root, block by block. A share
+          // stays where it is unlocked: the root's origin would ask for the link again.
           const base = parseSiteHost(location.host)?.base
-          if (listed.rootListed === true && base != null)
+          if (!encrypted && listed.rootListed === true && base != null)
             setRootUrl(
               contentUrl(
                 CID.parse(source.cid),
