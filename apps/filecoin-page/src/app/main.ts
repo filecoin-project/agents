@@ -22,7 +22,14 @@ import {
   type Site,
 } from '../shared/address.ts'
 import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
-import { isLegacyPiece, LEGACY_PIECE_MESSAGE } from '../shared/piece.ts'
+import {
+  BAD_PIECE_ADDRESS_MESSAGE,
+  isLegacyPiece,
+  LARGE_PIECE_ADDRESS_MESSAGE,
+  LEGACY_PIECE_MESSAGE,
+  parsePiece,
+  pieceLabel,
+} from '../shared/piece.ts'
 import {
   BROWSE_PREFIX,
   ENVELOPE_NAME,
@@ -377,21 +384,29 @@ async function openApex(): Promise<void> {
     const [, namespace, target = '', path = '/'] = linked
     const rest = `${path}${location.search}${location.hash}`
     const { host, protocol } = location
-    let legacy = false
+    /** What is wrong with a piece address, which the error screen shows. */
+    let refused: [code: string, message: string] | undefined
     try {
       if (namespace === 'ipns')
         location.replace(dnslinkUrl(target, host, protocol, rest))
       else {
         const cid = CID.parse(target)
-        legacy = isLegacyPiece(cid)
+        const piece = parsePiece(cid)
+        if (isLegacyPiece(cid)) refused = ['legacy-piece', LEGACY_PIECE_MESSAGE]
+        else if (piece != null && pieceLabel(cid) == null)
+          refused = ['bad-piece-address', LARGE_PIECE_ADDRESS_MESSAGE]
+        else if (piece == null && namespace === 'piece')
+          refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
         // A PieceCID goes to the piece's own origin, under either path.
-        if (!legacy) location.replace(originUrl(cid, host, protocol, rest))
+        else location.replace(originUrl(cid, host, protocol, rest))
       }
-      if (!legacy) return
+      if (refused == null) return
     } catch {
-      // A path that names nothing valid falls through to the home page.
+      // A path that names nothing valid falls through to the home page, except under `/piece/`.
+      if (namespace === 'piece')
+        refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
     }
-    if (legacy) throw new AppError('legacy-piece', LEGACY_PIECE_MESSAGE)
+    if (refused != null) throw new AppError(...refused)
   }
   void ensureServiceWorker().catch(() => undefined)
   const { showHome } = await import('./home.tsx')

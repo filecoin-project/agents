@@ -683,11 +683,21 @@ scenario('the apex and the address box open pieces', async (page) => {
   await page.goto(`${apex}/piece/${cid}`)
   await showsCode(page, 'A raw piece')
   expect(page.url()).toBe(piece('file'))
-  // A legacy PieceCID v1 is refused with the reason, by the Worker and by the address box.
+  // A legacy PieceCID v1 is refused with the reason: as text for a client that is no tab,
+  // as the app's error screen in a tab, and in the address box.
   const v1 = 'baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
-  const refused = await page.request.get(`${apex}/piece/${v1}`)
+  const refused = await page.request.get(`${apex}/piece/${v1}`, {
+    headers: { accept: '*/*' },
+  })
   expect(refused.status()).toBe(400)
   expect(await refused.text()).toContain('legacy PieceCID v1')
+  const shown = await page.goto(`${apex}/piece/${v1}`)
+  expect(shown?.status()).toBe(400)
+  await page.getByText('PieceCID v1 not supported').waitFor()
+  await page.getByText('Use the PieceCID v2').waitFor()
+  // So is an address under `/piece/` that names no PieceCID.
+  await page.goto(`${apex}/piece/bafkzcibca`)
+  await page.getByText('Not a PieceCID v2').waitFor()
   await page.goto(`${apex}/`)
   await page.fill('input[name="address"]', v1)
   await page.click('button[type="submit"]')

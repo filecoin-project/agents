@@ -61,6 +61,7 @@ const COPY: Record<string, [title: string, next: string]> = {
     'A piece is kept in the browser while it is checked, and this one does not fit in the space the browser allows. The provider can send it directly, and nothing checks those bytes.',
   ],
   'legacy-piece': ['PieceCID v1 not supported', ''],
+  'bad-piece-address': ['Not a PieceCID v2', ''],
 }
 
 /**

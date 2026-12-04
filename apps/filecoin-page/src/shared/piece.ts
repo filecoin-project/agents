@@ -107,6 +107,14 @@ export function isLegacyPiece(cid: CID): boolean {
 export const LEGACY_PIECE_MESSAGE =
   'This is a legacy PieceCID v1. It does not carry the size of the data, so the bytes cannot be checked exactly. Use the PieceCID v2, which starts with bafkzcib.'
 
+/** What the gateway says about a `/piece/` address that names no PieceCID v2. */
+export const BAD_PIECE_ADDRESS_MESSAGE =
+  'This address names no PieceCID v2. A PieceCID v2 starts with bafkzcib.'
+
+/** What the gateway says about a piece that is too large for an address of its own. */
+export const LARGE_PIECE_ADDRESS_MESSAGE =
+  'This piece is too large for a subdomain, so the gateway has no address for it.'
+
 /**
  * The DNS label of a piece: `p` and the multihash digest in base36. A
  * PieceCID v2 is 64 characters or more in any base, one too many for a

@@ -37,7 +37,9 @@ import {
 } from '../src/shared/address.ts'
 import { APEX_HOST, ROUTERS } from '../src/shared/config.ts'
 import {
+  BAD_PIECE_ADDRESS_MESSAGE,
   isLegacyPiece,
+  LARGE_PIECE_ADDRESS_MESSAGE,
   LEGACY_PIECE_MESSAGE,
   parsePiece,
   pieceLabel,
@@ -106,6 +108,8 @@ export default {
     if (request.headers.get('service-worker') === 'script')
       return text('A stored site cannot register a service worker here', 404)
     const site = parseSiteHost(url.host)
+    /** What is wrong with a piece address. A tab gets the shell, which shows it as the app's error screen. */
+    let refused: string | undefined
     if (site == null) {
       // A plain label under the apex, such as `www`, is no site. Its links would name
       // `{cid}.www.filecoin.page`, two levels down, which the certificate does not cover.
@@ -139,28 +143,34 @@ export default {
       const match = /^\/(ipfs|piece)\/([^/]+)(\/.*)?$/.exec(url.pathname)
       if (match != null) {
         const cid = parseCid(match[2] ?? '')
-        if (cid == null) return text('The path names no valid CID', 400)
         const rest = `${match[3] ?? '/'}${url.search}`
-        if (isLegacyPiece(cid)) return text(LEGACY_PIECE_MESSAGE, 400)
-        if (parsePiece(cid) != null) {
-          if (pieceLabel(cid) == null)
-            return text('The piece is too large for a subdomain', 400)
+        if (cid == null) {
+          if (match[1] !== 'piece')
+            return text('The path names no valid CID', 400)
+          refused = BAD_PIECE_ADDRESS_MESSAGE
+        } else if (isLegacyPiece(cid)) refused = LEGACY_PIECE_MESSAGE
+        else if (parsePiece(cid) != null) {
+          if (pieceLabel(cid) != null)
+            return Response.redirect(
+              pieceUrl(cid, url.host, url.protocol, rest),
+              301
+            )
+          refused = LARGE_PIECE_ADDRESS_MESSAGE
+        } else if (match[1] === 'piece') refused = BAD_PIECE_ADDRESS_MESSAGE
+        else {
+          if (cidLabel(cid) == null)
+            return text(
+              'The CID is too long for a subdomain (63 characters)',
+              400
+            )
           return Response.redirect(
-            pieceUrl(cid, url.host, url.protocol, rest),
+            contentUrl(cid, url.host, url.protocol, rest),
             301
           )
         }
-        if (match[1] === 'piece')
-          return text('The path names no PieceCID v2', 400)
-        if (cidLabel(cid) == null)
-          return text(
-            'The CID is too long for a subdomain (63 characters)',
-            400
-          )
-        return Response.redirect(
-          contentUrl(cid, url.host, url.protocol, rest),
-          301
-        )
+        // Only a tab can show the app's error screen. Any other client gets the reason as text.
+        if (!(request.headers.get('accept') ?? '').includes('text/html'))
+          return text(refused, 400)
       }
     }
     if (request.method !== 'GET' && request.method !== 'HEAD')
@@ -188,8 +198,14 @@ export default {
         )
     if (request.method === 'HEAD') {
       await shell.body?.cancel()
-      return new Response(null, { headers })
+      return new Response(null, {
+        status: refused == null ? 200 : 400,
+        headers,
+      })
     }
-    return new Response(shell.body, { headers })
+    return new Response(shell.body, {
+      status: refused == null ? 200 : 400,
+      headers,
+    })
   },
 } satisfies ExportedHandler<Env>
