@@ -46,3 +46,28 @@ jobs:
 
       - name: Run checks
         run: pnpm check
+
+      # filecoin-page also has tests that need a browser. Each Playwright
+      # version downloads its own Chromium build, so the version is the cache key.
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./apps/filecoin-page/package.json').devDependencies.playwright")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.chromium.outputs.cache-hit != 'true'
+        run: pnpm --filter filecoin-page exec playwright install --with-deps chromium
+
+      # The cache holds the browser, not the system libraries it needs.
+      - name: Install Chromium's system libraries
+        if: steps.chromium.outputs.cache-hit == 'true'
+        run: pnpm --filter filecoin-page exec playwright install-deps chromium
+
+      - name: Run the browser and end-to-end tests
+        run: pnpm test:browser

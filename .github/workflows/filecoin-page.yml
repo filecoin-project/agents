@@ -1,0 +1,82 @@
+name: filecoin-page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/filecoin-page/**
+      # The app bundles the encryption package.
+      - packages/encryption/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - turbo.json
+      - .github/workflows/filecoin-page.yml
+
+permissions:
+  contents: read
+
+# Cloudflare credentials are set only on the step that calls wrangler, so
+# dependency install scripts never see them.
+env:
+  WRANGLER_SEND_METRICS: "false"
+  PRODUCTION_URL: https://filecoin.page
+
+jobs:
+  # There is no preview job. The app serves one origin per root CID, and a
+  # preview URL on workers.dev has no wildcard subdomains.
+  deploy:
+    name: Deploy production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: fil-page-production
+      url: ${{ env.PRODUCTION_URL }}
+    concurrency:
+      group: fil-page-production
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm, Node.js, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          require-lockfile: true
+
+      # Restore the newest Turborepo cache from main, which CI saves on every push.
+      - name: Cache Turborepo
+        uses: actions/cache@v6
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ github.workflow }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-
+
+      # The filecoin.page zone is in another Cloudflare account than the other
+      # apps. Its token and account id have names of their own, so a missing
+      # secret fails this step and never falls back to the other account.
+      - name: Check and deploy
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Set FILECOIN_PAGE_CLOUDFLARE_API_TOKEN and FILECOIN_PAGE_CLOUDFLARE_ACCOUNT_ID in the fil-page-production environment."
+            exit 1
+          fi
+          pnpm turbo run deploy --filter=filecoin-page
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.FILECOIN_PAGE_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.FILECOIN_PAGE_CLOUDFLARE_ACCOUNT_ID }}
+
+      # The Worker answers the apex with the shell, which loads the app's script.
+      - name: Probe production
+        run: |
+          for attempt in $(seq 1 12); do
+            if curl --fail --show-error --silent "$PRODUCTION_URL/" \
+              | grep -q '/_fp/assets/'; then
+              exit 0
+            fi
+            echo "attempt $attempt failed, retrying in 15s"
+            sleep 15
+          done
+          exit 1
