@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, expect, it } from 'vitest'
 import { RetrievalError } from '../src/ipfs/errors.ts'
 import { Gateway, type OpenFile, type Stat } from '../src/ipfs/gateway.ts'
 import { type ByteStore, Network } from '../src/ipfs/network.ts'
@@ -49,10 +48,10 @@ function setup(
 }
 
 const opened = (value: unknown): OpenFile => {
-  assert.ok(
+  expect(
     value != null && typeof value === 'object' && 'body' in value,
     'expected a file'
-  )
+  ).toBeTruthy()
   return value as OpenFile
 }
 
@@ -60,8 +59,8 @@ const code = async (run: Promise<unknown>): Promise<string> => {
   try {
     await run
   } catch (error) {
-    assert.ok(error instanceof RetrievalError, String(error))
-    return error.code
+    expect(error, String(error)).toBeInstanceOf(RetrievalError)
+    return (error as RetrievalError).code
   }
   return 'no error'
 }
@@ -74,11 +73,11 @@ describe('gateway', async () => {
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
-    assert.equal(file.stat.size, big.length)
-    assert.deepEqual(await collect(file.body), big)
+    expect(file.stat.size).toBe(big.length)
+    expect(await collect(file.body)).toStrictEqual(big)
     const requests = web.log.filter((entry) => entry.kind !== 'routing')
-    assert.equal(requests.length, 1, JSON.stringify(web.log, null, 1))
-    assert.equal(requests[0]?.kind, 'car')
+    expect(requests.length, JSON.stringify(web.log, null, 1)).toBe(1)
+    expect(requests[0]?.kind).toBe('car')
   })
 
   it('serves a byte range, and asks the provider for only that range', async () => {
@@ -88,10 +87,10 @@ describe('gateway', async () => {
         range: { first: 30_000, last: 30_999 },
       })
     )
-    assert.deepEqual([file.start, file.end], [30_000, 31_000])
-    assert.deepEqual(await collect(file.body), big.subarray(30_000, 31_000))
+    expect([file.start, file.end]).toStrictEqual([30_000, 31_000])
+    expect(await collect(file.body)).toStrictEqual(big.subarray(30_000, 31_000))
     const car = web.log.find((entry) => entry.kind === 'car')
-    assert.match(car?.url ?? '', /entity-bytes=30000:30999/)
+    expect(car?.url ?? '').toMatch(/entity-bytes=30000:30999/)
   })
 
   it('serves a suffix range and an open-ended range', async () => {
@@ -100,68 +99,61 @@ describe('gateway', async () => {
     const suffix = opened(
       await gateway.open(dag.root, path, { range: { suffix: 100 } })
     )
-    assert.deepEqual(await collect(suffix.body), big.subarray(big.length - 100))
+    expect(await collect(suffix.body)).toStrictEqual(
+      big.subarray(big.length - 100)
+    )
     const open = opened(
       await gateway.open(dag.root, path, {
         range: { first: 49_000, last: undefined },
       })
     )
-    assert.deepEqual(await collect(open.body), big.subarray(49_000))
-    assert.equal(
+    expect(await collect(open.body)).toStrictEqual(big.subarray(49_000))
+    expect(
       await code(
         gateway.open(dag.root, path, {
           range: { first: 60_000, last: undefined },
         })
-      ),
-      'bad-range'
-    )
+      )
+    ).toBe('bad-range')
   })
 
   it('opens index.html for a directory, and describes one without index', async () => {
     const { gateway } = setup(dag)
     const page = opened(await gateway.open(dag.root, [], { index: true }))
-    assert.equal(page.stat.type, 'text/html')
-    assert.equal(
-      new TextDecoder().decode(await collect(page.body)),
+    expect(page.stat.type).toBe('text/html')
+    expect(new TextDecoder().decode(await collect(page.body))).toBe(
       files['index.html']
     )
     const docs = await gateway.open(dag.root, ['docs'], { index: true })
-    assert.equal('body' in docs, false)
-    assert.equal((docs as Stat).kind, 'directory')
-    assert.deepEqual(await gateway.stat(dag.root, ['docs']), {
+    expect('body' in docs).toBe(false)
+    expect((docs as Stat).kind).toBe('directory')
+    expect(await gateway.stat(dag.root, ['docs'])).toStrictEqual({
       cid: (await gateway.stat(dag.root, ['docs'])).cid,
       kind: 'directory',
       size: 0,
       index: false,
     })
-    assert.equal((await gateway.stat(dag.root, [])).index, true)
+    expect((await gateway.stat(dag.root, [])).index).toBe(true)
   })
 
   it('finds the type from the name, then from the bytes', async () => {
     const { gateway } = setup(dag)
-    assert.equal(
-      (await gateway.stat(dag.root, ['photo.png'])).type,
-      'image/png'
-    )
-    assert.equal(
-      (await gateway.stat(dag.root, ['docs', 'readme.md'])).type,
+    expect((await gateway.stat(dag.root, ['photo.png'])).type).toBe('image/png')
+    expect((await gateway.stat(dag.root, ['docs', 'readme.md'])).type).toBe(
       'text/markdown'
     )
-    assert.equal(
-      (await gateway.stat(dag.root, ['noextension'])).type,
+    expect((await gateway.stat(dag.root, ['noextension'])).type).toBe(
       'text/plain'
     )
   })
 
   it('reports a missing path as not-found', async () => {
     const { gateway } = setup(dag)
-    assert.equal(await code(gateway.stat(dag.root, ['nope'])), 'not-found')
-    assert.equal(
-      await code(gateway.stat(dag.root, ['index.html', 'under-a-file'])),
-      'not-found'
-    )
-    assert.equal(
-      await code(gateway.open(dag.root, ['docs', 'nope.txt'])),
+    expect(await code(gateway.stat(dag.root, ['nope']))).toBe('not-found')
+    expect(
+      await code(gateway.stat(dag.root, ['index.html', 'under-a-file']))
+    ).toBe('not-found')
+    expect(await code(gateway.open(dag.root, ['docs', 'nope.txt']))).toBe(
       'not-found'
     )
   })
@@ -170,18 +162,17 @@ describe('gateway', async () => {
     const { gateway } = setup(dag)
     const all = []
     for await (const batch of gateway.tree(dag.root, [])) all.push(...batch)
-    assert.deepEqual(
-      all.map((entry) => `${entry.kind} ${entry.path} ${entry.size}`).sort(),
-      [
-        'directory docs 0',
-        'directory docs/deep 0',
-        `file docs/deep/data.bin ${big.length}`,
-        'file docs/readme.md 10',
-        'file index.html 34',
-        'file noextension 26',
-        'file photo.png 11',
-      ]
-    )
+    expect(
+      all.map((entry) => `${entry.kind} ${entry.path} ${entry.size}`).sort()
+    ).toStrictEqual([
+      'directory docs 0',
+      'directory docs/deep 0',
+      `file docs/deep/data.bin ${big.length}`,
+      'file docs/readme.md 10',
+      'file index.html 34',
+      'file noextension 26',
+      'file photo.png 11',
+    ])
   })
 
   it('falls back to single blocks, with read-ahead, on a provider without CAR', async () => {
@@ -189,9 +180,13 @@ describe('gateway', async () => {
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
-    assert.deepEqual(await collect(file.body), big)
-    assert.ok(web.log.filter((entry) => entry.kind === 'raw').length > 50)
-    assert.ok(web.log.filter((entry) => entry.kind === 'car').length <= 3)
+    expect(await collect(file.body)).toStrictEqual(big)
+    expect(
+      web.log.filter((entry) => entry.kind === 'raw').length > 50
+    ).toBeTruthy()
+    expect(
+      web.log.filter((entry) => entry.kind === 'car').length <= 3
+    ).toBeTruthy()
   })
 
   it('stops asking for CARs once a provider refuses one and serves a block', async () => {
@@ -200,13 +195,12 @@ describe('gateway', async () => {
       opened(await gateway.open(dag.root, ['index.html']))
       const cars = (): number =>
         web.log.filter((entry) => entry.kind === 'car').length
-      assert.equal(cars(), 1)
+      expect(cars()).toBe(1)
       const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
-      assert.equal(
-        new TextDecoder().decode(await collect(file.body)),
+      expect(new TextDecoder().decode(await collect(file.body))).toBe(
         '# Read me\n'
       )
-      assert.equal(cars(), 1)
+      expect(cars()).toBe(1)
     }
   })
 
@@ -219,8 +213,10 @@ describe('gateway', async () => {
       const file = opened(
         await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
       )
-      assert.deepEqual(await collect(file.body), big, JSON.stringify(bad))
-      assert.ok(web.log.some((entry) => entry.origin === 'https://good.test'))
+      expect(await collect(file.body), JSON.stringify(bad)).toStrictEqual(big)
+      expect(
+        web.log.some((entry) => entry.origin === 'https://good.test')
+      ).toBeTruthy()
     }
   })
 
@@ -228,20 +224,19 @@ describe('gateway', async () => {
     const { gateway } = setup(dag, {
       'https://slow.test': { down: true, delay: 1700 },
     })
-    assert.equal(await code(gateway.stat(dag.root, [])), 'unavailable')
+    expect(await code(gateway.stat(dag.root, []))).toBe('unavailable')
   })
 
   it('never returns a damaged block', async () => {
     const { gateway } = setup(dag, { 'https://bad.test': { corrupt: true } })
-    assert.equal(
-      await code(gateway.stat(dag.root, ['photo.png'])),
+    expect(await code(gateway.stat(dag.root, ['photo.png']))).toBe(
       'unavailable'
     )
   })
 
   it('reports no-providers when the router lists none', async () => {
     const { gateway } = setup(dag, {})
-    assert.equal(await code(gateway.stat(dag.root, [])), 'no-providers')
+    expect(await code(gateway.stat(dag.root, []))).toBe('no-providers')
   })
 
   it('uses a fallback gateway after the listed providers, and never ahead of them', async () => {
@@ -269,19 +264,21 @@ describe('gateway', async () => {
         .map((entry) => entry.origin)
     }
     // No listed provider: the fallback serves.
-    assert.deepEqual([...new Set(await run({}))], [fallback])
+    expect([...new Set(await run({}))]).toStrictEqual([fallback])
     // A listed provider that fails: the fallback serves after it.
     const afterDown = await run({ 'https://sp1.test': { down: true } })
-    assert.equal(afterDown[0], 'https://sp1.test')
-    assert.ok(afterDown.includes(fallback))
+    expect(afterDown[0]).toBe('https://sp1.test')
+    expect(afterDown.includes(fallback)).toBeTruthy()
     // A listed provider that works: the fallback is never asked.
-    assert.ok(!(await run({ 'https://sp1.test': {} })).includes(fallback))
+    expect(
+      !(await run({ 'https://sp1.test': {} })).includes(fallback)
+    ).toBeTruthy()
     // A listed provider that serves only blocks: the fallback is not asked for the CARs it refuses.
-    assert.ok(
+    expect(
       !(await run({ 'https://sp1.test': { carBlocked: true } })).includes(
         fallback
       )
-    )
+    ).toBeTruthy()
   })
 
   it('resumes a cut stream from the byte it stopped at', async () => {
@@ -291,10 +288,10 @@ describe('gateway', async () => {
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
-    assert.deepEqual(await collect(file.body), big)
+    expect(await collect(file.body)).toStrictEqual(big)
     const cars = web.log.filter((entry) => entry.kind === 'car')
-    assert.ok(cars.length > 1)
-    assert.match(cars[1]?.url ?? '', /entity-bytes=[1-9]\d*:/)
+    expect(cars.length > 1).toBeTruthy()
+    expect(cars[1]?.url ?? '').toMatch(/entity-bytes=[1-9]\d*:/)
   })
 
   it('answers a second request from the store, without the network', async () => {
@@ -308,14 +305,12 @@ describe('gateway', async () => {
     const file = opened(
       await second.gateway.open(dag.root, ['docs', 'readme.md'])
     )
-    assert.equal(
-      new TextDecoder().decode(await collect(file.body)),
+    expect(new TextDecoder().decode(await collect(file.body))).toBe(
       files['docs/readme.md']
     )
-    assert.equal(
-      second.web.log.filter((entry) => entry.kind !== 'routing').length,
-      0
-    )
+    expect(
+      second.web.log.filter((entry) => entry.kind !== 'routing').length
+    ).toBe(0)
   })
 
   it('reads HAMT directories and CIDv0 DAGs with dag-pb leaves', async () => {
@@ -326,29 +321,24 @@ describe('gateway', async () => {
     const file = opened(
       await a.gateway.open(hamt.root, ['dir', 'file-217.txt'])
     )
-    assert.equal(new TextDecoder().decode(await collect(file.body)), 'file 217')
-    assert.equal(
-      a.web.log.filter((entry) => entry.kind !== 'routing').length,
-      1
-    )
-    assert.equal(
-      await code(a.gateway.stat(hamt.root, ['dir', 'file-999.txt'])),
+    expect(new TextDecoder().decode(await collect(file.body))).toBe('file 217')
+    expect(a.web.log.filter((entry) => entry.kind !== 'routing').length).toBe(1)
+    expect(await code(a.gateway.stat(hamt.root, ['dir', 'file-999.txt']))).toBe(
       'not-found'
     )
     const listed = []
     for await (const batch of a.gateway.tree(hamt.root, ['dir']))
       listed.push(...batch)
-    assert.equal(listed.length, 300)
+    expect(listed.length).toBe(300)
 
     const legacy = await buildDag({ 'a/b.bin': big }, { legacy: true })
-    assert.equal(legacy.root.version, 0)
+    expect(legacy.root.version).toBe(0)
     const b = setup(legacy)
-    assert.deepEqual(
+    expect(
       await collect(
         opened(await b.gateway.open(legacy.root, ['a', 'b.bin'])).body
-      ),
-      big
-    )
+      )
+    ).toStrictEqual(big)
   })
 
   it('stops the download when the body is cancelled', async () => {
@@ -364,11 +354,11 @@ describe('gateway', async () => {
 
 describe('parseRange', () => {
   it('reads the three forms and ignores the rest', () => {
-    assert.deepEqual(parseRange('bytes=0-99'), { first: 0, last: 99 })
-    assert.deepEqual(parseRange('bytes=5-'), { first: 5, last: undefined })
-    assert.deepEqual(parseRange('bytes=-20'), { suffix: 20 })
-    assert.equal(parseRange('bytes=0-1,5-6'), undefined)
-    assert.equal(parseRange('bytes=9-2'), undefined)
-    assert.equal(parseRange(null), undefined)
+    expect(parseRange('bytes=0-99')).toStrictEqual({ first: 0, last: 99 })
+    expect(parseRange('bytes=5-')).toStrictEqual({ first: 5, last: undefined })
+    expect(parseRange('bytes=-20')).toStrictEqual({ suffix: 20 })
+    expect(parseRange('bytes=0-1,5-6')).toBe(undefined)
+    expect(parseRange('bytes=9-2')).toBe(undefined)
+    expect(parseRange(null)).toBe(undefined)
   })
 })

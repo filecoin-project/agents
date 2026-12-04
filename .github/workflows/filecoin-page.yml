@@ -1,0 +1,77 @@
+name: filecoin-page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/filecoin-page/**
+      # The app decrypts share links with the encryption package.
+      - packages/encryption/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - turbo.json
+      - .github/workflows/filecoin-page.yml
+  pull_request:
+    paths:
+      - apps/filecoin-page/**
+      # The app decrypts share links with the encryption package.
+      - packages/encryption/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - turbo.json
+      - .github/workflows/filecoin-page.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: filecoin-page-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  browser:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm, Node.js, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          require-lockfile: true
+
+      - name: Build the packages the app uses
+        run: pnpm exec turbo run build --filter=filecoin-page^...
+
+      # The unit tests run in the CI workflow. These two need a browser.
+      # Each Playwright version downloads its own Chromium build, so the
+      # version is the cache key.
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./apps/filecoin-page/package.json').devDependencies.playwright")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        if: steps.chromium.outputs.cache-hit != 'true'
+        run: pnpm --filter filecoin-page exec playwright install --with-deps chromium
+
+      # The cache holds the browser, not the system libraries it needs.
+      - name: Install Chromium's system libraries
+        if: steps.chromium.outputs.cache-hit == 'true'
+        run: pnpm --filter filecoin-page exec playwright install-deps chromium
+
+      - name: Run the unit and component tests in Chromium
+        run: pnpm --filter filecoin-page test:browser
+
+      - name: Run the end-to-end tests
+        run: pnpm --filter filecoin-page test:e2e
