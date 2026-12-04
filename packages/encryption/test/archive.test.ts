@@ -123,6 +123,49 @@ describe('openArchive', () => {
     archive.close()
   })
 
+  test('reads a byte range of one file, and decrypts only the leaves it overlaps', async () => {
+    const { bytes } = await seal(TREE)
+    const { source, counter } = rangeSource(bytes)
+    const archive = await openArchive(source, ownerKeyResolver(OWNER))
+    const path = `${SECRET}/big.bin`
+    const before = counter.served
+    const read = (offset?: number, length?: number) =>
+      collect(archive.open(path, { offset, length }))
+    // Inside one leaf, across a leaf edge, and to the end of the file.
+    for (const [offset, length] of [
+      [5, 100],
+      [1024 * 1024 - 7, 4000],
+      [BIG.length - 10, 500],
+    ] as const) {
+      assert.ok(
+        sameBytes(
+          await read(offset, length),
+          BIG.subarray(offset, offset + length)
+        ),
+        `${offset}+${length}`
+      )
+    }
+    // An empty range inside the file reads nothing from the source.
+    const idle = counter.served
+    assert.equal((await read(1, 0)).length, 0)
+    assert.equal(counter.served, idle)
+    assert.ok(
+      counter.served - before < BIG.length / 2,
+      `served ${counter.served - before} of ${BIG.length}`
+    )
+    assert.ok(sameBytes(await read(3_000_000), BIG.subarray(3_000_000)))
+    assert.ok(sameBytes(await read(undefined, 9), BIG.subarray(0, 9)))
+    assert.equal((await read(BIG.length + 5, 10)).length, 0)
+    assert.equal((await read(100, 0)).length, 0)
+    assert.equal(
+      text(await collect(archive.open(`${SECRET}/a.txt`, { offset: 2 }))),
+      'pha'
+    )
+    assert.throws(() => archive.open(path, { offset: -1 }), RangeError)
+    assert.throws(() => archive.open(path, { length: 1.5 }), RangeError)
+    archive.close()
+  })
+
   test('lists a folder of empty folders, which has no leaf', async () => {
     const { bytes, plan } = await seal({ d: null, 'd/e': null })
     assert.equal(plan.layout.leaves.length, 0)
