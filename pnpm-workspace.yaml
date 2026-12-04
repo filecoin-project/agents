@@ -37,3 +37,4 @@ minimumReleaseAgeExclude:
   - "@hugomrdias/commp-wasm@0.1.4"
   - "@filoz/keysmith@0.2.1"
   - filecoin-encryption-envelope@0.1.2
+  - "@pierre/trees@1.1.0"

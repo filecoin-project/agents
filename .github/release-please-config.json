@@ -33,6 +33,7 @@
       ]
     },
     "apps/filecoin-app": { "component": "filecoin-app" },
+    "apps/filecoin-page": { "component": "filecoin-page" },
     "plugins/filecoin": {
       "component": "filecoin-plugin",
       "release-type": "simple",
