@@ -29,6 +29,7 @@ Don't guess flags or fields. The installed CLI describes itself:
 
 - You may run `by: "agent"` steps. Relay `by: "user"` steps and stop. If a user step asks for a decision, run the agent step after it only if the user agrees.
 - Never ask for or pass a private key. To log in, run the login commands from `next` as given. Relay the approval link, then run `--check` once after the user approves.
+- A login step with `--grant <fgr1_…>` needs the Grant the console shows the user after they approve. Ask the user to paste it, and run the step with their text in place of `<fgr1_…>`. A Grant opens only with this machine's session key, so it is safe to pass.
 - `filecoin logout` leaves the key valid on chain. Relay the revoke link.
 - `filecoin delete <target>` takes a ref, a PieceCID, a root CID, or a `<dataSetId>/<pieceId>` from `ls`. A CID removes every copy the wallet pays for, including other tools' copies. Run it with `--dry-run` first and show the user the copies. On `confirmation_required`, rerun with `--yes` only after the user agrees.
 - Never repeat a failed or interrupted `put` or `delete`: that starts a new paid operation. Run the `filecoin operations resume <id>` command from `next` instead. Errors with a filecoin CLI code also carry the ID in `error.details.operationId`. Find lost operation IDs with `filecoin operations ls --incomplete`.
