@@ -516,38 +516,6 @@ function Crumbs(props: {
 }
 
 /**
- * The piece the content was read from: its PieceCID, its size, and the
- * provider it came from. The toolbar's download saves the piece.
- */
-function PieceInfo(props: { piece: PieceOrigin }) {
-  const { piece } = props
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-label={`Piece ${piece.cid}`}
-            className="max-sm:hidden"
-            data-piece-info
-            size="sm"
-            variant="ghost"
-          />
-        }
-      >
-        <Package data-icon="inline-start" />
-        {/* The header's title is the PieceCID and the toolbar has the size, so this names the provider. */}
-        <span className="text-xs">{new URL(piece.provider).host}</span>
-      </TooltipTrigger>
-      <TooltipContent align="end" className="max-w-xs" side="bottom">
-        Piece <span className="font-mono break-all">{piece.cid}</span>
-        <br />
-        {formatBytes(piece.size)}, from this storage provider.
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
-/**
  * A link that saves the checked piece of this origin, as the CAR it is. A
  * folder has no file to save, so the piece is its one download.
  */
@@ -640,7 +608,7 @@ function Downloads(props: {
 }
 
 /** Why the content can be trusted: checked against its CID or its PieceCID, or decrypted here. */
-function Trust(props: { encrypted: boolean; piece?: boolean }) {
+function Trust(props: { encrypted: boolean; piece?: PieceOrigin | undefined }) {
   const Icon = props.encrypted ? LockKeyhole : ShieldCheck
   return (
     <Tooltip>
@@ -648,6 +616,7 @@ function Trust(props: { encrypted: boolean; piece?: boolean }) {
         render={
           <Badge
             className="shrink-0 cursor-default"
+            data-piece-provider={props.piece?.provider}
             data-trust={props.encrypted ? 'encrypted' : 'verified'}
             tabIndex={0}
             variant="outline"
@@ -660,9 +629,9 @@ function Trust(props: { encrypted: boolean; piece?: boolean }) {
       <TooltipContent align="end" side="bottom">
         {props.encrypted
           ? 'Decrypted in this browser. The key never leaves this page.'
-          : props.piece === true
-            ? 'The whole piece was checked against its PieceCID in this browser.'
-            : 'Every block was checked against its CID in this browser.'}
+          : props.piece == null
+            ? 'Every block was checked against its CID in this browser.'
+            : `The whole piece, ${formatBytes(props.piece.size)} from ${new URL(props.piece.provider).host}, was checked against its PieceCID in this browser.`}
       </TooltipContent>
     </Tooltip>
   )
@@ -831,8 +800,7 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
         </a>
         <Crumbs onOpen={open} path={path} source={source} wide={wide} />
         <span className="flex-1" />
-        {source.piece != null && <PieceInfo piece={source.piece} />}
-        <Trust encrypted={source.encrypted} piece={source.piece != null} />
+        <Trust encrypted={source.encrypted} piece={source.piece} />
       </header>
       <div className="flex min-h-0">
         {hasTree && wide && (
