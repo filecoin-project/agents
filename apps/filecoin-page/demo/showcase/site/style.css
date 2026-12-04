@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light dark;
+  font: 17px/1.6 system-ui, sans-serif;
+}
+body {
+  display: grid;
+  min-height: 100vh;
+  margin: 0;
+  place-items: center;
+  background: light-dark(#f4f8ff, #0b1220);
+  color: light-dark(#0b1220, #e8f0ff);
+}
+main {
+  max-width: 34rem;
+  padding: 2rem;
+}
+h1 {
+  margin: 1rem 0 0.5rem;
+  font-size: 2rem;
+  letter-spacing: -0.03em;
+}
+button {
+  padding: 0.6rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: #0090ff;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

@@ -72,7 +72,7 @@ const site = await buildDag({
 
 const folder = await buildDag({
   'README.md':
-    '# Fixture folder\n\nSome **bold** text.\n\n```ts\nconst answer: number = 42\n```\n\n![pic](img/pic.svg)\n',
+    '# Fixture folder\n\nSome **bold** text.\n\n```ts\nconst answer: number = 42\n```\n\n![pic](img/pic.svg)\n\nMath: $e^{i\\pi} + 1 = 0$\n\n```mermaid\nflowchart LR\n  A[Browser] --> B[Provider]\n```\n',
   'src/main.ts':
     'export function greet(name: string): string {\n  return `hello ${name}`\n}\n',
   'img/pic.svg': SVG,
@@ -361,6 +361,13 @@ await scenario(
       ) as HTMLImageElement | null
       return image != null && image.naturalWidth === 400
     })
+    // Math and a Mermaid diagram are drawn as SVG.
+    await page.waitForSelector(
+      '.prose [data-markdown="math"] svg, .prose math, .prose svg'
+    )
+    await page.waitForFunction(
+      () => document.querySelectorAll('.prose svg').length >= 2
+    )
     await shot(page, 'readme')
     // Code.
     await page.goto(url(folder.root.toString(), '/src/main.ts'))

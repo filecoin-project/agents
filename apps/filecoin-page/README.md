@@ -32,6 +32,7 @@ Built with:
 | `vite.sw.config.ts` | The service worker, built as one file at `/_fp/sw.js`                                                                                     |
 | `test`              | Node test runner tests, with a fake router and gateway in `helpers/fixture.ts`                                                            |
 | `e2e`               | Browser tests in Chromium with Playwright                                                                                                 |
+| `demo/showcase`     | A folder with one file for every viewer, to store on Filecoin and open on filecoin.page                                                   |
 
 ## Development
 
