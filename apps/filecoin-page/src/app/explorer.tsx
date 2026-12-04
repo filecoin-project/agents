@@ -535,13 +535,13 @@ function PieceInfo(props: { piece: PieceOrigin }) {
         }
       >
         <Package data-icon="inline-start" />
-        {/* The header's title is the PieceCID, so this says what the title does not. */}
-        <span className="text-xs">
-          {formatBytes(piece.size)} from {new URL(piece.provider).host}
-        </span>
+        {/* The header's title is the PieceCID and the toolbar has the size, so this names the provider. */}
+        <span className="text-xs">{new URL(piece.provider).host}</span>
       </TooltipTrigger>
       <TooltipContent align="end" className="max-w-xs" side="bottom">
         Piece <span className="font-mono break-all">{piece.cid}</span>
+        <br />
+        {formatBytes(piece.size)}, from this storage provider.
       </TooltipContent>
     </Tooltip>
   )
