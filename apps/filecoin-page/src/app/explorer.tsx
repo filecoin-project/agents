@@ -7,7 +7,10 @@
  */
 
 import {
+  ChevronDown,
+  Download,
   ExternalLink,
+  File as FileIcon,
   FolderOpen,
   LockKeyhole,
   Package,
@@ -39,6 +42,13 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Empty,
   EmptyContent,
@@ -307,12 +317,16 @@ function FilePane(props: { source: Source; opened: Opened }) {
             <TooltipContent>Open as a web page</TooltipContent>
           </Tooltip>
         )}
-        <DownloadButton
-          compact
+        <Downloads
           name={path.at(-1) ?? source.cid}
-          size="sm"
+          piece={
+            // A piece that is one file is the file, so there is one thing to save.
+            source.piece != null && source.piece.cid !== stat.cid
+              ? source.piece
+              : undefined
+          }
+          size={stat.size}
           url={url}
-          variant="outline"
         />
       </Toolbar>
       <ViewFrame
@@ -352,6 +366,7 @@ function DirectoryPane(props: {
         meta={[stat.index === true ? 'Folder with a web page' : 'Folder']}
         name={name}
       >
+        {source.piece != null && <PieceDownload piece={source.piece} />}
         {stat.index === true && !source.encrypted && (
           <Button
             nativeButton={false}
@@ -494,8 +509,8 @@ function Crumbs(props: {
 }
 
 /**
- * The piece the content was read from: its PieceCID, its size, the provider
- * it came from, and a link that saves the checked piece itself.
+ * The piece the content was read from: its PieceCID, its size, and the
+ * provider it came from. The toolbar's download saves the piece.
  */
 function PieceInfo(props: { piece: PieceOrigin }) {
   const { piece } = props
@@ -504,27 +519,115 @@ function PieceInfo(props: { piece: PieceOrigin }) {
       <TooltipTrigger
         render={
           <Button
-            aria-label="Download the piece"
+            aria-label={`Piece ${piece.cid}`}
+            className="max-sm:hidden"
             data-piece-info
-            nativeButton={false}
-            render={<a href={PIECE_RAW_PATH} />}
             size="sm"
             variant="ghost"
           />
         }
       >
         <Package data-icon="inline-start" />
-        <span className="font-mono text-xs max-sm:hidden">
-          {shorten(piece.cid, 6)}
-        </span>
+        <span className="font-mono text-xs">{shorten(piece.cid, 6)}</span>
       </TooltipTrigger>
       <TooltipContent align="end" className="max-w-xs" side="bottom">
         <span className="font-mono break-all">{piece.cid}</span>
         <br />
-        {formatBytes(piece.size)} from {new URL(piece.provider).host}. Click to
-        download the piece.
+        {formatBytes(piece.size)} from {new URL(piece.provider).host}.
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+/**
+ * A link that saves the checked piece of this origin, as the CAR it is. A
+ * folder has no file to save, so the piece is its one download.
+ */
+function PieceDownload(props: { piece: PieceOrigin }) {
+  return (
+    <Button
+      data-download-piece
+      nativeButton={false}
+      render={<a href={PIECE_RAW_PATH} />}
+      size="sm"
+      variant="outline"
+    >
+      <Download data-icon="inline-start" />
+      <span className="max-sm:sr-only">
+        Download piece, {formatBytes(props.piece.size)}
+      </span>
+    </Button>
+  )
+}
+
+/**
+ * The downloads of a file. A file has one, a button. A file inside a CAR
+ * piece has two: the button saves the file, and a menu beside it also
+ * offers the whole checked piece.
+ *
+ * @param props.name - The name the file is saved under.
+ * @param props.size - The file's size in bytes.
+ * @param props.url - The URL that serves the file's bytes.
+ * @param props.piece - The piece the file is inside, when the piece is more than this file.
+ */
+function Downloads(props: {
+  name: string
+  size: number
+  url: string
+  piece: PieceOrigin | undefined
+}) {
+  const { name, size, url, piece } = props
+  const file = (
+    <DownloadButton compact name={name} size="sm" url={url} variant="outline" />
+  )
+  if (piece == null) return file
+  return (
+    <ButtonGroup>
+      {file}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              aria-label="More downloads"
+              data-download-menu
+              size="icon-sm"
+              variant="outline"
+            />
+          }
+        >
+          <ChevronDown />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto min-w-64">
+          <DropdownMenuItem
+            render={
+              <a
+                href={`${url}${url.includes('?') ? '&' : '?'}download=true&filename=${encodeURIComponent(name)}`}
+              />
+            }
+          >
+            <FileIcon />
+            <span className="flex flex-col">
+              This file
+              <span className="font-normal text-muted-foreground text-xs">
+                {formatBytes(size)}
+              </span>
+            </span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            data-download-piece
+            render={<a href={PIECE_RAW_PATH} />}
+          >
+            <Package />
+            <span className="flex flex-col">
+              The whole piece
+              <span className="font-normal text-muted-foreground text-xs">
+                CAR, {formatBytes(piece.size)}, checked against its PieceCID
+              </span>
+            </span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ButtonGroup>
   )
 }
 

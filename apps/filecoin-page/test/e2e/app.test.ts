@@ -588,10 +588,11 @@ scenario('a CAR piece opens from the checked piece', async (page) => {
     }
   })
   expect(range).toStrictEqual({ status: 206, length: 200 })
-  // The header offers the checked piece itself, as the CAR it is.
+  // The download menu of a file offers the checked piece itself, as the CAR it is.
+  await page.click('[data-download-menu]')
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.click('[data-piece-info]'),
+    page.click('[data-download-piece]'),
   ])
   expect(download.suggestedFilename()).toBe(`${content.pieces.folder.cid}.car`)
   const saved = await readFile(await download.path())
