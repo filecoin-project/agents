@@ -47,6 +47,8 @@ export interface ProvidersReply {
     /** Set for a gateway no router listed for this content, asked after every listed provider. */
     fallback?: true
   }[]
+  /** Set on a piece's origin when the piece is a CAR whose root a router lists, so the root's own origin can open it too. */
+  rootListed?: true
 }
 
 /** A failure, as the service worker reports it. */

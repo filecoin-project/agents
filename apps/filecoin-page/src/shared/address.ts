@@ -12,6 +12,7 @@ import { CID } from 'multiformats/cid'
 import { isDomain } from '../ipfs/dnslink.ts'
 import {
   isLegacyPiece,
+  PROVIDER_ID,
   parsePiece,
   parsePieceLabel,
   pieceUrl,
@@ -227,7 +228,9 @@ function cidInput(cid: CID, rest: string): AddressInput {
  *
  * A PieceCID v2 is read as a piece, bare or in a URL that ends with
  * `/piece/{cid}`, `/public/{cid}`, or `/get/{cid}`. A storage provider's URL
- * names that provider as the place to ask first, in `?provider=`.
+ * names that provider as a place to ask, in `?provider=`. The Filecoin API's
+ * URL keeps the provider number it names, and this gateway's own
+ * `/piece/{cid}` link keeps its path and query.
  *
  * @param text - The pasted text.
  * @param base - This gateway's host, such as `filecoin.page`. A URL of one of its DNSLink hosts is then read as the name it serves.
@@ -257,21 +260,49 @@ export function parseAddressInput(
   }
   // A piece's URL on a storage provider or on the Filecoin API.
   const stored =
-    /^(https?:\/\/[^/?#]+)?\/(piece|public|get)\/([^/?#]+)(\?[^#]*)?$/i.exec(
+    /^(https?:\/\/[^/?#]+)?\/(piece|public|get)\/([^/?#]+)([/?#].*)?$/i.exec(
       input
     )
   const storedCid = stored == null ? undefined : parseCid(stored[3] ?? '')
-  if (stored != null && storedCid != null && isLegacyPiece(storedCid))
+  const storedHost = stored?.[1]?.replace(/^https?:\/\//i, '').toLowerCase()
+  const route = stored?.[2]?.toLowerCase()
+  // This gateway's own `/piece/` link, which keeps its path and its hints as a visit to it does.
+  const own =
+    route === 'piece' &&
+    (storedHost == null || storedHost === base?.toLowerCase())
+  if (stored != null && storedCid != null && own) {
+    const input = cidInput(storedCid, withSlash(stored[4]))
+    // Any other CID under `/piece/` is no address, as on the gateway itself.
+    return input.kind === 'content' ? undefined : input
+  }
+  const storedQuery = /^\?[^#]*$/.exec(stored?.[4] ?? '?')
+  if (
+    stored != null &&
+    storedCid != null &&
+    storedQuery != null &&
+    isLegacyPiece(storedCid)
+  )
     return { kind: 'legacy-piece' }
   // Any other CID in such a path is not a piece, and the text is read as a name below.
-  if (stored != null && storedCid != null && parsePiece(storedCid) != null) {
+  if (
+    stored != null &&
+    storedCid != null &&
+    storedQuery != null &&
+    parsePiece(storedCid) != null
+  ) {
     const cid = storedCid
+    const given = new URLSearchParams(storedQuery[0])
     const query = new URLSearchParams()
-    const network = new URLSearchParams(stored[4] ?? '').get('network')
+    const network = given.get('network')
     if (network != null) query.set('network', network)
-    // The API's own route names no provider. A provider's route does.
-    if (stored[1] != null && stored[2]?.toLowerCase() !== 'get')
+    if (route === 'get') {
+      // The API's route names a provider by its number, for a piece that is not indexed yet.
+      const id = given.get('provider')
+      if (id != null && PROVIDER_ID.test(id)) query.set('provider', id)
+    } else if (stored[1] != null) {
+      // A provider's own route names that provider.
       query.set('provider', stored[1].toLowerCase())
+    }
     const search = query.toString()
     return { kind: 'piece', cid, rest: search === '' ? '/' : `/?${search}` }
   }

@@ -1,7 +1,9 @@
 /**
  * Where a piece can be downloaded. The sources come in the order to try
  * them: the Filecoin API's own choice, the other copies the API's index
- * lists, the providers IPNI lists, and last the provider a link named.
+ * lists, the providers IPNI lists, and last the provider a link named by
+ * its URL. A provider the link named by its number goes to the API, which
+ * falls back to it when its index has no copy.
  * Every source is only a place to ask. The bytes are checked against the
  * PieceCID wherever they come from.
  *
@@ -49,6 +51,8 @@ export interface LookupOptions {
   routers: readonly string[]
   /** A provider's base URL that the piece's link named. */
   hint?: string | undefined
+  /** A provider's number that the piece's link named. The API falls back to it when its index has no copy. */
+  providerId?: string | undefined
   /** Fetch for the lookups. Tests inject fakes. */
   fetch?: typeof fetch
   /** Accept plain-http providers, for local development. */
@@ -150,7 +154,12 @@ export async function* pieceSources(
 
   for (const network of options.networks) {
     // The API picks the best provider and redirects to it.
-    yield { via: 'api', urls: [`${api}/get/${piece}?network=${network}`] }
+    const named =
+      options.providerId == null ? '' : `&provider=${options.providerId}`
+    yield {
+      via: 'api',
+      urls: [`${api}/get/${piece}?network=${network}${named}`],
+    }
     // The API keeps its choice for ten minutes and cannot learn that a download failed,
     // so the other copies it has indexed come next.
     const listed = (await json(

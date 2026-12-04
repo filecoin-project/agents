@@ -132,14 +132,14 @@ export async function statPath(
  * Ask the service worker where this origin's content comes from. An origin
  * whose worker does not answer has no known provider.
  */
-export async function listProviders(): Promise<ProvidersReply['providers']> {
+export async function listProviders(): Promise<ProvidersReply> {
   try {
     const response = await fetch(PROVIDERS_PATH)
     if (!(response.headers.get('content-type') ?? '').includes('json'))
-      return []
-    return ((await response.json()) as ProvidersReply).providers
+      return { providers: [] }
+    return (await response.json()) as ProvidersReply
   } catch {
-    return []
+    return { providers: [] }
   }
 }
 

@@ -1,5 +1,6 @@
 import { CarReader } from '@ipld/car'
 import { CID } from 'multiformats/cid'
+import { create as createDigest } from 'multiformats/hashes/digest'
 import { describe, expect, it } from 'vitest'
 import { RetrievalError } from '../src/ipfs/errors.ts'
 import { Gateway, type OpenFile } from '../src/ipfs/gateway.ts'
@@ -106,6 +107,35 @@ describe('piece addresses', () => {
     expect(parsePiece(dag.root)).toBeUndefined()
   })
 
+  it('rejects a tree that is taller than its data needs', () => {
+    const piece = parsePiece(CID.parse(V2)) as Piece
+    /** The same data and root under a tree one level taller, which FRC-0069 does not allow. */
+    const taller = (padding: number, height: number): CID => {
+      const varint: number[] = []
+      for (let rest = padding; ; rest = Math.floor(rest / 128)) {
+        varint.push(rest < 128 ? rest : (rest % 128) | 0x80)
+        if (rest < 128) break
+      }
+      const root = piece.cid.multihash.digest.slice(-32)
+      return CID.createV1(
+        0x55,
+        createDigest(0x1011, Uint8Array.of(...varint, height, ...root))
+      )
+    }
+    const capacity = 2 ** (piece.height - 2) * 127
+    expect(parsePiece(taller(piece.padding, piece.height))?.size).toBe(
+      piece.size
+    )
+    expect(
+      parsePiece(taller(piece.padding + capacity, piece.height + 1))
+    ).toBeUndefined()
+    expect(
+      parseAddressInput(
+        taller(piece.padding + capacity, piece.height + 1).toString()
+      )?.kind
+    ).not.toBe('piece')
+  })
+
   it('turns a PieceCID into a DNS label and back', () => {
     const cids = [
       CID.parse(V2),
@@ -174,6 +204,43 @@ describe('piece addresses', () => {
       kind: 'piece',
       rest: '/',
     })
+    // The API's URL keeps the provider number it names, and nothing else.
+    expect(
+      parseAddressInput(
+        `https://api.filecoin.io/get/${V2}?network=calibration&provider=12&browser=true`
+      )
+    ).toMatchObject({
+      kind: 'piece',
+      rest: '/?network=calibration&provider=12',
+    })
+    expect(
+      parseAddressInput(
+        `https://api.filecoin.io/get/${V2}?provider=https://x.example`
+      )
+    ).toMatchObject({ kind: 'piece', rest: '/' })
+    // This gateway's own link keeps its path and its hints.
+    expect(
+      parseAddressInput(
+        `https://filecoin.page/piece/${V2}?provider=https://sp.example&network=calibration`,
+        'filecoin.page'
+      )
+    ).toMatchObject({
+      kind: 'piece',
+      rest: '/?provider=https://sp.example&network=calibration',
+    })
+    expect(
+      parseAddressInput(
+        `https://filecoin.page/piece/${V2}/docs/a.md?x=1`,
+        'filecoin.page'
+      )
+    ).toMatchObject({ kind: 'piece', rest: '/docs/a.md?x=1' })
+    // A root CID under this gateway's `/piece/` is refused, as a visit to it is.
+    expect(
+      parseAddressInput(
+        `https://filecoin.page/piece/${dag.root}`,
+        'filecoin.page'
+      )
+    ).toBeUndefined()
     expect(
       parseAddressInput(`https://${label}.filecoin.page/a?x=1`, 'filecoin.page')
     ).toMatchObject({ kind: 'piece', rest: '/a?x=1' })
@@ -238,6 +305,22 @@ describe('piece lookup', () => {
       `${SP1}/piece/${key}`,
     ])
     expect(found.at(-1)?.urls[0]).toBe(`https://sp4.test/base/public/${key}`)
+  })
+
+  it('passes a provider number to the API', async () => {
+    const key = car.cid.toString()
+    const found: PieceSource[] = []
+    for await (const source of pieceSources(car.cid, {
+      api: API,
+      networks: ['calibration'],
+      routers: [],
+      providerId: '12',
+      fetch: fakePieceWeb([car], { providers }).fetch,
+    }))
+      found.push(source)
+    expect(found[0]?.urls).toStrictEqual([
+      `${API}/get/${key}?network=calibration&provider=12`,
+    ])
   })
 
   it('asks one network when the link names it', async () => {
@@ -481,49 +564,22 @@ describe('piece loader', () => {
     await expect(loader.load()).rejects.toMatchObject({ code: 'no-space' })
   })
 
-  it('sends a CAR to the origin of its root when a router lists a gateway for it', async () => {
-    const asked: string[] = []
-    const { loader, store } = loaderFor(
-      car,
-      { providers: { [SP1]: {} }, index: indexed(car, SP1) },
-      {
-        listed: async (root) => {
-          asked.push(root.toString())
-          return true
-        },
-      }
-    )
-    const loaded = await loader.load()
-    expect(loaded).toMatchObject({ provider: SP1 })
-    expect((loaded as { redirect: CID }).redirect.toString()).toBe(
-      dag.root.toString()
-    )
-    expect(asked).toStrictEqual([dag.root.toString()])
-    expect(loader.status).toStrictEqual({
-      phase: 'redirect',
-      root: dag.root.toString(),
-      provider: SP1,
-    })
-    expect(loader.verified).toBeUndefined()
-    // Nothing of the piece is kept.
-    expect(store.map.size).toBe(0)
-  })
-
-  it('serves a CAR from the piece when no router lists its root, and never asks for a file', async () => {
-    const asked: string[] = []
-    const listed = async (root: CID): Promise<boolean> => {
-      asked.push(root.toString())
-      return false
-    }
-    const web = (piece: StoredPiece): PieceWebOptions => ({
+  it('offers the provider link when the storage fills during the download', async () => {
+    const { loader, store } = loaderFor(file, {
       providers: { [SP1]: {} },
-      index: indexed(piece, SP1),
+      index: indexed(file, SP1),
     })
-    const first = loaderFor(car, web(car), { listed })
-    expect(await first.loader.load()).toBeInstanceOf(VerifiedPiece)
-    const second = loaderFor(file, web(file), { listed })
-    expect(await second.loader.load()).toBeInstanceOf(VerifiedPiece)
-    expect(asked).toStrictEqual([dag.root.toString()])
+    store.set = async () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    await expect(loader.load()).rejects.toMatchObject({
+      code: 'no-space',
+      direct: `${SP1}/public/${file.cid}`,
+    })
+    expect(loader.status).toMatchObject({
+      phase: 'failed',
+      error: { code: 'no-space', direct: `${SP1}/public/${file.cid}` },
+    })
   })
 
   it('checks the stored copy again in a new worker, and asks no provider', async () => {

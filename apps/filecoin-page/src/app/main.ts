@@ -231,37 +231,16 @@ const PIECE_POLL_MS = 400
  * and the page shows how far it is. Each question also keeps the worker
  * running, which a browser stops when no request reaches it for a while.
  *
- * @param shareLink - The share link the page opened with, whose key is no longer in the address bar.
- * @returns The piece, or `undefined` when the page is leaving for the origin of the CAR's IPFS root.
+ * @returns The piece.
  * @throws {AppError} When the piece cannot be loaded.
  */
-async function waitForPiece(
-  site: Extract<Site, { kind: 'piece' }>,
-  shareLink: string | undefined
-): Promise<PieceOrigin | undefined> {
+async function waitForPiece(): Promise<PieceOrigin> {
   let screen: typeof import('./piece.tsx') | undefined
   for (let first = true; ; first = false) {
     const { piece, status } = await pieceStatus(first)
     if (status.phase === 'failed') throw fromApi(status.error)
     if (status.phase === 'ready')
       return { cid: piece, size: status.size, provider: status.provider }
-    if (status.phase === 'redirect') {
-      // The link's own hints are for the piece, and the root's origin has no use for them.
-      const next = new URL(location.href)
-      next.searchParams.delete('network')
-      next.searchParams.delete('provider')
-      const fragment =
-        shareLink == null ? next.hash : shareLink.slice(shareLink.indexOf('#'))
-      location.replace(
-        contentUrl(
-          CID.parse(status.root),
-          site.base,
-          location.protocol,
-          `${next.pathname}${next.search}${fragment}`
-        )
-      )
-      return undefined
-    }
     // A piece that is ready at the first question shows no progress screen.
     if (!first) {
       screen ??= await import('./piece.tsx')
@@ -282,11 +261,7 @@ async function openContent(site: Site): Promise<void> {
   const firstVisit = navigator.serviceWorker?.controller == null
   const early = firstVisit && site.kind !== 'piece' ? prepare(site) : undefined
   await ensureServiceWorker()
-  let piece: PieceOrigin | undefined
-  if (site.kind === 'piece') {
-    piece = await waitForPiece(site, shareLink)
-    if (piece == null) return
-  }
+  const piece = site.kind === 'piece' ? await waitForPiece() : undefined
   // Every outcome but a stored web page's first visit draws a screen, so the
   // screens load while the providers answer. That one visit fetches them unused.
   // The browser's HTTP cache keeps them for the next visit.
