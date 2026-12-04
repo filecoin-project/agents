@@ -265,7 +265,14 @@ function Toolbar(props: {
 function FilePane(props: { source: Source; opened: Opened }) {
   const { source, opened } = props
   const { path, stat } = opened
-  const name = path.at(-1) ?? shorten(source.title, 12)
+  // A root that is one file has no name. The header already shows its CID, so the pane names what it is.
+  const name =
+    path.at(-1) ??
+    (source.encrypted
+      ? shorten(source.title, 12)
+      : source.piece?.cid === stat.cid
+        ? 'Piece'
+        : 'File')
   const kind = viewerKind(stat.type ?? '')
   const modes = MODES[kind]
   const [mode, setMode] = useState(modes?.[0])
@@ -528,12 +535,13 @@ function PieceInfo(props: { piece: PieceOrigin }) {
         }
       >
         <Package data-icon="inline-start" />
-        <span className="font-mono text-xs">{shorten(piece.cid, 6)}</span>
+        {/* The header's title is the PieceCID, so this says what the title does not. */}
+        <span className="text-xs">
+          {formatBytes(piece.size)} from {new URL(piece.provider).host}
+        </span>
       </TooltipTrigger>
       <TooltipContent align="end" className="max-w-xs" side="bottom">
-        <span className="font-mono break-all">{piece.cid}</span>
-        <br />
-        {formatBytes(piece.size)} from {new URL(piece.provider).host}.
+        Piece <span className="font-mono break-all">{piece.cid}</span>
       </TooltipContent>
     </Tooltip>
   )
