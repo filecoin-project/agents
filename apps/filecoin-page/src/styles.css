@@ -200,7 +200,7 @@
 }
 /* Pele reads its colors from these, so a diagram follows light and dark with the page. */
 .prose {
-  --pele-bg: transparent;
+  --pele-bg: var(--background);
   --pele-fg: var(--foreground);
   --pele-fg-on-light: var(--foreground);
   --pele-fg-on-dark: var(--background);
