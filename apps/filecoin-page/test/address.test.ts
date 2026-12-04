@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import { CID } from 'multiformats/cid'
+import { describe, expect, it } from 'vitest'
 import {
   cidLabel,
   contentUrl,
@@ -20,29 +19,29 @@ const V0 = 'QmbWqxBEKC3P8tqsKc98xmWNzrzDtRLMiMPL8wBuTGsMnR'
 describe('content hosts', () => {
   it('reads the root CID from the first label', () => {
     const host = parseContentHost(`${V1}.filecoin.page`)
-    assert.equal(host?.cid.toString(), V1)
-    assert.equal(host?.base, 'filecoin.page')
-    assert.equal(
-      parseContentHost(`${V1}.localhost:5173`)?.base,
+    expect(host?.cid.toString()).toBe(V1)
+    expect(host?.base).toBe('filecoin.page')
+    expect(parseContentHost(`${V1}.localhost:5173`)?.base).toBe(
       'localhost:5173'
     )
   })
 
   it('reads nothing from the apex or a plain label', () => {
     for (const host of ['filecoin.page', 'localhost:5173', 'www.filecoin.page'])
-      assert.equal(parseSiteHost(host), undefined, host)
+      expect(parseSiteHost(host), host).toBe(undefined)
   })
 
   it('writes a CIDv0 as a CIDv1 label, and refuses a label over 63 characters', () => {
-    assert.equal(
-      contentUrl(CID.parse(V0), 'filecoin.page', 'https:', '/a?b#c'),
+    expect(contentUrl(CID.parse(V0), 'filecoin.page', 'https:', '/a?b#c')).toBe(
       `https://${CID.parse(V0).toV1()}.filecoin.page/a?b#c`
     )
     const long = CID.parse(
       'bafkrgqhhyivzstcz3hhswshfjgy6ertgmnqeleynhwt4dlfsthi4hn7zgh4uvlsb5xncykzapi3ocd4lzogukir6ksdy6wzrnz6ohnv4aglcs'
     )
-    assert.equal(cidLabel(long), undefined)
-    assert.throws(() => contentUrl(long, 'filecoin.page', 'https:'), RangeError)
+    expect(cidLabel(long)).toBe(undefined)
+    expect(() => contentUrl(long, 'filecoin.page', 'https:')).toThrow(
+      RangeError
+    )
   })
 })
 
@@ -52,25 +51,24 @@ describe('DNSLink hosts', () => {
       ['docs.ipfs.tech', 'docs-ipfs-tech'],
       ['en.wikipedia-on-ipfs.org', 'en-wikipedia--on--ipfs-org'],
     ] as const) {
-      assert.equal(dnslinkLabel(domain), label)
-      assert.equal(dnslinkDomain(label), domain)
-      assert.deepEqual(parseSiteHost(`${label}.filecoin.page`), {
+      expect(dnslinkLabel(domain)).toBe(label)
+      expect(dnslinkDomain(label)).toBe(domain)
+      expect(parseSiteHost(`${label}.filecoin.page`)).toStrictEqual({
         kind: 'dnslink',
         domain,
         base: 'filecoin.page',
       })
     }
-    assert.equal(
-      dnslinkUrl('docs.ipfs.tech', 'filecoin.page', 'https:', '/x'),
+    expect(dnslinkUrl('docs.ipfs.tech', 'filecoin.page', 'https:', '/x')).toBe(
       'https://docs-ipfs-tech.filecoin.page/x'
     )
   })
 
   it('prefers a CID, and refuses a label that holds no name', () => {
-    assert.equal(parseSiteHost(`${V1}.filecoin.page`)?.kind, 'cid')
+    expect(parseSiteHost(`${V1}.filecoin.page`)?.kind).toBe('cid')
     for (const label of ['www', 'a--b', '-a-b', 'a-b-'])
-      assert.equal(dnslinkDomain(label), undefined, label)
-    assert.equal(dnslinkLabel(`${'a'.repeat(40)}.${'b'.repeat(40)}`), undefined)
+      expect(dnslinkDomain(label), label).toBe(undefined)
+    expect(dnslinkLabel(`${'a'.repeat(40)}.${'b'.repeat(40)}`)).toBe(undefined)
   })
 })
 
@@ -87,8 +85,8 @@ describe('parseAddressInput', () => {
       [`  ${V1}\n`, '/'],
     ] as const) {
       const parsed = parseAddressInput(text)
-      assert.equal(parsed?.kind, 'content', text)
-      assert.equal(parsed?.kind === 'content' && parsed.rest, rest, text)
+      expect(parsed?.kind, text).toBe('content')
+      expect(parsed?.kind === 'content' && parsed.rest, text).toBe(rest)
     }
   })
 
@@ -96,8 +94,7 @@ describe('parseAddressInput', () => {
     const parsed = parseAddressInput(
       `https://viewer.filecoin.cloud/#v1/${V1}&d=AAAA&k=fak1_x`
     )
-    assert.deepEqual(
-      parsed?.kind === 'share' && parsed.fragment,
+    expect(parsed?.kind === 'share' && parsed.fragment).toStrictEqual(
       `v1/${V1}&d=AAAA&k=fak1_x`
     )
   })
@@ -114,11 +111,11 @@ describe('parseAddressInput', () => {
         '/concepts/?q=1',
       ],
     ] as const)
-      assert.deepEqual(
-        parseAddressInput(text),
-        { kind: 'dnslink', domain, rest },
-        text
-      )
+      expect(parseAddressInput(text), text).toStrictEqual({
+        kind: 'dnslink',
+        domain,
+        rest,
+      })
   })
 
   it('reads nothing from other text', () => {
@@ -129,18 +126,18 @@ describe('parseAddressInput', () => {
       'ipfs://nope',
       '#v1/nope&d=x',
     ])
-      assert.equal(parseAddressInput(text), undefined, text)
+      expect(parseAddressInput(text), text).toBe(undefined)
   })
 })
 
 describe('paths', () => {
   it('decodes and encodes segments', () => {
-    assert.deepEqual(pathSegments('/a%20b//c/%E0%A4%A/'), [
+    expect(pathSegments('/a%20b//c/%E0%A4%A/')).toStrictEqual([
       'a b',
       'c',
       '%E0%A4%A',
     ])
-    assert.equal(encodePath(['a b', 'c#d']), '/a%20b/c%23d')
-    assert.equal(encodePath([]), '/')
+    expect(encodePath(['a b', 'c#d'])).toBe('/a%20b/c%23d')
+    expect(encodePath([])).toBe('/')
   })
 })
