@@ -1,4 +1,7 @@
+import { fileURLToPath, URL } from 'node:url'
 import { cloudflare } from '@cloudflare/vite-plugin'
+import tailwindcss from '@tailwindcss/vite'
+import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
 /**
@@ -33,7 +36,10 @@ function devServiceWorker(): Plugin {
  * @see https://developers.cloudflare.com/workers/vite-plugin/
  */
 export default defineConfig({
-  plugins: [devServiceWorker(), cloudflare()],
+  plugins: [devServiceWorker(), react(), tailwindcss(), cloudflare()],
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
   build: {
     target: 'es2023',
     // Browsers with light-dark(), so the stylesheet ships as written.

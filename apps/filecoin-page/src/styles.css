@@ -1,0 +1,283 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+
+/*
+ * Dark mode follows the system. The Content Security Policy forbids the
+ * inline script a class-based switch needs to avoid a flash.
+ */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/*
+ * Filecoin brand ramp (#0090FF is brand-700), the same as apps/filecoin-app.
+ * @see https://unpkg.com/@filecoin-foundation/ui-filecoin/dist/styles/globals.css
+ */
+@theme static {
+  --color-brand-50: oklch(0.979 0.016 216.67);
+  --color-brand-100: oklch(0.951 0.035 219.18);
+  --color-brand-200: oklch(0.92 0.063 215.11);
+  --color-brand-300: oklch(0.882 0.1 212.38);
+  --color-brand-400: oklch(0.827 0.131 218.59);
+  --color-brand-500: oklch(0.757 0.15 232.56);
+  --color-brand-600: oklch(0.692 0.174 245.19);
+  --color-brand-700: oklch(0.649 0.193 251.78);
+  --color-brand-800: oklch(0.533 0.159 252.62);
+  --color-brand-900: oklch(0.468 0.122 248.85);
+  --color-brand-950: oklch(0.333 0.08 249.37);
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Strong ease-out for UI that enters or responds to input. */
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --color-sunken: var(--sunken);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Light: zinc neutrals, brand-800 primary for AA contrast under white text. */
+:root {
+  color-scheme: light dark;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary: var(--color-brand-800);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.967 0.001 286.375);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.967 0.001 286.375);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: var(--color-brand-50);
+  --accent-foreground: var(--color-brand-950);
+  --destructive: oklch(0.577 0.245 27.325);
+  --success: oklch(0.527 0.154 150.069);
+  --border: oklch(0.92 0.004 286.32);
+  --input: oklch(0.92 0.004 286.32);
+  --ring: var(--color-brand-600);
+  /* The surface behind a viewer's content: an image, a PDF page, a player. */
+  --sunken: oklch(0.976 0.001 286.375);
+  --radius: 0.625rem;
+}
+
+/* Dark: zinc-950 page, bright brand primary under dark text. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: oklch(0.141 0.005 285.823);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.21 0.006 285.885);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.21 0.006 285.885);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: var(--color-brand-500);
+    --primary-foreground: oklch(0.141 0.005 285.823);
+    --secondary: oklch(0.274 0.006 286.033);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.274 0.006 286.033);
+    --muted-foreground: oklch(0.705 0.015 286.067);
+    --accent: oklch(from var(--color-brand-950) l c h / 60%);
+    --accent-foreground: var(--color-brand-100);
+    --destructive: oklch(0.704 0.191 22.216);
+    --success: oklch(0.792 0.209 151.711);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: var(--color-brand-600);
+    --sunken: oklch(0.11 0.004 285.823);
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  ::selection {
+    @apply bg-brand-500/30;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/*
+ * Pressed feedback. Luma's buttons move down one pixel. A slight scale reads
+ * as a press at every size, so it replaces the nudge.
+ */
+@layer components {
+  [data-slot="button"]:active:not([aria-haspopup]),
+  [data-slot="toggle-group-item"]:active {
+    translate: none;
+    scale: 0.97;
+  }
+  [data-slot="button"],
+  [data-slot="toggle-group-item"] {
+    transition-property:
+      color, background-color, border-color, box-shadow, scale;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-out-strong);
+  }
+}
+
+/*
+ * The Pierre viewers draw in shadow roots and take their colors from custom
+ * properties, which cross the shadow boundary. Each is mapped to a theme
+ * token, so the tree and the code follow the page in light and dark.
+ *
+ * @see https://trees.software/docs
+ * @see https://diffs.com/docs
+ */
+.fp-tree {
+  --trees-bg-override: transparent;
+  --trees-fg-override: var(--foreground);
+  --trees-fg-muted-override: var(--muted-foreground);
+  --trees-bg-muted-override: var(--muted);
+  --trees-accent-override: var(--primary);
+  --trees-selected-bg-override: var(--accent);
+  --trees-selected-fg-override: var(--accent-foreground);
+  --trees-selected-focused-border-color-override: var(--ring);
+  --trees-border-color-override: var(--border);
+  --trees-border-radius-override: var(--radius-md);
+  --trees-indent-guide-bg-override: var(--border);
+  --trees-focus-ring-color-override: var(--ring);
+  --trees-input-bg-override: var(--background);
+  --trees-search-bg-override: var(--background);
+  --trees-search-fg-override: var(--foreground);
+  --trees-scrollbar-thumb-override: var(--border);
+  --trees-font-family-override: var(--font-sans);
+  --trees-font-size-override: 13px;
+}
+
+.fp-code {
+  --diffs-font-family: var(--font-mono);
+  --diffs-font-size: 13px;
+  --diffs-light-bg: var(--background);
+  --diffs-dark-bg: var(--background);
+}
+
+/* Markdown: `@pierre/words` sets the rhythm, the theme sets the colors. */
+.prose {
+  @apply mx-auto max-w-[72ch] px-6 pt-8 pb-24 text-[15px];
+}
+/* Pele reads its colors from these, so a diagram follows light and dark with the page. */
+.prose {
+  --pele-bg: var(--background);
+  --pele-fg: var(--foreground);
+  --pele-fg-on-light: var(--foreground);
+  --pele-fg-on-dark: var(--background);
+  --pele-muted: var(--muted-foreground);
+  --pele-line: var(--muted-foreground);
+  --pele-surface: var(--muted);
+  --pele-surface-alt: var(--sunken);
+  --pele-border: var(--border);
+  --pele-accent: var(--primary);
+  --pele-font: var(--font-sans);
+  --pele-font-mono: var(--font-mono);
+}
+.prose [data-markdown="a"] {
+  @apply text-primary decoration-primary/40 transition-colors hover:decoration-primary;
+}
+.prose img {
+  @apply max-w-full rounded-md;
+}
+/*
+ * The Copy button of a code block, as an icon. `@pierre/words` writes the
+ * button and its text, so the text is hidden and a mask draws the icon.
+ * The check shows while `data-copied` is set, see `markCopied`.
+ */
+.prose [data-markdown="code-header"] {
+  /* The right padding puts the icon as far from the edge as the label is on the left. */
+  @apply items-center py-1.5 pr-[0.5625rem];
+}
+.prose [data-markdown="code-header"] button {
+  @apply relative size-7 rounded-md p-0 text-[0px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+}
+.prose [data-markdown="code-header"] button::before {
+  content: "";
+  /* Placed by inset and not by a grid: the hidden text would take a row of its own. */
+  @apply absolute inset-0 m-auto size-3.5 bg-current;
+  mask: var(--fp-icon-copy) center / contain no-repeat;
+}
+.prose [data-markdown="code-header"] button[data-copied] {
+  @apply text-success;
+}
+.prose [data-markdown="code-header"] button[data-copied]::before {
+  mask-image: var(--fp-icon-check);
+}
+.prose {
+  /* Lucide `copy` and `check`. */
+  --fp-icon-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='14' height='14' x='8' y='8' rx='2' ry='2'/%3E%3Cpath d='M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'/%3E%3C/svg%3E");
+  --fp-icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+
+/* An image on a checkerboard, so transparency shows. */
+.fp-checker {
+  background:
+    repeating-conic-gradient(var(--sunken) 0% 25%, transparent 0% 50%) 50% /
+    20px 20px,
+    var(--background);
+}
+
+/*
+ * The one entrance in the app: a screen that replaces the loading mark fades
+ * up once. Navigation inside the file browser does not animate, because it
+ * happens many times a visit.
+ */
+@keyframes fp-enter {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+.fp-enter {
+  animation: fp-enter 320ms var(--ease-out-strong) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fp-enter {
+    animation-name: fp-fade;
+  }
+  @keyframes fp-fade {
+    from {
+      opacity: 0;
+    }
+  }
+}

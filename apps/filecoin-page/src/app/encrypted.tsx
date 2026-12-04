@@ -1,0 +1,527 @@
+/**
+ * Encrypted uploads. The envelope is fetched and verified like any other
+ * file, then decrypted in this page with `@filecoin-project/encryption`.
+ * The key stays in this page's memory: the service worker asks the page for
+ * each decrypted byte range and never sees the key.
+ *
+ * @see https://github.com/filecoin-project/agents/tree/main/packages/encryption
+ * @module
+ */
+
+import {
+  type Archive,
+  ENCRYPTED_FILE_NAME,
+  errorCode,
+  openArchive,
+  type ParsedShare,
+  parseShareLink,
+  shareKey,
+  shareKeyResolver,
+} from '@filecoin-project/encryption'
+import { Download, LockKeyhole } from 'lucide-react'
+import type { CID } from 'multiformats/cid'
+import { type FormEvent, type ReactNode, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Field, FieldError } from '@/components/ui/field'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group'
+import { Spinner } from '@/components/ui/spinner'
+import { contentUrl, parseSiteHost } from '../shared/address.ts'
+import { typeFromBytes, typeFromName } from '../shared/media.ts'
+import {
+  ENCRYPTED_PREFIX,
+  type ReadChunk,
+  type ReadHead,
+  type ReadRequest,
+  type Stat,
+  type TreeEntry,
+} from '../shared/protocol.ts'
+import { parseRange, resolveRange } from '../shared/range.ts'
+import { sessions } from './main.ts'
+import type { Source } from './source.ts'
+import { AppError, statPath } from './sw-client.ts'
+import { mount, Page } from './ui.tsx'
+
+/** Bytes of the envelope read up front: its header and, for a small upload, all of its metadata. */
+const HEAD_BYTES = 256 * 1024
+
+/** A read from the envelope with range requests, answered by the service worker with verified bytes. */
+type EnvelopeSource = Exclude<Parameters<typeof openArchive>[0], Uint8Array>
+
+/** What the reference viewer says when a reload finds the key gone. */
+const KEY_REMOVED =
+  'The key was removed from the address bar when this share opened, so a reload cannot read it. Open the share link again, or paste its Access key.'
+
+/**
+ * The envelope of this origin's root CID as a random-access source. The
+ * first {@link HEAD_BYTES} are fetched once and kept, so opening an archive
+ * costs one request.
+ *
+ * @param url - The envelope's URL on this origin.
+ * @param size - The envelope's size in bytes.
+ */
+async function envelopeSource(
+  url: string,
+  size: number
+): Promise<EnvelopeSource> {
+  const read = async (
+    offset: number,
+    length: number,
+    signal?: AbortSignal
+  ): Promise<Response> => {
+    const response = await fetch(url, {
+      headers: { range: `bytes=${offset}-${offset + length - 1}` },
+      ...(signal == null ? {} : { signal }),
+    })
+    if (
+      response.status !== 206 &&
+      !(response.status === 200 && offset === 0 && length === size)
+    )
+      throw new AppError(
+        'unavailable',
+        (await response.text()) || 'The encrypted file could not be read'
+      )
+    return response
+  }
+  const headLength = Math.min(size, HEAD_BYTES)
+  const head = new Uint8Array(await (await read(0, headLength)).arrayBuffer())
+  return {
+    size,
+    async openRange(offset, length, signal) {
+      if (offset + length <= head.length) {
+        const bytes = head.subarray(offset, offset + length)
+        return new Response(bytes).body as ReadableStream<Uint8Array>
+      }
+      const response = await read(offset, length, signal)
+      if (response.body == null)
+        throw new AppError('unavailable', 'The response has no body')
+      return response.body
+    },
+  }
+}
+
+/** Serve one read of a decrypted file to the service worker. */
+function serve(
+  archive: Archive,
+  files: Map<string, TreeEntry>,
+  request: ReadRequest
+): void {
+  const { port } = request
+  const fail = (status: number, message: string): void => {
+    port.postMessage({ ok: false, status, message } satisfies ReadHead)
+    port.close()
+  }
+  let path = request.path.join('/')
+  if (files.get(path)?.kind === 'directory') path = `${path}/index.html`
+  const entry = files.get(path)
+  if (entry == null || entry.kind !== 'file') {
+    fail(404, 'Not found')
+    return
+  }
+  const parsed = parseRange(request.range)
+  const range =
+    parsed == null
+      ? { start: 0, end: entry.size }
+      : resolveRange(parsed, entry.size)
+  if (range == null) {
+    fail(416, 'The range starts past the end of the file')
+    return
+  }
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  const open = (): ReadableStreamDefaultReader<Uint8Array> => {
+    reader ??= archive
+      .open(path, { offset: range.start, length: range.end - range.start })
+      .getReader()
+    return reader
+  }
+  port.onmessage = (event: MessageEvent<'pull' | 'cancel'>) => {
+    if (event.data === 'cancel') {
+      void reader?.cancel().catch(() => undefined)
+      port.close()
+      return
+    }
+    open()
+      .read()
+      .then(({ done, value }) => {
+        if (done) {
+          port.postMessage({ done: true } satisfies ReadChunk)
+          port.close()
+          return
+        }
+        // A copy with its own buffer moves to the worker without a second copy.
+        const bytes =
+          value.byteLength === value.buffer.byteLength ? value : value.slice()
+        port.postMessage({ bytes } satisfies ReadChunk, [bytes.buffer])
+      })
+      .catch(() => {
+        port.postMessage({ error: 'Decryption failed' } satisfies ReadChunk)
+        port.close()
+      })
+  }
+  port.postMessage({
+    ok: true,
+    type: typeFromName(path) ?? 'application/octet-stream',
+    size: entry.size,
+    start: range.start,
+    end: range.end,
+  } satisfies ReadHead)
+}
+
+/** The first bytes of a file, for a type the name does not give. */
+async function sniff(
+  archive: Archive,
+  path: string,
+  size: number
+): Promise<string> {
+  const reader = archive
+    .open(path, { offset: 0, length: Math.min(size, 512) })
+    .getReader()
+  const { value } = await reader.read()
+  await reader.cancel().catch(() => undefined)
+  return typeFromBytes(value ?? new Uint8Array())
+}
+
+/**
+ * A decrypted archive as a {@link Source}. Its files are served under
+ * `/_fp/enc/{session}/`, a path that works only while this page is open.
+ *
+ * @param archive - The open archive.
+ * @param cid - The encrypted root CID.
+ */
+function archiveSource(archive: Archive, cid: string): Source {
+  const session = crypto.randomUUID()
+  const files = new Map<string, TreeEntry>()
+  for (const entry of archive.list())
+    files.set(entry.path, {
+      path: entry.path,
+      kind: entry.directory ? 'directory' : 'file',
+      size: entry.size,
+    })
+  sessions.set(session, (request) => serve(archive, files, request))
+  window.addEventListener('pagehide', () => archive.close(), { once: true })
+  const inner = (path: readonly string[]): string =>
+    archive.kind === 'file' ? archive.name : [archive.name, ...path].join('/')
+  const stat = async (path: readonly string[]): Promise<Stat> => {
+    const key = inner(path)
+    const entry = files.get(key)
+    if (entry == null) throw new AppError('not-found', 'Nothing at this path')
+    if (entry.kind === 'directory')
+      return {
+        cid,
+        kind: 'directory',
+        size: 0,
+        index: files.get(`${key}/index.html`)?.kind === 'file',
+      }
+    const type = typeFromName(key) ?? (await sniff(archive, key, entry.size))
+    return { cid, kind: 'file', size: entry.size, type }
+  }
+  const rootEntry = files.get(archive.name)
+  const root: Stat =
+    archive.kind === 'directory'
+      ? {
+          cid,
+          kind: 'directory',
+          size: 0,
+          index: files.get(`${archive.name}/index.html`)?.kind === 'file',
+        }
+      : {
+          cid,
+          kind: 'file',
+          size: rootEntry?.size ?? 0,
+          type: typeFromName(archive.name) ?? 'application/octet-stream',
+        }
+  const prefix = `${archive.name}/`
+  return {
+    encrypted: true,
+    title: archive.name,
+    cid,
+    root,
+    stat,
+    tree(onEntries) {
+      const entries = [...files.values()]
+        .filter((entry) => entry.path.startsWith(prefix))
+        .map((entry) => ({ ...entry, path: entry.path.slice(prefix.length) }))
+      if (entries.length > 0) onEntries(entries)
+      return Promise.resolve({ truncated: false })
+    },
+    url: (path, directory = false) =>
+      `${ENCRYPTED_PREFIX}${session}/${inner(path).split('/').map(encodeURIComponent).join('/')}${directory ? '/' : ''}`,
+    pageUrl: () => undefined,
+    remoteImages: false,
+  }
+}
+
+/**
+ * One question in the middle of the page: what is asked, why, and a form.
+ *
+ * @param props.title - What the page needs, as its heading.
+ * @param props.description - Where to find it.
+ * @param props.footer - Another way out, under the form.
+ */
+function Ask(props: {
+  title: string
+  description: string
+  children?: ReactNode
+  footer?: ReactNode
+}) {
+  return (
+    <Page center>
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <div className="mb-2 flex size-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+            <LockKeyhole className="size-5" />
+          </div>
+          <CardTitle>
+            <h1>{props.title}</h1>
+          </CardTitle>
+          <CardDescription>{props.description}</CardDescription>
+        </CardHeader>
+        {props.children != null && <CardContent>{props.children}</CardContent>}
+        {props.footer != null && <CardFooter>{props.footer}</CardFooter>}
+      </Card>
+    </Page>
+  )
+}
+
+/**
+ * A one-field form: the field, its button, and what is wrong with the last
+ * answer.
+ *
+ * @param props.problem - What was wrong with the last answer, or an empty string.
+ * @param props.onAnswer - Called with the trimmed text. A returned string is shown as the problem.
+ */
+function AnswerForm(props: {
+  name: string
+  label: string
+  placeholder: string
+  action: string
+  secret?: boolean
+  problem: string
+  onAnswer: (value: string) => string | undefined
+}) {
+  const [problem, setProblem] = useState(props.problem)
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    const value = String(new FormData(event.currentTarget).get(props.name))
+    if (value.trim() === '') return
+    setProblem(props.onAnswer(value.trim()) ?? '')
+  }
+  return (
+    <form noValidate onSubmit={submit}>
+      <Field data-invalid={problem !== '' || undefined}>
+        <InputGroup className="h-11 border-input bg-background pr-1">
+          <InputGroupInput
+            aria-invalid={problem !== '' || undefined}
+            aria-label={props.label}
+            autoComplete="off"
+            autoFocus
+            className="pl-4 font-mono placeholder:font-sans"
+            name={props.name}
+            placeholder={props.placeholder}
+            spellCheck={false}
+            type={props.secret === true ? 'password' : 'text'}
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              className="h-8 px-4"
+              size="sm"
+              type="submit"
+              variant="default"
+            >
+              {props.action}
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+        <FieldError>{problem}</FieldError>
+      </Field>
+    </form>
+  )
+}
+
+/** A message for a failed decryption that names nothing from inside the envelope. */
+function failure(error: unknown): string {
+  const code = errorCode(error)
+  if (
+    code === 'wrong-key-or-modified' ||
+    code === 'unwrap-failed' ||
+    code === 'wrong-access-key'
+  )
+    return 'That key does not open this share. Check that you copied all of it.'
+  if (code === 'expired') return 'This share has expired.'
+  if (code === 'format-1')
+    return 'This share uses an older format that this viewer cannot read.'
+  return error instanceof Error
+    ? error.message
+    : 'The share could not be opened'
+}
+
+/**
+ * Fetch the envelope, decrypt its metadata, and open the file browser.
+ *
+ * @param share - The parsed share link.
+ * @param accessKey - The Access key, for a restricted link.
+ */
+async function unlock(share: ParsedShare, accessKey?: string): Promise<void> {
+  mount(
+    <Page center>
+      <div
+        className="flex items-center gap-3 text-sm text-muted-foreground"
+        role="status"
+      >
+        <Spinner />
+        Fetching and decrypting
+      </div>
+    </Page>
+  )
+  const key = shareKey(share, accessKey)
+  let root = await statPath([])
+  // An upload made as a folder holds its envelope under a fixed name.
+  let url = '/'
+  if (root.kind === 'directory') {
+    root = await statPath([ENCRYPTED_FILE_NAME])
+    url = `/${ENCRYPTED_FILE_NAME}`
+  }
+  const source = await envelopeSource(url, root.size)
+  const archive = await openArchive(source, shareKeyResolver(share, key))
+  const { openExplorer } = await import('./explorer.tsx')
+  openExplorer(archiveSource(archive, share.rootCid.toString()), [])
+}
+
+/** Ask for the Access key of a restricted link. */
+function askAccessKey(share: ParsedShare, note = ''): void {
+  mount(
+    <Ask
+      description="The sender has it. It starts with fak1_ and travels apart from the link."
+      // A new key each time, so the form starts over with the new note.
+      key={crypto.randomUUID()}
+      title="This share needs its Access key"
+    >
+      <AnswerForm
+        action="Unlock"
+        label="Access key"
+        name="access-key"
+        onAnswer={(value) => {
+          unlock(share, value).catch((error: unknown) => {
+            askAccessKey(share, failure(error))
+          })
+          return undefined
+        }}
+        placeholder="fak1_…"
+        problem={note}
+        secret
+      />
+    </Ask>
+  )
+}
+
+/**
+ * Open the share link in the address bar.
+ *
+ * @param cid - This origin's root CID.
+ */
+export async function openShareFromLocation(cid: CID): Promise<void> {
+  let share: ParsedShare
+  try {
+    share = parseShareLink(location.href)
+  } catch (error) {
+    mount(
+      <Ask
+        description={
+          error instanceof Error ? error.message : 'Copy the link again.'
+        }
+        title="This share link is not complete"
+      />
+    )
+    return
+  }
+  if (!share.rootCid.equals(cid)) {
+    // The link names other content. Its own origin opens it.
+    const base = parseSiteHost(location.host)?.base ?? location.host
+    location.replace(
+      contentUrl(share.rootCid, base, location.protocol, `/${location.hash}`)
+    )
+    return
+  }
+  if (share.accessKey == null) {
+    const removed =
+      (history.state as { keyRemoved?: unknown } | null)?.keyRemoved === true
+    askAccessKey(share, removed ? KEY_REMOVED : '')
+    return
+  }
+  // Before any request: a reload or a copy of the address no longer carries the key.
+  history.replaceState(
+    { keyRemoved: true },
+    '',
+    location.href.replace(/&k=[^&]*/, '')
+  )
+  try {
+    await unlock(share)
+  } catch (error) {
+    if (error instanceof AppError) throw error
+    mount(<Ask description={failure(error)} title="This share did not open" />)
+  }
+}
+
+/**
+ * Stored content that is an encrypted envelope, opened without its share
+ * link: ask for the link.
+ *
+ * @param cid - This origin's root CID.
+ * @param envelopePath - Where the envelope is: the root, or a file in the root folder.
+ */
+export function showUnlock(cid: CID, envelopePath = '/'): void {
+  mount(
+    <Ask
+      description="Paste its share link to read it. Decryption happens in this browser."
+      footer={
+        <Button
+          nativeButton={false}
+          render={
+            <a
+              download={ENCRYPTED_FILE_NAME}
+              href={`${envelopePath}?download=true`}
+            />
+          }
+          variant="ghost"
+        >
+          <Download data-icon="inline-start" />
+          Download encrypted file
+        </Button>
+      }
+      title="This content is encrypted"
+    >
+      <AnswerForm
+        action="Open"
+        label="Share link"
+        name="share-link"
+        onAnswer={(value) => {
+          try {
+            const share = parseShareLink(value)
+            if (!share.rootCid.equals(cid))
+              return 'That link is for other content.'
+            const text = value.replace(/\s+/g, '')
+            location.hash = text.slice(text.indexOf('#'))
+            void openShareFromLocation(cid)
+            return undefined
+          } catch (error) {
+            return error instanceof Error ? error.message : 'Not a share link'
+          }
+        }}
+        placeholder="https://filecoin.page/#v1/…"
+        problem=""
+      />
+    </Ask>
+  )
+}

@@ -72,7 +72,7 @@ const site = await buildDag({
 
 const folder = await buildDag({
   'README.md':
-    '# Fixture folder\n\nSome **bold** text.\n\n```ts\nconst answer: number = 42\n```\n\n![pic](img/pic.svg)\n',
+    '# Fixture folder\n\nSome **bold** text.\n\n```ts\nconst answer: number = 42\n```\n\n![pic](img/pic.svg)\n\nMath: $e^{i\\pi} + 1 = 0$\n\n```mermaid\nflowchart LR\n  A[Browser] --> B[Provider]\n```\n',
   'src/main.ts':
     'export function greet(name: string): string {\n  return `hello ${name}`\n}\n',
   'img/pic.svg': SVG,
@@ -249,11 +249,26 @@ const url = (label: string, rest = '/'): string =>
   `http://${label}.localhost:${APP_PORT}${rest}`
 let failed = 0
 
-/** Save a screenshot when `E2E_SHOTS` names a directory, for a look at the result. */
+/**
+ * Save screenshots when `E2E_SHOTS` names a directory, for a look at the
+ * result: the page as it is, in the dark scheme, and at a phone's width.
+ */
 async function shot(page: Page, name: string): Promise<void> {
   const directory = process.env.E2E_SHOTS
-  if (directory != null)
-    await page.screenshot({ path: `${directory}/${name}.png` })
+  if (directory == null) return
+  // Past the entrance animation of a screen.
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: `${directory}/${name}.png` })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  // Past the color transitions of buttons and badges.
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${directory}/${name}-dark.png` })
+  await page.emulateMedia({ colorScheme: 'light' })
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: `${directory}/${name}-phone.png` })
+  if (size != null) await page.setViewportSize(size)
 }
 
 /** Run one scenario in a fresh browser context, so each starts with no service worker. */
@@ -330,14 +345,14 @@ await scenario(
   'a folder without index.html renders a file tree and viewers',
   async (page) => {
     await page.goto(url(folder.root.toString()))
-    await page.waitForSelector(
-      '.side file-tree-container, .side [data-file-tree], .tree > *'
-    )
+    await page.waitForSelector('aside file-tree-container')
     // The README opens by default.
     await page.waitForSelector('.prose h1')
     assert.equal(await page.textContent('.prose h1'), 'Fixture folder')
     await page.waitForFunction(
-      () => document.querySelector('.side-status')?.textContent === '8 items'
+      () =>
+        document.querySelector('[data-slot="tree-status"]')?.textContent ===
+        '8 items'
     )
     // The README's relative image loads from the folder.
     await page.waitForFunction(() => {
@@ -346,6 +361,44 @@ await scenario(
       ) as HTMLImageElement | null
       return image != null && image.naturalWidth === 400
     })
+    // Math and a Mermaid diagram are drawn as SVG.
+    await page.waitForSelector(
+      '.prose [data-markdown="math"] svg, .prose math, .prose svg'
+    )
+    await page.waitForFunction(
+      () => document.querySelectorAll('.prose svg').length >= 2
+    )
+    // Math is set in the font its layout was measured with.
+    await page.waitForFunction(() =>
+      document.fonts.check('16px "STIX Two Math"')
+    )
+    // A code block offers Copy and no Download.
+    const controls = await page.evaluate(() =>
+      [...document.querySelectorAll('.prose button')].map(
+        (button) => button.textContent?.trim() ?? ''
+      )
+    )
+    assert.ok(controls.includes('Copy'), 'a code block has Copy')
+    assert.ok(!controls.includes('Download'), 'a code block has no Download')
+    // The Copy icon sits in the middle of its button.
+    const offset = await page.evaluate(() => {
+      const button = document.querySelector(
+        '.prose button[data-code-action="copy"]'
+      ) as HTMLElement
+      const icon = getComputedStyle(button, '::before')
+      return (
+        Number.parseFloat(icon.marginTop) -
+        (button.offsetHeight - Number.parseFloat(icon.height)) / 2
+      )
+    })
+    assert.ok(Math.abs(offset) < 0.6, `the Copy icon is centered: ${offset}`)
+    // A click on Copy marks the button, which swaps its icon for a check.
+    await page.click('.prose button[data-code-action="copy"]')
+    await page.waitForSelector('.prose button[data-copied]')
+    // The diagram takes its colors from the page, so it follows dark mode.
+    await page.evaluate(() =>
+      [...document.querySelectorAll('.prose svg')].at(-1)?.scrollIntoView()
+    )
     await shot(page, 'readme')
     // Code.
     await page.goto(url(folder.root.toString(), '/src/main.ts'))
@@ -365,7 +418,7 @@ await scenario(
     await page.waitForFunction(
       () => document.querySelector('.zoom-label')?.textContent === '100%'
     )
-    await page.click('button[title="Zoom in"]')
+    await page.click('button[aria-label="Zoom in"]')
     assert.equal(await page.textContent('.zoom-label'), '125%')
     await shot(page, 'image')
     // PDF.
@@ -395,7 +448,8 @@ await scenario(
     })
     // A file no viewer opens.
     await page.goto(url(folder.root.toString(), '/data.bin'))
-    await page.waitForSelector('.view .notice a[download]')
+    await page.waitForSelector('.view-binary a[download]')
+    await shot(page, 'binary')
     // A path that does not exist.
     await page.goto(url(folder.root.toString(), '/missing.txt'))
     await page.waitForSelector('[role="alert"] h1')
@@ -403,6 +457,7 @@ await scenario(
       await page.textContent('[role="alert"] h1'),
       'Nothing at this path'
     )
+    await shot(page, 'error')
   }
 )
 
@@ -433,7 +488,7 @@ await scenario('a DNSLink name renders its site', async (page) => {
 
 await scenario('an open share link decrypts in the browser', async (page) => {
   await page.goto(share.link)
-  await page.waitForSelector('.badge.encrypted')
+  await page.waitForSelector('[data-trust="encrypted"]')
   // The key left the address bar before any request.
   assert.ok(!page.url().includes('&k='))
   assert.ok(page.url().startsWith(url(envelopeRoot.toString())))
@@ -445,7 +500,9 @@ await scenario('an open share link decrypts in the browser', async (page) => {
     .evaluate((element) => getComputedStyle(element).color)
   assert.equal(color, 'rgb(4, 5, 6)')
   await page.waitForFunction(
-    () => document.querySelector('.side-status')?.textContent === '5 items'
+    () =>
+      document.querySelector('[data-slot="tree-status"]')?.textContent ===
+      '5 items'
   )
   await shot(page, 'share')
   // No file name reaches the address bar.
@@ -454,7 +511,7 @@ await scenario('an open share link decrypts in the browser', async (page) => {
   await page.reload()
   await page.waitForSelector('input[name="access-key"]')
   assert.match(
-    (await page.textContent('.problem')) ?? '',
+    (await page.textContent('[data-slot="field-error"]')) ?? '',
     /removed from the address bar/
   )
 })
@@ -471,11 +528,13 @@ await scenario(
     )
     await page.click('button[type="submit"]')
     await page.waitForFunction(
-      () => (document.querySelector('.problem')?.textContent ?? '') !== ''
+      () =>
+        (document.querySelector('[data-slot="field-error"]')?.textContent ??
+          '') !== ''
     )
     await page.fill('input[name="access-key"]', restricted.accessKey as string)
     await page.click('button[type="submit"]')
-    await page.waitForSelector('.badge.encrypted')
+    await page.waitForSelector('[data-trust="encrypted"]')
   }
 )
 
@@ -484,15 +543,73 @@ await scenario(
   async (page) => {
     await page.goto(url(envelopeRoot.toString()))
     await page.waitForSelector('input[name="share-link"]')
+    await shot(page, 'unlock')
     await page.fill('input[name="share-link"]', share.link)
     await page.click('button[type="submit"]')
-    await page.waitForSelector('.badge.encrypted')
+    await page.waitForSelector('[data-trust="encrypted"]')
+  }
+)
+
+await scenario(
+  'a folder that holds an envelope asks for its share link',
+  async (page) => {
+    await page.goto(url(envelopeDag.root.toString()))
+    await page.waitForSelector('input[name="share-link"]')
+  }
+)
+
+await scenario('the file browser fits a phone', async (page) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  for (const path of ['/', '/src/main.ts', '/img/pic.svg', '/clip.mp4']) {
+    await page.goto(url(folder.root.toString(), path))
+    await page.waitForSelector('.view')
+    await page.waitForTimeout(500)
+    const wider = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    )
+    assert.equal(wider, 0, `${path} is wider than the window`)
+    const badge = await page.locator('[data-trust]').boundingBox()
+    assert.ok(badge != null && badge.x + badge.width <= 375, `${path} badge`)
+  }
+})
+
+await scenario(
+  'a phone keeps the file sheet open while folders open and close',
+  async (page) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto(url(folder.root.toString()))
+    await page.waitForSelector('.prose h1')
+    await page.click('button[aria-label="Files"]')
+    const sheet = page.locator('[data-slot="sheet-content"]')
+    const tree = sheet.locator('file-tree-container')
+    await tree.getByText('src', { exact: true }).click()
+    await tree.getByText('main.ts', { exact: true }).waitFor()
+    assert.ok(await sheet.isVisible(), 'the sheet closed when a folder opened')
+    await tree.getByText('src', { exact: true }).click()
+    await tree
+      .getByText('main.ts', { exact: true })
+      .waitFor({ state: 'hidden' })
+    assert.ok(await sheet.isVisible(), 'the sheet closed when a folder closed')
+    await tree.getByText('img', { exact: true }).click()
+    await tree.getByText('pic.svg', { exact: true }).click()
+    // A file closes the sheet and opens in the viewer.
+    await sheet.waitFor({ state: 'hidden' })
+    await page.waitForSelector('.stage img')
+    await shot(page, 'sheet-after')
   }
 )
 
 await scenario('the home page opens what is pasted', async (page) => {
   await page.goto(`http://localhost:${APP_PORT}/`)
   await shot(page, 'home')
+  // Each example is a link to stored content on this site.
+  const examples = await page.evaluate(() =>
+    [...document.querySelectorAll('main ul a')].map(
+      (link) => (link as HTMLAnchorElement).hostname
+    )
+  )
+  assert.equal(examples.length, 4)
+  assert.ok(examples.every((host) => host.endsWith('.localhost')))
   await page.fill('input[name="address"]', `ipfs://${site.root}/about/`)
   await page.click('button[type="submit"]')
   await page.waitForSelector('#about')

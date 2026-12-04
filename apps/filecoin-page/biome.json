@@ -3,9 +3,26 @@
   "extends": "//",
   "root": false,
   "files": {
-    "includes": ["**", "!worker-configuration.d.ts"]
+    "includes": ["**", "!worker-configuration.d.ts", "!demo"]
   },
   "overrides": [
+    {
+      "includes": ["src/components/ui/**"],
+      "linter": {
+        "rules": {
+          "a11y": {
+            "noLabelWithoutControl": "off",
+            "useKeyWithClickEvents": "off",
+            "useSemanticElements": "off",
+            "useFocusableInteractive": "off"
+          },
+          "suspicious": {
+            "noArrayIndexKey": "off",
+            "noDoubleEquals": "off"
+          }
+        }
+      }
+    },
     {
       "includes": ["test/**", "e2e/**"],
       "linter": {
@@ -18,5 +35,10 @@
         }
       }
     }
-  ]
+  ],
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
 }

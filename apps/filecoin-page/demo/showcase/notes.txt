@@ -1,0 +1,3 @@
+A plain text file.
+
+It opens in the same reader as code, without highlighting.

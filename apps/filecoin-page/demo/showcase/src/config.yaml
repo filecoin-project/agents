@@ -1,0 +1,9 @@
+routers:
+  - https://cid.contact
+  - https://delegated-ipfs.dev
+resolvers:
+  - https://cloudflare-dns.com/dns-query
+  - https://dns.google/resolve
+fallback:
+  gateways: [https://trustless-gateway.link]
+  after: all listed providers
