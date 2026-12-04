@@ -12,6 +12,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:browser": "turbo run test:browser test:e2e",
     "lint": "turbo run lint",
     "lint:root": "biome check package.json tsconfig.json biome.json pnpm-workspace.yaml turbo.json skills-lock.json .github/release-please-config.json .github/release-please-manifest.json .claude-plugin plugins scripts",
     "check:skills": "node scripts/check-skills.ts",
