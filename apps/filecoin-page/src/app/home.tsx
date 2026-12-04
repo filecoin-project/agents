@@ -4,9 +4,22 @@
  * @module
  */
 
-import { ArrowRight } from 'lucide-react'
-import { type FormEvent, Fragment, useState } from 'react'
+import {
+  AppWindow,
+  ArrowRight,
+  Box,
+  Film,
+  FolderTree,
+  Globe,
+  Image,
+  KeyRound,
+  Link2,
+  type LucideIcon,
+  ShieldCheck,
+} from 'lucide-react'
+import { type FormEvent, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Field, FieldError } from '@/components/ui/field'
 import {
   InputGroup,
@@ -14,38 +27,80 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group'
-import { Separator } from '@/components/ui/separator'
 import { contentUrl, dnslinkUrl, parseAddressInput } from '../shared/address.ts'
 import { mount, Page } from './ui.tsx'
 
 /** What the field says it recognized, by kind of address. */
 const KINDS = {
-  content: 'CID',
-  dnslink: 'Domain',
-  share: 'Share link',
+  content: { label: 'CID', icon: Box },
+  dnslink: { label: 'Domain', icon: Globe },
+  share: { label: 'Share link', icon: KeyRound },
 } as const
 
-/** What the gateway does, each as a term and its meaning. */
-const POINTS = [
+/** What the gateway does, each as an icon, a term, and its meaning. */
+const POINTS: readonly (readonly [LucideIcon, string, string])[] = [
   [
+    ShieldCheck,
     'Verified',
     'Every block is checked against its CID before any of it is shown.',
   ],
   [
+    KeyRound,
     'Private',
     'Share links are decrypted in this browser. The key never leaves the page.',
   ],
   [
+    AppWindow,
     'Pages, files, folders',
     'A folder with an index.html opens as a web page. Anything else opens in a viewer or a file tree.',
   ],
-] as const
+]
+
+/**
+ * Stored content to try, one of each kind the gateway opens. The folder is
+ * `demo/showcase`, and the rest is the public content the live checks read.
+ */
+const EXAMPLES: readonly (readonly [LucideIcon, string, string])[] = [
+  [
+    FolderTree,
+    'A folder',
+    'bafybeie4wfbrdssutjdqosorlg362wmfihb7hc6eyhnvzovl4ixtay72ne',
+  ],
+  [Globe, 'A website', 'peerpad.net'],
+  [
+    Image,
+    'An image',
+    'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy',
+  ],
+  [
+    Film,
+    'A video',
+    'bafybeigagd5nmnn2iys2f3doro7ydrevyr2mzarwidgadawmamiteydbzi',
+  ],
+]
+
+/**
+ * Where an address opens on this site, or `undefined` when it is not one.
+ *
+ * @param address - A CID, a DNSLink name, or a share link.
+ */
+function addressUrl(address: string): string | undefined {
+  const parsed = parseAddressInput(address)
+  if (parsed == null) return undefined
+  const { host, protocol } = location
+  if (parsed.kind === 'dnslink')
+    return dnslinkUrl(parsed.domain, host, protocol, parsed.rest)
+  if (parsed.kind === 'share')
+    return contentUrl(parsed.cid, host, protocol, `/#${parsed.fragment}`)
+  return contentUrl(parsed.cid, host, protocol, parsed.rest)
+}
 
 /** The home page. */
 function Home() {
   const [value, setValue] = useState('')
   const [problem, setProblem] = useState('')
   const parsed = value.trim() === '' ? undefined : parseAddressInput(value)
+  const kind = parsed == null ? undefined : KINDS[parsed.kind]
 
   const open = (event: FormEvent): void => {
     event.preventDefault()
@@ -54,14 +109,7 @@ function Home() {
       return
     }
     try {
-      const { host, protocol } = location
-      if (parsed.kind === 'dnslink')
-        location.assign(dnslinkUrl(parsed.domain, host, protocol, parsed.rest))
-      else if (parsed.kind === 'share')
-        location.assign(
-          contentUrl(parsed.cid, host, protocol, `/#${parsed.fragment}`)
-        )
-      else location.assign(contentUrl(parsed.cid, host, protocol, parsed.rest))
+      location.assign(addressUrl(value) as string)
     } catch (error) {
       setProblem(
         error instanceof Error
@@ -84,13 +132,16 @@ function Home() {
         <form className="mt-10" noValidate onSubmit={open}>
           <Field data-invalid={problem !== '' || undefined}>
             <InputGroup className="h-14 border-input bg-background pr-1 shadow-xs">
+              <InputGroupAddon align="inline-start" className="pl-5">
+                <Link2 />
+              </InputGroupAddon>
               <InputGroupInput
                 aria-invalid={problem !== '' || undefined}
                 aria-label="Address"
                 autoCapitalize="off"
                 autoComplete="off"
                 autoFocus
-                className="h-full pl-5 font-mono text-[15px] placeholder:font-sans"
+                className="h-full pl-3 font-mono text-[15px] placeholder:font-sans"
                 name="address"
                 onChange={(event) => {
                   setValue(event.target.value)
@@ -101,9 +152,10 @@ function Home() {
                 value={value}
               />
               <InputGroupAddon align="inline-end">
-                {parsed != null && (
+                {kind != null && (
                   <Badge className="max-sm:hidden" variant="secondary">
-                    {KINDS[parsed.kind]}
+                    <kind.icon data-icon="inline-start" />
+                    {kind.label}
                   </Badge>
                 )}
                 <InputGroupButton
@@ -120,13 +172,33 @@ function Home() {
             <FieldError className="pl-5">{problem}</FieldError>
           </Field>
         </form>
-        <dl className="mt-16 grid gap-x-8 gap-y-4 text-sm/6 sm:grid-cols-[11rem_1fr]">
-          {POINTS.map(([term, meaning], index) => (
-            <Fragment key={term}>
-              {index > 0 && <Separator className="sm:col-span-2" />}
-              <dt className="font-medium">{term}</dt>
+        <ul className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+          <li className="mr-1 text-muted-foreground">Try</li>
+          {EXAMPLES.map(([Icon, label, address]) => (
+            <li key={label}>
+              <Button
+                nativeButton={false}
+                render={<a href={addressUrl(address)} />}
+                size="sm"
+                variant="outline"
+              >
+                <Icon data-icon="inline-start" />
+                {label}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <dl className="mt-16 grid gap-x-8 gap-y-8 border-t pt-8 text-sm/6 sm:grid-cols-3">
+          {POINTS.map(([Icon, term, meaning]) => (
+            <div className="flex flex-col gap-1.5" key={term}>
+              <dt className="flex flex-col gap-3 font-medium">
+                <span className="grid size-9 place-items-center rounded-xl bg-accent text-primary">
+                  <Icon aria-hidden className="size-[18px]" />
+                </span>
+                {term}
+              </dt>
               <dd className="text-pretty text-muted-foreground">{meaning}</dd>
-            </Fragment>
+            </div>
           ))}
         </dl>
       </div>

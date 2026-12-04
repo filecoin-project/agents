@@ -602,6 +602,14 @@ await scenario(
 await scenario('the home page opens what is pasted', async (page) => {
   await page.goto(`http://localhost:${APP_PORT}/`)
   await shot(page, 'home')
+  // Each example is a link to stored content on this site.
+  const examples = await page.evaluate(() =>
+    [...document.querySelectorAll('main ul a')].map(
+      (link) => (link as HTMLAnchorElement).hostname
+    )
+  )
+  assert.equal(examples.length, 4)
+  assert.ok(examples.every((host) => host.endsWith('.localhost')))
   await page.fill('input[name="address"]', `ipfs://${site.root}/about/`)
   await page.click('button[type="submit"]')
   await page.waitForSelector('#about')
