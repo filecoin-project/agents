@@ -1012,29 +1012,21 @@ function siteRules(root: Root): Promise<RedirectRule[] | undefined> {
 const ruleFiles = new Map<string, Promise<boolean>>()
 
 /**
- * Whether a site root has a `_redirects` file, without reading it. At the
- * root CID the root's block answers, which the shell asks for next in any
- * case. A lookup that fails counts as yes for that request.
+ * Whether a site root has a `_redirects` file, without reading it. The
+ * block of the site's root directory answers, which the shell asks for
+ * next in any case. A lookup that fails counts as yes for that request.
  */
 function hasRulesFile(root: Root): Promise<boolean> {
   const key = ruleKey(root)
   let found = ruleFiles.get(key)
   if (found == null) {
-    const { cid, base } = root
-    found = (
-      base.length === 0
-        ? gateway.has(cid, REDIRECTS_FILE)
-        : gateway.stat(cid, [...base, REDIRECTS_FILE]).then(
-            () => true,
-            (error: unknown) => {
-              if (namesNothing(error)) return false
-              throw error
-            }
-          )
-    ).catch(() => {
-      ruleFiles.delete(key)
-      return true
-    })
+    // The directory's own block lists the name, so the file's bytes are never asked for.
+    found = gateway
+      .has(root.cid, REDIRECTS_FILE, undefined, root.base)
+      .catch(() => {
+        ruleFiles.delete(key)
+        return true
+      })
     ruleFiles.set(key, found)
     for (const oldest of ruleFiles.keys()) {
       if (ruleFiles.size <= MAX_RULE_ROOTS) break
@@ -1050,9 +1042,8 @@ async function readRules({
   base,
 }: Root): Promise<RedirectRule[] | undefined> {
   const path = [...base, REDIRECTS_FILE]
-  // At the root CID the root's block says whether the file is there, so no provider is asked for a file most sites lack.
-  if (base.length === 0 && !(await gateway.has(cid, REDIRECTS_FILE)))
-    return undefined
+  // The site root's block says whether the file is there, so no provider is asked for a file most sites lack.
+  if (!(await hasRulesFile({ cid, base }))) return undefined
   let info: Stat
   try {
     info = await gateway.stat(cid, path)
