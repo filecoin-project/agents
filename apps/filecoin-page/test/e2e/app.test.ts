@@ -2,7 +2,7 @@
  * End-to-end tests. `global-setup.ts` builds the app against fake services
  * and serves it. Each test opens a fresh Chromium profile on the served app
  * and goes through one kind of content: a stored website, a file tree and
- * its viewers, DNSLink names, and share links.
+ * its viewers, DNSLink names, share links, and pieces.
  *
  * These tests drive whole pages from Node.js with Playwright, because each
  * root CID is its own origin with its own service worker. Vitest Browser
@@ -16,10 +16,13 @@
  */
 
 import { readFile } from 'node:fs/promises'
+import { CID } from 'multiformats/cid'
 import { type Browser, chromium, type Page } from 'playwright'
 import { afterAll, beforeAll, expect, inject, test } from 'vitest'
 import { dnslinkLabel } from '../../src/shared/address.ts'
+import { pieceLabel } from '../../src/shared/piece.ts'
 import { pattern } from '../helpers/fixture.ts'
+import { pieceOf } from '../helpers/pieces.ts'
 
 const content = inject('e2e')
 const apex = `http://localhost:${content.port}`
@@ -526,4 +529,181 @@ scenario('the home page opens what is pasted', async (page) => {
   await page.fill('input[name="address"]', `ipfs://${content.site}/about/`)
   await page.click('button[type="submit"]')
   await page.waitForSelector('#about')
+})
+
+/** The URL of a path on a piece's origin. */
+const piece = (name: keyof typeof content.pieces, rest = '/'): string =>
+  url(content.pieces[name].label, rest)
+
+/** Wait for an error screen and return its title. */
+async function errorTitle(page: Page): Promise<string | null> {
+  await page.waitForSelector('[role="alert"] h1')
+  return await page.textContent('[role="alert"] h1')
+}
+
+/** Wait until the code viewer shows some text. */
+const showsCode = (page: Page, text: string): Promise<unknown> =>
+  page.waitForFunction((wanted) => {
+    const host = document.querySelector('.view-code')?.firstElementChild
+    return (host?.shadowRoot?.textContent ?? host?.textContent ?? '').includes(
+      wanted
+    )
+  }, text)
+
+scenario('a CAR piece opens from the checked piece', async (page) => {
+  await page.goto(piece('folder'))
+  await page.waitForSelector('[data-trust="verified"]')
+  // No router lists the CAR's root, so the piece keeps its own origin.
+  expect(page.url()).toBe(piece('folder'))
+  await page.waitForFunction(
+    () => document.querySelector('.prose h1')?.textContent === 'Piece folder'
+  )
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-slot="tree-status"]')?.textContent ===
+      '4 items'
+  )
+  await shot(page, 'piece')
+  // The stat names the CAR's root, and a path inside it opens its viewer.
+  const root = await page.evaluate(async () => {
+    const response = await fetch('/_fp/api/stat?path=%2F')
+    return ((await response.json()) as { stat: { cid: string } }).stat.cid
+  })
+  expect(root).toBe(content.pieceFolderRoot)
+  await page.goto(piece('folder', '/notes/deep.txt'))
+  await showsCode(page, 'deep inside the piece')
+  // A seek reads a range of the checked copy.
+  await page.goto(piece('folder', '/clip.webm'))
+  await page.waitForSelector('.view-video video')
+  const played = await page.evaluate(SEEK)
+  expect(played.width).toBe(64)
+  expect(played.time).toBeCloseTo(3, 1)
+  const range = await page.evaluate(async () => {
+    const response = await fetch('/clip.webm', {
+      headers: { range: 'bytes=100-299' },
+    })
+    return {
+      status: response.status,
+      length: (await response.arrayBuffer()).byteLength,
+    }
+  })
+  expect(range).toStrictEqual({ status: 206, length: 200 })
+  // The header offers the checked piece itself, as the CAR it is.
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('[data-piece-info]'),
+  ])
+  expect(download.suggestedFilename()).toBe(`${content.pieces.folder.cid}.car`)
+  const saved = await readFile(await download.path())
+  expect(pieceOf(new Uint8Array(saved)).cid.toString()).toBe(
+    content.pieces.folder.cid
+  )
+})
+
+scenario('a piece that is one file opens in its viewer', async (page) => {
+  // The piece is on calibration only: mainnet is asked first and has no copy.
+  await page.goto(piece('file'))
+  await showsCode(page, 'A raw piece: one text file')
+  await page.waitForSelector('[data-trust="verified"]')
+  const head = await page.evaluate(async () => {
+    const response = await fetch('/', { headers: { range: 'bytes=2-6' } })
+    return {
+      status: response.status,
+      text: await response.text(),
+      type: response.headers.get('content-type'),
+    }
+  })
+  expect(head).toStrictEqual({
+    status: 206,
+    text: 'raw p',
+    type: 'text/plain; charset=utf-8',
+  })
+  // A file has no paths under it.
+  await page.goto(piece('file', '/nothing'))
+  expect(await errorTitle(page)).toBe('Nothing at this path')
+})
+
+scenario(
+  'a CAR piece with an indexed root opens on the root origin',
+  async (page) => {
+    await page.goto(piece('indexed', '/about/?network=mainnet'))
+    await page.waitForSelector('#about')
+    // The link's hints are for the piece and stay behind.
+    expect(page.url()).toBe(url(content.site, '/about/'))
+  }
+)
+
+scenario('a share link opens an encrypted piece', async (page) => {
+  await page.goto(piece('envelope', `/_fp/share${content.pieceShareFragment}`))
+  await page.waitForSelector('[data-trust="encrypted"]')
+  expect(page.url().includes('&k=')).toBe(false)
+  expect(page.url().startsWith(piece('envelope'))).toBeTruthy()
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[data-slot="tree-status"]')?.textContent ===
+      '1 item'
+  )
+  // Without its link the piece asks for one.
+  await page.goto(piece('envelope'))
+  await page.waitForSelector('input[name="share-link"]')
+})
+
+scenario('a piece that fails its check shows nothing', async (page) => {
+  await page.goto(piece('tampered'))
+  expect(await errorTitle(page)).toBe('Piece failed verification')
+  const kept = await page.evaluate(async () => {
+    const cache = await caches.open('fp-piece-v1')
+    return (await cache.keys()).length
+  })
+  expect(kept).toBe(0)
+})
+
+scenario(
+  'a piece over the size limit gets the unverified provider link',
+  async (page) => {
+    await page.goto(piece('large'))
+    expect(await errorTitle(page)).toBe('Piece too large to verify here')
+    const link = await page.getAttribute('[role="alert"] a', 'href')
+    expect(link).toBe(`${content.provider}/public/${content.pieces.large.cid}`)
+    await shot(page, 'piece-too-large')
+  }
+)
+
+scenario('a link can name the provider of a piece', async (page) => {
+  await page.goto(piece('unknown'))
+  expect(await errorTitle(page)).toBe('No provider has this piece')
+  await page.goto(
+    piece('unknown', `/?provider=${encodeURIComponent(content.provider)}`)
+  )
+  await showsCode(page, 'not on chain yet')
+})
+
+scenario('the apex and the address box open pieces', async (page) => {
+  const { cid } = content.pieces.file
+  await page.goto(`${apex}/piece/${cid}`)
+  await showsCode(page, 'A raw piece')
+  expect(page.url()).toBe(piece('file'))
+  // A legacy PieceCID v1 is refused with the reason, by the Worker and by the address box.
+  const v1 = 'baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
+  const refused = await page.request.get(`${apex}/piece/${v1}`)
+  expect(refused.status()).toBe(400)
+  expect(await refused.text()).toContain('legacy PieceCID v1')
+  await page.goto(`${apex}/`)
+  await page.fill('input[name="address"]', v1)
+  await page.click('button[type="submit"]')
+  await page.waitForFunction(() =>
+    (document.querySelector('form')?.textContent ?? '').includes(
+      'legacy PieceCID v1'
+    )
+  )
+  // A provider's own URL of a piece opens the piece and asks that provider.
+  await page.fill(
+    'input[name="address"]',
+    `${content.provider}/piece/${content.pieces.unknown.cid}`
+  )
+  await page.click('button[type="submit"]')
+  await showsCode(page, 'not on chain yet')
+  expect(new URL(page.url()).host.split('.')[0]).toBe(
+    pieceLabel(CID.parse(content.pieces.unknown.cid))
+  )
 })

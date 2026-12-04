@@ -62,3 +62,22 @@ export const FALLBACK_GATEWAYS: readonly string[] = (
   .split(',')
   .map((gateway) => gateway.trim().replace(/\/$/, ''))
   .filter((gateway) => gateway !== '')
+
+/**
+ * The largest piece the gateway downloads and checks, in bytes. Set
+ * `VITE_MAX_PIECE_BYTES` for another limit. Unset, the loader's own 2 GiB applies.
+ */
+export const MAX_PIECE_BYTES: number | undefined =
+  import.meta.env.VITE_MAX_PIECE_BYTES == null
+    ? undefined
+    : Number(import.meta.env.VITE_MAX_PIECE_BYTES)
+
+/**
+ * The Filecoin API that finds the storage providers of a piece. Set
+ * `VITE_FILECOIN_API` for another deployment.
+ *
+ * @see https://api.filecoin.io/docs
+ */
+export const FILECOIN_API: string =
+  (import.meta.env.VITE_FILECOIN_API as string | undefined) ??
+  'https://api.filecoin.io'

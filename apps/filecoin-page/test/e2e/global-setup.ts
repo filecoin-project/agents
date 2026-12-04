@@ -21,6 +21,7 @@ import {
 } from '@filecoin-project/encryption'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import type { TestProject } from 'vitest/node'
+import { pieceLabel } from '../../src/shared/piece.ts'
 import {
   buildDag,
   childOf,
@@ -29,6 +30,7 @@ import {
   fakeWeb,
   pattern,
 } from '../helpers/fixture.ts'
+import { carOf, pieceOf, type StoredPiece } from '../helpers/pieces.ts'
 
 /** The port `vite preview` serves the app on. */
 const APP_PORT = 4390
@@ -52,6 +54,38 @@ export interface E2eContext {
   restrictedLink: string
   /** The Access key of the restricted link. */
   accessKey: string
+  /** Pieces, each by its PieceCID v2 and the label of its origin. */
+  pieces: Record<
+    | 'folder'
+    | 'file'
+    | 'indexed'
+    | 'envelope'
+    | 'tampered'
+    | 'large'
+    | 'unknown',
+    { cid: string; label: string }
+  >
+  /** The root CID of the CAR in the `folder` piece. */
+  pieceFolderRoot: string
+  /** The fragment of a share link for the `envelope` piece, with its key. */
+  pieceShareFragment: string
+  /** The fixture's origin, which is also the one storage provider. */
+  provider: string
+}
+
+/** The most bytes of a piece the app built for these tests downloads. */
+const MAX_PIECE_BYTES = 3 * 1024 * 1024
+
+/** What the fixture serves about pieces. */
+interface PieceFixture {
+  /** Every piece the provider holds, by PieceCID. */
+  held: Map<string, StoredPiece>
+  /** The network whose index lists each piece. One that is missing is in no index. */
+  network: Map<string, string>
+  /** PieceCIDs the provider sends with one bit flipped. */
+  tampered: Set<string>
+  /** CIDs for which the router lists no gateway. */
+  unlisted: Set<string>
 }
 
 declare module 'vitest' {
@@ -117,8 +151,81 @@ function memoryInput(tree: Record<string, string | Uint8Array>): {
 }
 
 /** The fake router, gateway, and resolver, over HTTP. */
-async function startFixture(dags: Dag[], names: Record<string, string>) {
+async function startFixture(
+  dags: Dag[],
+  names: Record<string, string>,
+  pieces: PieceFixture
+) {
   let web: ReturnType<typeof fakeWeb> | undefined
+  /** Answer what the Filecoin API, a storage provider's piece routes, and IPNI's piece lookup answer. */
+  const servePiece = (
+    url: URL,
+    origin: string,
+    method: string | undefined
+  ):
+    | {
+        status: number
+        headers?: Record<string, string>
+        body?: Uint8Array | string
+      }
+    | undefined => {
+    const json = (body: unknown, status = 200) => ({
+      status,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const [, first, second, third] = url.pathname.split('/')
+    if (first === 'get' && second != null) {
+      const network = url.searchParams.get('network') ?? 'mainnet'
+      if (pieces.network.get(second) !== network)
+        return json({ error: { code: 'not_found' } }, 404)
+      return { status: 302, headers: { location: `${origin}/piece/${second}` } }
+    }
+    if (first === 'v1' && third === 'pieces') {
+      const cid = url.searchParams.get('cid') ?? ''
+      return json({
+        data:
+          pieces.network.get(cid) === second
+            ? [{ cid, removed: false, providerId: '1' }]
+            : [],
+      })
+    }
+    if (first === 'v1' && third === 'providers')
+      return json({ data: { serviceUrl: origin, active: true } })
+    // Curio answers the old route with a redirect to the new one.
+    if (first === 'piece' && second != null)
+      return { status: 301, headers: { location: `/public/${second}` } }
+    if (first === 'public' && second != null) {
+      const piece = pieces.held.get(second)
+      if (piece == null) return { status: 404, body: 'not found' }
+      let { bytes } = piece
+      if (pieces.tampered.has(second)) {
+        bytes = bytes.slice()
+        const middle = bytes.length >> 1
+        bytes[middle] = (bytes[middle] as number) ^ 1
+      }
+      return {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(bytes.length),
+          etag: `"${second}"`,
+        },
+        ...(method !== 'HEAD' && { body: bytes }),
+      }
+    }
+    if (url.pathname.startsWith('/routing/')) {
+      // No provider announces a piece endpoint, and the roots of some CARs have no gateway.
+      const cid = url.pathname.split('/').at(-1) ?? ''
+      if (
+        url.searchParams.get('filter-protocols')?.includes('piece-http') ===
+          true ||
+        pieces.unlisted.has(cid)
+      )
+        return json({ Providers: null }, 404)
+    }
+    return undefined
+  }
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host}`)
@@ -148,6 +255,16 @@ async function startFixture(dags: Dag[], names: Record<string, string>) {
           'content-type': 'application/dns-json',
         })
         response.end(JSON.stringify(body))
+        return
+      }
+      const piece = servePiece(
+        url,
+        `http://${request.headers.host}`,
+        request.method
+      )
+      if (piece != null) {
+        response.writeHead(piece.status, { ...headers, ...piece.headers })
+        response.end(piece.body)
         return
       }
       const target = url.pathname.startsWith('/routing/')
@@ -231,11 +348,79 @@ export default async function setup(project: TestProject): Promise<() => void> {
   )
   const envelopeRoot = await childOf(envelopeDag, 'encrypted.fee')
 
-  const fixture = await startFixture([site, folder, envelopeDag], {
-    'site.test': `/ipfs/${site.root}`,
-    'alias.test': '/ipns/site.test',
-    'key.test':
-      '/ipns/k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
+  // Pieces. The provider holds every one, and the API's index lists all but `unknown`.
+  const pieceFolder = await buildDag(
+    {
+      'README.md': '# Piece folder\n\nRead from a checked piece.\n',
+      'notes/deep.txt': 'deep inside the piece\n',
+      'clip.webm': clip,
+    },
+    { chunk: 64 * 1024, width: 174 }
+  )
+  const pieceSecret = memoryInput({
+    'vault/piece-notes.md': '# Piece secret\n\nStored as a piece.\n',
+  })
+  const piecePlan = await planInnerCar(pieceSecret.input, pieceSecret.source)
+  const pieceSealed = await encryptPlan(piecePlan, pieceSecret.source, {
+    credentials: { owner },
+    dataSets: [],
+  })
+  const pieceEnvelopeDag = await buildDag(
+    { 'encrypted.fee': await collect(pieceSealed.envelope) },
+    { chunk: 64 * 1024, width: 174 }
+  )
+  const stored = {
+    // A CAR whose root no router lists, written root last as `filecoin put` writes it.
+    folder: pieceOf(await carOf(pieceFolder, true)),
+    // One file, on calibration only.
+    file: pieceOf(
+      new TextEncoder().encode(
+        `A raw piece: one text file, stored without a CAR around it.\n${'line\n'.repeat(40)}`
+      )
+    ),
+    // A CAR whose root has an IPFS origin: the stored website of the other tests.
+    indexed: pieceOf(await carOf(site)),
+    envelope: pieceOf(await carOf(pieceEnvelopeDag)),
+    tampered: pieceOf(pattern(70_000, 11)),
+    large: pieceOf(pattern(MAX_PIECE_BYTES + 1, 13)),
+    // In no index: only a link that names the provider finds it.
+    unknown: pieceOf(new TextEncoder().encode('not on chain yet\n'.repeat(8))),
+  }
+  const pieces: PieceFixture = {
+    held: new Map(
+      Object.values(stored).map((piece) => [piece.cid.toString(), piece])
+    ),
+    network: new Map(
+      Object.entries(stored)
+        .filter(([name]) => name !== 'unknown')
+        .map(([name, piece]) => [
+          piece.cid.toString(),
+          name === 'file' ? 'calibration' : 'mainnet',
+        ])
+    ),
+    tampered: new Set([stored.tampered.cid.toString()]),
+    unlisted: new Set([
+      pieceFolder.root.toString(),
+      pieceEnvelopeDag.root.toString(),
+    ]),
+  }
+
+  const fixture = await startFixture(
+    [site, folder, envelopeDag],
+    {
+      'site.test': `/ipfs/${site.root}`,
+      'alias.test': '/ipns/site.test',
+      'key.test':
+        '/ipns/k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
+    },
+    pieces
+  )
+  const pieceShare = await createShare({
+    sender: { owner },
+    rootCid: pieceEnvelopeDag.root,
+    labels: pieceSealed.labels,
+    mode: 'open',
+    viewer: `http://localhost:${APP_PORT}/`,
   })
 
   const share = await createShare({
@@ -269,6 +454,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
     VITE_ALLOW_HTTP: 'true',
     // The tests reach nothing outside localhost.
     VITE_FALLBACK_GATEWAYS: '',
+    VITE_FILECOIN_API: fixture.origin,
+    VITE_MAX_PIECE_BYTES: String(MAX_PIECE_BYTES),
   }
   const built = spawnSync('pnpm', ['build'], {
     cwd: here,
@@ -309,6 +496,15 @@ export default async function setup(project: TestProject): Promise<() => void> {
     shareLink: share.link,
     restrictedLink: restricted.link,
     accessKey: restricted.accessKey as string,
+    pieces: Object.fromEntries(
+      Object.entries(stored).map(([name, piece]) => [
+        name,
+        { cid: piece.cid.toString(), label: pieceLabel(piece.cid) as string },
+      ])
+    ) as E2eContext['pieces'],
+    pieceFolderRoot: pieceFolder.root.toString(),
+    pieceShareFragment: pieceShare.link.slice(pieceShare.link.indexOf('#')),
+    provider: fixture.origin,
   })
 
   return () => {

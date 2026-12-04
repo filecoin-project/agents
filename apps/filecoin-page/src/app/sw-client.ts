@@ -8,6 +8,8 @@
 import { encodePath } from '../shared/address.ts'
 import {
   type ApiError,
+  PIECE_PATH,
+  type PieceReply,
   STAT_PATH,
   type Stat,
   type StatReply,
@@ -22,6 +24,8 @@ export class AppError extends Error {
   override readonly name = 'AppError'
   /** The stable code, such as `not-found` or `no-providers`. */
   readonly code: string
+  /** For a piece that is not downloaded here: a provider's own link to it, which nothing checks. */
+  direct?: string
 
   /**
    * @param code - The stable code.
@@ -33,8 +37,20 @@ export class AppError extends Error {
   }
 }
 
-const fromApi = (error: ApiError): AppError =>
-  new AppError(error.code, error.message)
+/**
+ * The page's error for a failure the service worker reported.
+ *
+ * @param error - The failure.
+ */
+export function fromApi(
+  error: Pick<ApiError, 'message' | 'direct'> & {
+    code: string
+  }
+): AppError {
+  const failure = new AppError(error.code, error.message)
+  if (error.direct != null) failure.direct = error.direct
+  return failure
+}
 
 /** Milliseconds to wait for the worker to take control before one reload. */
 const CONTROL_TIMEOUT_MS = 4000
@@ -108,6 +124,30 @@ export async function statPath(
   const reply = (await response.json()) as StatReply
   if ('error' in reply) throw fromApi(reply.error)
   return reply.stat
+}
+
+/**
+ * Ask the service worker how far this origin's piece is.
+ *
+ * @param start - Set for a page's first question, which starts a load that failed before again.
+ * @throws {AppError} `failed` when the worker does not answer.
+ */
+export async function pieceStatus(start: boolean): Promise<PieceReply> {
+  const params = new URLSearchParams(location.search)
+  const query = new URLSearchParams()
+  // The piece's link says where to look for it.
+  for (const name of ['network', 'provider']) {
+    const value = params.get(name)
+    if (value != null) query.set(name, value)
+  }
+  if (start) query.set('start', '1')
+  const response = await fetch(`${PIECE_PATH}?${query}`)
+  if (!(response.headers.get('content-type') ?? '').includes('json'))
+    throw new AppError(
+      'failed',
+      'The service worker did not answer. Reload the page.'
+    )
+  return (await response.json()) as PieceReply
 }
 
 /**

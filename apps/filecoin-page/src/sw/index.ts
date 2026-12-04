@@ -7,6 +7,11 @@
  * should open instead. Decrypted files are relayed from the page that holds
  * the key, so no key ever reaches the worker.
  *
+ * On a piece's origin it downloads the whole piece, checks it against its
+ * PieceCID, and then serves it from the checked copy: a CAR through the same
+ * gateway, with the piece as its only source of blocks, and anything else
+ * as one file.
+ *
  * @see https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API
  * @module
  */
@@ -16,8 +21,17 @@ import { clampTtl, type DnsLink, resolveDnsLink } from '../ipfs/dnslink.ts'
 import { RetrievalError, STATUS } from '../ipfs/errors.ts'
 import { Gateway, type OpenFile } from '../ipfs/gateway.ts'
 import { type ByteStore, Network } from '../ipfs/network.ts'
+import { findProviders } from '../ipfs/routing.ts'
+import { parseNetwork, providerBase } from '../piece/lookup.ts'
+import {
+  type LoadRequest,
+  PieceLoader,
+  type PieceStore,
+  VerifiedPiece,
+} from '../piece/piece.ts'
 import {
   asksDownload,
+  cidLabel,
   PathError,
   parseSiteHost,
   pathSegments,
@@ -26,15 +40,21 @@ import {
   ALLOW_HTTP,
   DNS_RESOLVERS,
   FALLBACK_GATEWAYS,
+  FILECOIN_API,
+  MAX_PIECE_BYTES,
   ROUTERS,
 } from '../shared/config.ts'
 import { contentTypeHeader, typeFromName, viewerKind } from '../shared/media.ts'
+import { parsePiece } from '../shared/piece.ts'
 import {
   type ApiError,
   ASSETS_PREFIX,
   BROWSE_PREFIX,
   ENCRYPTED_PREFIX,
   ENVELOPE_NAME,
+  PIECE_PATH,
+  PIECE_RAW_PATH,
+  type PieceReply,
   type ProvidersMessage,
   type ReadChunk,
   type ReadHead,
@@ -42,11 +62,12 @@ import {
   type SessionsRequest,
   SHARE_PATH,
   STAT_PATH,
+  type Stat,
   type StatReply,
   TREE_PATH,
   type TreeLine,
 } from '../shared/protocol.ts'
-import { parseRange } from '../shared/range.ts'
+import { parseRange, resolveRange } from '../shared/range.ts'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -59,6 +80,12 @@ declare const self: ServiceWorkerGlobalScope
  * cache, which no page can write.
  */
 const DATA_CACHE = 'fp-data-v1'
+/**
+ * The cache of a piece's chunks. Page script can write it too. A copy found
+ * here is hashed again before it is used, and every chunk is checked against
+ * a SHA-256 in the worker's memory each time it is read.
+ */
+const PIECE_CACHE = 'fp-piece-v1'
 /** Pages whose root is remembered before the pages that have closed are dropped from the map. */
 const MAX_BOUND_CLIENTS = 64
 /** Milliseconds between two checks for a new shell. */
@@ -101,7 +128,8 @@ const store: ByteStore = {
   },
 }
 
-const gateway = new Gateway(
+/** The gateway of this origin. On a piece's origin it is replaced by one that reads the checked piece. */
+let gateway = new Gateway(
   new Network({
     routers: ROUTERS,
     store,
@@ -109,6 +137,205 @@ const gateway = new Gateway(
     fallbacks: FALLBACK_GATEWAYS,
   })
 )
+
+/** A piece's chunks in the Cache API, one entry for each. */
+const pieceStore: PieceStore = {
+  async get(key) {
+    const cache = await caches.open(PIECE_CACHE)
+    const response = await cache.match(`/_fp/piece-data/${key}`)
+    return response == null
+      ? undefined
+      : new Uint8Array(await response.arrayBuffer())
+  },
+  async set(key, bytes) {
+    const cache = await caches.open(PIECE_CACHE)
+    await cache.put(`/_fp/piece-data/${key}`, new Response(bytes as BodyInit))
+  },
+  async clear(prefix) {
+    if (prefix === '') {
+      await caches.delete(PIECE_CACHE)
+      return
+    }
+    const cache = await caches.open(PIECE_CACHE)
+    const start = `/_fp/piece-data/${prefix}`
+    for (const request of await cache.keys())
+      if (new URL(request.url).pathname.startsWith(start))
+        await cache.delete(request)
+  },
+}
+
+/** What this origin's PieceCID says about its piece, or `undefined` on any other origin. */
+const piece = site?.kind === 'piece' ? parsePiece(site.piece) : undefined
+
+/** The loader of this origin's piece, or `undefined` on any other origin. */
+const loader =
+  piece == null
+    ? undefined
+    : new PieceLoader(piece, {
+        store: pieceStore,
+        api: FILECOIN_API,
+        routers: ROUTERS,
+        allowHttp: ALLOW_HTTP,
+        ...(MAX_PIECE_BYTES != null && { maxBytes: MAX_PIECE_BYTES }),
+        async free() {
+          const { quota, usage } = await navigator.storage.estimate()
+          return quota == null ? undefined : quota - (usage ?? 0)
+        },
+        // A CAR whose root a router lists has an IPFS origin, which opens it block by block.
+        listed(root, signal) {
+          if (cidLabel(root) == null) return Promise.resolve(false)
+          return new Promise<boolean>((resolve) => {
+            const found = new AbortController()
+            void findProviders(root, {
+              routers: ROUTERS,
+              allowHttp: ALLOW_HTTP,
+              signal: AbortSignal.any([signal, found.signal]),
+              onProvider() {
+                resolve(true)
+                found.abort()
+              },
+            }).then(
+              () => resolve(false),
+              () => resolve(false)
+            )
+          })
+        },
+      })
+
+/** The piece that {@link gateway} reads now. */
+let served: VerifiedPiece | undefined
+
+/**
+ * What a request says about where the piece is: the `network` and
+ * `provider` of its own URL, or of the page it came from.
+ */
+async function loadRequest(event: FetchEvent, url: URL): Promise<LoadRequest> {
+  let params = url.searchParams
+  if (
+    event.request.mode !== 'navigate' &&
+    !params.has('network') &&
+    !params.has('provider')
+  ) {
+    const client =
+      event.clientId === '' ? undefined : await self.clients.get(event.clientId)
+    const from = client?.url ?? event.request.referrer
+    if (from !== '') params = new URL(from).searchParams
+  }
+  return {
+    network: parseNetwork(params.get('network')),
+    hint: providerBase(params.get('provider'), ALLOW_HTTP),
+  }
+}
+
+/**
+ * The checked piece of this origin. It is loaded when no copy is in memory,
+ * which is also the case after the worker restarts.
+ *
+ * @throws {RetrievalError} When the piece cannot be loaded, or opens on its IPFS origin instead.
+ */
+async function verifiedPiece(
+  event: FetchEvent,
+  url: URL
+): Promise<VerifiedPiece> {
+  if (loader == null)
+    throw new RetrievalError('not-found', 'This host serves no piece')
+  const loaded =
+    loader.verified ?? (await loader.load(await loadRequest(event, url)))
+  if (!(loaded instanceof VerifiedPiece))
+    throw new RetrievalError(
+      'not-found',
+      'This piece opens on the origin of its IPFS root'
+    )
+  if (served !== loaded) {
+    served = loaded
+    envelope = undefined
+    // The piece is the only source of blocks: no router and no provider is asked.
+    gateway = new Gateway(
+      new Network({ routers: [], store: loaded.blocks, fallbacks: [] })
+    )
+  }
+  return loaded
+}
+
+/** `GET /_fp/api/piece`: how far the piece is. The first request starts the load. */
+async function pieceStatus(event: FetchEvent, url: URL): Promise<Response> {
+  if (loader == null) return new Response('Not found', { status: 404 })
+  const { phase } = loader.status
+  // A page that has just opened starts a failed load again. A load that the worker lost
+  // when it restarted starts again with any request.
+  if (phase === 'idle' || (phase === 'failed' && url.searchParams.has('start')))
+    event.waitUntil(
+      loader.load(await loadRequest(event, url)).catch(() => undefined)
+    )
+  return json({
+    piece: loader.piece.cid.toString(),
+    status: loader.status,
+  } satisfies PieceReply)
+}
+
+/** The stat of a piece that is one file. Only the root names it. */
+function pieceFileStat(file: VerifiedPiece, own: readonly string[]): Stat {
+  if (own.length > 0)
+    throw new RetrievalError('not-found', 'This piece is one file')
+  return {
+    cid: file.piece.cid.toString(),
+    kind: 'file',
+    size: file.piece.size,
+    type: file.type,
+    ...(file.encrypted && { encrypted: true }),
+  }
+}
+
+/**
+ * Open a range of the checked piece as a file. The range applies only while
+ * `If-Range` names the PieceCID.
+ *
+ * @throws {RetrievalError} `bad-range` when no byte is in the range.
+ */
+function openPiece(
+  file: VerifiedPiece,
+  stat: Stat,
+  request: Request
+): OpenFile {
+  const ifRange = request.headers.get('if-range')
+  const range =
+    request.method === 'HEAD' ||
+    (ifRange != null && ifRange !== `"${stat.cid}"`)
+      ? undefined
+      : parseRange(request.headers.get('range'))
+  const selected = resolveRange(range, stat.size)
+  if (selected == null) {
+    const error = new RetrievalError(
+      'bad-range',
+      'No byte of the file is in the range'
+    )
+    error.size = stat.size
+    throw error
+  }
+  return { stat, ...selected, body: file.stream(selected.start, selected.end) }
+}
+
+/** `GET /_fp/piece`: the checked piece as a download, whatever it holds. */
+async function pieceDownload(event: FetchEvent, url: URL): Promise<Response> {
+  const { request } = event
+  try {
+    const file = await verifiedPiece(event, url)
+    const stat: Stat = {
+      cid: file.piece.cid.toString(),
+      kind: 'file',
+      size: file.piece.size,
+      type: 'application/octet-stream',
+    }
+    const response = fileResponse(openPiece(file, stat, request), request, url)
+    response.headers.set(
+      'content-disposition',
+      attachment(`${stat.cid}${file.kind === 'car' ? '.car' : ''}`)
+    )
+    return response
+  } catch (error) {
+    return failure(error)
+  }
+}
 
 /**
  * What this origin's name points at, and when the answer arrived. `confirmed`
@@ -274,6 +501,12 @@ async function currentRoot(event: FetchEvent): Promise<Root> {
   if (site == null)
     throw new RetrievalError('not-found', 'This host serves no content')
   if (site.kind === 'cid') return { cid: site.cid, base: [] }
+  if (site.kind === 'piece') {
+    const { root } = await verifiedPiece(event, new URL(event.request.url))
+    if (root == null)
+      throw new RetrievalError('not-found', 'This piece is one file')
+    return { cid: root, base: [] }
+  }
   const navigation = event.request.mode === 'navigate'
   if (!navigation) {
     const known = bound.get(event.clientId)
@@ -324,7 +557,12 @@ self.addEventListener('activate', (event) => {
       await Promise.all(
         names
           // This also drops `fp-app-v1`, where the shell was kept until 2026-12-04.
-          .filter((name) => name.startsWith('fp-') && name !== DATA_CACHE)
+          .filter(
+            (name) =>
+              name.startsWith('fp-') &&
+              name !== DATA_CACHE &&
+              name !== PIECE_CACHE
+          )
           .map((name) => caches.delete(name))
       )
       await self.clients.claim()
@@ -342,7 +580,7 @@ self.addEventListener('message', (event) => {
     const cid = CID.parse(message.cid)
     // Only this origin's own root is seeded. Page script could otherwise fill the provider
     // lists, in memory and in the store, with a list for every CID it names.
-    if (site == null) return
+    if (site == null || site.kind === 'piece') return
     const own = site.kind === 'cid' ? site.cid : link?.root.cid
     if (own == null) {
       // The name has not resolved yet. One list waits for the answer, and is used only when the answer is its CID.
@@ -455,8 +693,13 @@ const json = (body: unknown, status = 200): Response =>
 async function stat(event: FetchEvent, url: URL): Promise<Response> {
   const { signal } = event.request
   try {
-    const { cid, base } = await currentRoot(event)
     const own = pathSegments(url.searchParams.get('path') ?? '/')
+    if (loader != null) {
+      const file = await verifiedPiece(event, url)
+      if (file.kind === 'file')
+        return json({ stat: pieceFileStat(file, own) } satisfies StatReply)
+    }
+    const { cid, base } = await currentRoot(event)
     const segments = [...base, ...own]
     // `guess` says that the name may well be missing, as the envelope of a root is. The root's
     // own block then answers "not there", and no provider is asked for a file it does not have.
@@ -534,8 +777,12 @@ function fileResponse(file: OpenFile, request: Request, url: URL): Response {
         ? 'no-cache'
         : 'public, max-age=29030400, immutable',
     etag: `"${info.cid}"`,
-    'x-ipfs-path': `${site?.kind === 'dnslink' ? `/ipns/${site.domain}` : `/ipfs/${site?.cid}`}${url.pathname === '/' ? '' : url.pathname}`,
   })
+  if (site?.kind === 'cid' || site?.kind === 'dnslink')
+    headers.set(
+      'x-ipfs-path',
+      `${site.kind === 'dnslink' ? `/ipns/${site.domain}` : `/ipfs/${site.cid}`}${url.pathname === '/' ? '' : url.pathname}`
+    )
   if (partial)
     headers.set('content-range', `bytes ${start}-${end - 1}/${info.size}`)
   if (asksDownload(url)) {
@@ -610,7 +857,7 @@ async function openRanged(
  * again by the next one.
  */
 function holdsEnvelope(cid: CID): Promise<boolean> {
-  if (site?.kind !== 'cid') return Promise.resolve(false)
+  if (site == null || site.kind === 'dnslink') return Promise.resolve(false)
   // The root's own block says whether the name is there, and the navigation reads that block
   // anyway. Only a root that lists the name costs the look at the file.
   envelope ??= gateway
@@ -638,8 +885,19 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
   const page = request.mode === 'navigate' && request.destination === 'document'
   const wantsBytes = asksDownload(url)
   try {
-    const { cid, base } = await currentRoot(event)
     const own = pathSegments(url.pathname)
+    if (loader != null) {
+      // A page's first request does not wait for the download: the shell shows how far it is.
+      if (page && loader.verified == null) return await shell(event)
+      const file = await verifiedPiece(event, url)
+      if (file.kind === 'file') {
+        const info = pieceFileStat(file, own)
+        if (page && !wantsBytes && viewerKind(info.type ?? '') !== 'html')
+          return await shell(event)
+        return fileResponse(openPiece(file, info, request), request, url)
+      }
+    }
+    const { cid, base } = await currentRoot(event)
     const segments = [...base, ...own]
     // An old share link names the root with the key in the fragment, which never reaches the
     // worker. An `index.html` beside the envelope would get that fragment, so such a root opens in the shell.
@@ -706,14 +964,19 @@ async function content(event: FetchEvent, url: URL): Promise<Response> {
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 })
     if (page) return await shell(event)
-    const headers = new Headers()
-    if (error instanceof RetrievalError && error.size != null)
-      headers.set('content-range', `bytes */${error.size}`)
-    return new Response(apiError(error).message, {
-      status: statusOf(error),
-      headers,
-    })
+    return failure(error)
   }
+}
+
+/** The response of a request that failed: the error's status and message. */
+function failure(error: unknown): Response {
+  const headers = new Headers()
+  if (error instanceof RetrievalError && error.size != null)
+    headers.set('content-range', `bytes */${error.size}`)
+  return new Response(apiError(error).message, {
+    status: statusOf(error),
+    headers,
+  })
 }
 
 /** The session and the site root of a URL under {@link ENCRYPTED_PREFIX}, such as a frame's own URL. */
@@ -1033,8 +1296,8 @@ self.addEventListener('fetch', (event) => {
   }
   if (site == null) {
     // The apex has no content: it serves the shell, which shows the home page.
-    // /ipfs/ and /ipns/ paths are the Worker's redirects, so they go to the network.
-    if (navigation && first !== '_fp' && !/^\/ip[fn]s\//.test(path))
+    // /ipfs/, /ipns/, and /piece/ paths are the Worker's redirects, so they go to the network.
+    if (navigation && first !== '_fp' && !/^\/(ip[fn]s|piece)\//.test(path))
       event.respondWith(shell(event))
     return
   }
@@ -1048,7 +1311,10 @@ self.addEventListener('fetch', (event) => {
     if (navigation) event.respondWith(shell(event))
     return
   }
-  if (path === STAT_PATH) event.respondWith(stat(event, url))
+  if (path === PIECE_PATH) event.respondWith(pieceStatus(event, url))
+  else if (path === PIECE_RAW_PATH && loader != null)
+    event.respondWith(pieceDownload(event, url))
+  else if (path === STAT_PATH) event.respondWith(stat(event, url))
   else if (path === TREE_PATH) event.respondWith(tree(event, url))
   else if (path === BROWSE_PREFIX || path.startsWith(`${BROWSE_PREFIX}/`)) {
     // The viewer's page is bound to a root like any other, so its requests all read one release.

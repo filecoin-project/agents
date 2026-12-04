@@ -9,6 +9,8 @@
  * - `filecoin.page/ipfs/{cid}/{path}` redirects to `{cid}.filecoin.page/{path}`.
  * - `filecoin.page/ipns/{domain}/{path}` redirects to the DNSLink name's own
  *   host, `{inlined-domain}.filecoin.page/{path}`.
+ * - `filecoin.page/piece/{pieceCid}` redirects to the piece's own host,
+ *   `p{digest}.filecoin.page`. So does `/ipfs/` with a PieceCID v2.
  * - A path under `/_fp/` that reached the Worker is an asset that does not
  *   exist, and gets a 404. A shell with a 200 in its place could be cached as
  *   that asset. Two paths are exceptions and get the shell: `/_fp/browse/`,
@@ -34,6 +36,13 @@ import {
   pathSegments,
 } from '../src/shared/address.ts'
 import { APEX_HOST, ROUTERS } from '../src/shared/config.ts'
+import {
+  isLegacyPiece,
+  LEGACY_PIECE_MESSAGE,
+  parsePiece,
+  pieceLabel,
+  pieceUrl,
+} from '../src/shared/piece.ts'
 
 /** The headers of every shell response. */
 const SHELL_HEADERS: Record<string, string> = {
@@ -127,16 +136,27 @@ export default {
           301
         )
       }
-      const match = /^\/ipfs\/([^/]+)(\/.*)?$/.exec(url.pathname)
+      const match = /^\/(ipfs|piece)\/([^/]+)(\/.*)?$/.exec(url.pathname)
       if (match != null) {
-        const cid = parseCid(match[1] ?? '')
+        const cid = parseCid(match[2] ?? '')
         if (cid == null) return text('The path names no valid CID', 400)
+        const rest = `${match[3] ?? '/'}${url.search}`
+        if (isLegacyPiece(cid)) return text(LEGACY_PIECE_MESSAGE, 400)
+        if (parsePiece(cid) != null) {
+          if (pieceLabel(cid) == null)
+            return text('The piece is too large for a subdomain', 400)
+          return Response.redirect(
+            pieceUrl(cid, url.host, url.protocol, rest),
+            301
+          )
+        }
+        if (match[1] === 'piece')
+          return text('The path names no PieceCID v2', 400)
         if (cidLabel(cid) == null)
           return text(
             'The CID is too long for a subdomain (63 characters)',
             400
           )
-        const rest = `${match[2] ?? '/'}${url.search}`
         return Response.redirect(
           contentUrl(cid, url.host, url.protocol, rest),
           301

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FolderOpen,
   LockKeyhole,
+  Package,
   PanelLeft,
   ShieldCheck,
 } from 'lucide-react'
@@ -63,9 +64,9 @@ import {
 import { formatBytes, shorten } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { type ViewerKind, viewerKind } from '../shared/media.ts'
-import type { Stat } from '../shared/protocol.ts'
+import { PIECE_RAW_PATH, type Stat } from '../shared/protocol.ts'
 import { ErrorNotice } from './error.tsx'
-import type { Source } from './source.ts'
+import type { PieceOrigin, Source } from './source.ts'
 import { AppError } from './sw-client.ts'
 import { homeUrl, mount } from './ui.tsx'
 import { DownloadButton, Loading, type ViewProps } from './views/shared.tsx'
@@ -485,8 +486,42 @@ function Crumbs(props: {
   )
 }
 
-/** Why the content can be trusted: checked against its CID, or decrypted here. */
-function Trust(props: { encrypted: boolean }) {
+/**
+ * The piece the content was read from: its PieceCID, its size, the provider
+ * it came from, and a link that saves the checked piece itself.
+ */
+function PieceInfo(props: { piece: PieceOrigin }) {
+  const { piece } = props
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            aria-label="Download the piece"
+            className="max-sm:hidden"
+            data-piece-info
+            nativeButton={false}
+            render={<a href={PIECE_RAW_PATH} />}
+            size="sm"
+            variant="ghost"
+          />
+        }
+      >
+        <Package data-icon="inline-start" />
+        <span className="font-mono text-xs">{shorten(piece.cid, 6)}</span>
+      </TooltipTrigger>
+      <TooltipContent align="end" className="max-w-xs" side="bottom">
+        <span className="font-mono break-all">{piece.cid}</span>
+        <br />
+        {formatBytes(piece.size)} from {new URL(piece.provider).host}. Click to
+        download the piece.
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Why the content can be trusted: checked against its CID or its PieceCID, or decrypted here. */
+function Trust(props: { encrypted: boolean; piece?: boolean }) {
   const Icon = props.encrypted ? LockKeyhole : ShieldCheck
   return (
     <Tooltip>
@@ -506,7 +541,9 @@ function Trust(props: { encrypted: boolean }) {
       <TooltipContent align="end" side="bottom">
         {props.encrypted
           ? 'Decrypted in this browser. The key never leaves this page.'
-          : 'Every block was checked against its CID in this browser.'}
+          : props.piece === true
+            ? 'The whole piece was checked against its PieceCID in this browser.'
+            : 'Every block was checked against its CID in this browser.'}
       </TooltipContent>
     </Tooltip>
   )
@@ -675,7 +712,8 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
         </a>
         <Crumbs onOpen={open} path={path} source={source} wide={wide} />
         <span className="flex-1" />
-        <Trust encrypted={source.encrypted} />
+        {source.piece != null && <PieceInfo piece={source.piece} />}
+        <Trust encrypted={source.encrypted} piece={source.piece != null} />
       </header>
       <div className="flex min-h-0">
         {hasTree && wide && (
