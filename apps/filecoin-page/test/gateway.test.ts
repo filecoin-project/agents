@@ -224,6 +224,13 @@ describe('gateway', async () => {
     }
   })
 
+  it('gives up when the only provider fails after the hedge timer fired', async () => {
+    const { gateway } = setup(dag, {
+      'https://slow.test': { down: true, delay: 1700 },
+    })
+    assert.equal(await code(gateway.stat(dag.root, [])), 'unavailable')
+  })
+
   it('never returns a damaged block', async () => {
     const { gateway } = setup(dag, { 'https://bad.test': { corrupt: true } })
     assert.equal(
@@ -269,6 +276,12 @@ describe('gateway', async () => {
     assert.ok(afterDown.includes(fallback))
     // A listed provider that works: the fallback is never asked.
     assert.ok(!(await run({ 'https://sp1.test': {} })).includes(fallback))
+    // A listed provider that serves only blocks: the fallback is not asked for the CARs it refuses.
+    assert.ok(
+      !(await run({ 'https://sp1.test': { carBlocked: true } })).includes(
+        fallback
+      )
+    )
   })
 
   it('resumes a cut stream from the byte it stopped at', async () => {

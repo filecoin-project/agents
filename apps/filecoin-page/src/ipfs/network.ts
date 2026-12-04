@@ -358,7 +358,8 @@ async function firstSuccess<T>(
   signal: AbortSignal,
   skip: (origin: string) => boolean,
   attempt: (origin: string, signal: AbortSignal) => Promise<T>,
-  isFinal: (error: unknown) => boolean = () => false
+  isFinal: (error: unknown) => boolean = () => false,
+  onFailure: (origin: string) => void = () => undefined
 ): Promise<{ value: T; origin: string }> {
   signal.throwIfAborted()
   return await new Promise((resolve, reject) => {
@@ -463,6 +464,9 @@ async function firstSuccess<T>(
           }
           lastError = error
           providers.demote(chosen)
+          onFailure(chosen)
+          // A failure can make another origin eligible, and a hedge may have found none a moment ago.
+          exhausted = false
           if (running.size === 0) void launch()
           else fail()
         }
@@ -486,6 +490,8 @@ export class Retrieval {
   #stream: CarStream | undefined
   /** Origins that failed during this request. Each is tried once per request. */
   readonly #failed = new Set<string>()
+  /** Origins that failed to serve a single block during this request. */
+  readonly #rawFailed = new Set<string>()
   /** The plan that last failed to open, so one miss never opens it twice. */
   #failedPlan: Plan | undefined
   /** How many plans failed. After {@link MAX_FAILED_PLANS} the request stops asking for CARs. */
@@ -628,7 +634,9 @@ export class Retrieval {
         this.#providers,
         this.signal,
         (origin) =>
-          this.#providers.noCar.has(origin) || this.#failed.has(origin),
+          this.#providers.noCar.has(origin) ||
+          this.#failed.has(origin) ||
+          this.#fallbackWaits(origin),
         async (origin, signal) => {
           let response: Response
           try {
@@ -684,6 +692,22 @@ export class Retrieval {
     }
   }
 
+  /**
+   * Whether a fallback origin has to wait: a provider that lists the content
+   * has not failed during this request. A fallback is never raced against a
+   * listed provider, and is never asked for a CAR that a listed provider
+   * without CAR support will answer block by block.
+   */
+  #fallbackWaits(origin: string): boolean {
+    if (!this.#providers.fallbacks.has(origin)) return false
+    return this.#providers.origins.some(
+      (listed) =>
+        !this.#providers.fallbacks.has(listed) &&
+        !this.#failed.has(listed) &&
+        !this.#rawFailed.has(listed)
+    )
+  }
+
   /** One block with `?format=raw`, from the first provider that returns the right bytes. */
   #raw(cid: CID): Promise<Uint8Array> {
     const key = blockKey(cid)
@@ -692,7 +716,7 @@ export class Retrieval {
     const request = firstSuccess(
       this.#providers,
       this.signal,
-      () => false,
+      (origin) => this.#fallbackWaits(origin),
       async (origin, signal) => {
         const response = await this.#network.fetch(
           `${origin}/ipfs/${cid}?format=raw`,
@@ -714,7 +738,9 @@ export class Retrieval {
         if (this.#providers.carRefused.delete(origin))
           this.#providers.noCar.add(origin)
         return bytes
-      }
+      },
+      undefined,
+      (origin) => this.#rawFailed.add(origin)
     )
       .then(({ value }) => {
         this.#keep(cid, value)
