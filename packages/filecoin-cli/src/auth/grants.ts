@@ -97,11 +97,20 @@ export function grantCommand(network: Network): string {
   return `filecoin login --network ${network} --grant <fgr1_…>`
 }
 
+/**
+ * Quote `value` for a POSIX shell when it holds anything but letters, digits,
+ * and `_ . / @ : , + = -`, so a group path with a space stays one argument.
+ */
+export function shellQuote(value: string): string {
+  if (/^[\w./@:,+=-]+$/.test(value)) return value
+  return `'${value.replaceAll("'", `'\\''`)}'`
+}
+
 /** The `filecoin login` command that asks the console for a Grant. */
 export function encryptCommand(network: Network, group?: string): string {
   return group == null
     ? `filecoin login --network ${network} --encrypt`
-    : `filecoin login --network ${network} --group ${group}`
+    : `filecoin login --network ${network} --group ${shellQuote(group)}`
 }
 
 /**
@@ -123,14 +132,30 @@ export function grantSteps(network: Network, url: string): Next[] {
   ]
 }
 
-/** Grant checks that a fresh copy of the same Grant can fix. */
+/**
+ * Grant checks that a fresh copy of the same Grant can fix. A Grant whose
+ * signatures don't verify was most likely damaged in the copy, and the
+ * encryption package's message asks for a new copy too.
+ */
 const PASTE_REASONS = new Set([
   'no-grant',
   'not-a-grant',
   'access-key-pasted',
   'share-link-pasted',
   'incomplete',
+  'does-not-verify',
 ])
+
+/** Options for {@link grantRefused}. */
+export type GrantRefusedOptions = {
+  /** The group the login asked for, kept in the step that asks again. */
+  group?: string | undefined
+  /**
+   * Where the Grant came from. A `FILECOIN_GRANT` Grant gets a `by: "user"`
+   * step, because `filecoin login` doesn't replace it.
+   */
+  source?: 'login' | 'env' | undefined
+}
 
 /**
  * `grant_refused` for a Grant that failed a check. The message is the
@@ -141,29 +166,39 @@ const PASTE_REASONS = new Set([
 export function grantRefused(
   error: GrantError,
   network: Network,
-  group?: string
+  options: GrantRefusedOptions = {}
 ): CliError {
-  const next: Next[] = PASTE_REASONS.has(error.code)
-    ? [
-        {
-          by: 'user',
-          description:
-            'Copy the whole Grant (fgr1_…) again from the Filecoin Pay console',
-        },
-        {
-          by: 'agent',
-          command: grantCommand(network),
-          description: 'Import the Grant the user copied',
-        },
-      ]
-    : [
-        {
-          by: 'agent',
-          command: encryptCommand(network, group),
-          description:
-            'Ask the console for a new Grant, then relay the link it returns to the user',
-        },
-      ]
+  const { group, source = 'login' } = options
+  const next: Next[] =
+    source === 'env'
+      ? [
+          {
+            by: 'user',
+            description:
+              'Have the wallet owner issue a Grant for this session key in the Filecoin Pay console, and set FILECOIN_GRANT to it',
+          },
+        ]
+      : PASTE_REASONS.has(error.code)
+        ? [
+            {
+              by: 'user',
+              description:
+                'Copy the whole Grant (fgr1_…) again from the Filecoin Pay console',
+            },
+            {
+              by: 'agent',
+              command: grantCommand(network),
+              description: 'Import the Grant the user copied',
+            },
+          ]
+        : [
+            {
+              by: 'agent',
+              command: encryptCommand(network, group),
+              description:
+                'Ask the console for a new Grant, then relay the link it returns to the user',
+            },
+          ]
   return new CliError({
     code: ErrorCodes.grantRefused,
     message: error.message,
@@ -184,7 +219,9 @@ async function refusing<T>(
   try {
     return await fn()
   } catch (error) {
-    if (error instanceof GrantError) throw grantRefused(error, network, group)
+    if (error instanceof GrantError) {
+      throw grantRefused(error, network, { group })
+    }
     if (error instanceof EncryptionError) throw invalidInput(error.message)
     throw error
   }
@@ -194,17 +231,37 @@ async function refusing<T>(
  * The checks a Grant passes before the owner's approval is known: it decodes,
  * names this session key as its bearer, and hasn't expired.
  */
-export function precheck(text: string, privateKey: Hex, network: Network) {
-  return refusing(() => precheckGrant(text, privateKey), network)
+export function precheck(
+  text: string,
+  privateKey: Hex,
+  network: Network,
+  group?: string
+) {
+  return refusing(() => precheckGrant(text, privateKey), network, group)
 }
 
-/** The saved form of an opened Grant. */
+/**
+ * Unix seconds as an ISO 8601 date, or undefined past the last date a
+ * JavaScript `Date` holds. Keysmith accepts any safe integer as an expiry.
+ */
+export function isoDate(seconds: number): string | undefined {
+  const date = new Date(seconds * 1000)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+/**
+ * The saved form of an opened Grant. Throws a `GrantError` (`bad-expires`)
+ * for a Grant whose expiry no date can hold.
+ */
 export function storedGrant(info: GrantInfo): StoredGrant {
-  return {
-    text: info.text,
-    node: nodeOf(info.group),
-    expiresAt: new Date(info.expires * 1000).toISOString(),
+  const expiresAt = isoDate(info.expires)
+  if (expiresAt === undefined) {
+    throw new GrantError(
+      'bad-expires',
+      'This Grant expires after the last date filecoin can record. Get a new Grant.'
+    )
   }
+  return { text: info.text, node: nodeOf(info.group), expiresAt }
 }
 
 /** Add `grant` to `grants`, replacing a saved Grant of the same node. */
@@ -213,6 +270,25 @@ export function mergeGrant(
   grant: StoredGrant
 ): StoredGrant[] {
   return [...grants.filter((g) => g.node !== grant.node), grant]
+}
+
+/**
+ * The node a new key asks for to replace these Grants: `groupKey` when any
+ * Grant is for the whole group key, else the widest group, preferring one
+ * that hasn't expired. Undefined without Grants.
+ */
+export function widestNode(
+  grants: readonly StoredGrant[] | undefined,
+  now = Date.now()
+): string | undefined {
+  if (!grants?.length) return undefined
+  const live = grants.filter((grant) => Date.parse(grant.expiresAt) > now)
+  const pool = live.length > 0 ? live : grants
+  if (pool.some((grant) => grant.node === 'groupKey')) return 'groupKey'
+  const depth = (node: string) => node.split('/').length
+  return pool.reduce((widest, grant) =>
+    depth(grant.node) < depth(widest.node) ? grant : widest
+  ).node
 }
 
 /**
@@ -236,6 +312,8 @@ export type ImportGrantOptions = {
   session: StoredSession & { rootAddress: string }
   /** The Grant as pasted. */
   text: string
+  /** The group the login asked for, for the `grant_refused` next step. */
+  group?: string | undefined
 }
 
 /**
@@ -247,20 +325,27 @@ export type ImportGrantOptions = {
 export async function importGrant(
   options: ImportGrantOptions
 ): Promise<{ session: StoredSession; info: GrantInfo }> {
-  const { app, session, text } = options
-  const info = await refusing(
-    () =>
-      openGrant(text, {
+  const { app, session, text, group } = options
+  const { info, grant } = await refusing(
+    async () => {
+      const info = await openGrant(text, {
         sessionKey: session.privateKey as Hex,
         walletAddress: getAddress(session.rootAddress),
         chainId: app.chain.id,
         groupKeyId: session.grants?.length ? session.groupKeyId : undefined,
-      }),
-    app.network
+      })
+      return { info, grant: storedGrant(info) }
+    },
+    app.network,
+    group
   )
-  const grant = storedGrant(info)
   const { grantRequest, ...rest } = session
-  const answered = grantRequest != null && covers(grant.node, grantRequest.node)
+  // The owner can narrow the requested node in the console, so a Grant at
+  // or below the request answers it as well as one that covers it.
+  const answered =
+    grantRequest != null &&
+    (covers(grant.node, grantRequest.node) ||
+      covers(grantRequest.node, grant.node))
   return {
     info,
     session: {
@@ -303,12 +388,14 @@ export async function resolveGrants(
     )
     const opened = results.filter((r) => 'info' in r)
     const [first] = results
+    const fromEnv = { source: 'env' } as const
     if (opened.length === 0) {
       throw first && 'error' in first
-        ? grantRefused(first.error, app.network)
+        ? grantRefused(first.error, app.network, fromEnv)
         : grantRefused(
             new GrantError('no-grant', 'FILECOIN_GRANT holds no Grant.'),
-            app.network
+            app.network,
+            fromEnv
           )
     }
     const ids = new Set(opened.map((r) => r.info.groupKeyId))
@@ -318,7 +405,8 @@ export async function resolveGrants(
           'wrong-group-key',
           'FILECOIN_GRANT holds Grants of more than one group key.'
         ),
-        app.network
+        app.network,
+        fromEnv
       )
     }
     return {
@@ -337,11 +425,15 @@ export async function resolveGrants(
   }
 }
 
-/** Open one `FILECOIN_GRANT` Grant, keeping a refusal as a value. */
+/**
+ * Open one Grant of the session, keeping a refusal as a value. With
+ * `groupKeyId`, a Grant of another group key is refused.
+ */
 async function openEnvGrant(
   app: App,
   credentials: SessionCredentials,
-  text: string
+  text: string,
+  groupKeyId?: string
 ): Promise<{ info: GrantInfo } | { error: GrantError }> {
   try {
     return {
@@ -349,6 +441,7 @@ async function openEnvGrant(
         sessionKey: credentials.privateKey,
         walletAddress: credentials.rootAddress,
         chainId: app.chain.id,
+        groupKeyId,
       }),
     }
   } catch (error) {
@@ -394,6 +487,9 @@ export async function describeGrants(
   if (env != null && env.trim() !== '') {
     source = 'env'
     texts = splitGrants(env)
+    if (texts.length === 0) {
+      return { source, grants: [{ state: 'refused', reason: 'no-grant' }] }
+    }
   } else {
     if (credentials.source !== 'config') return undefined
     const session = app.config.get(`sessions.${app.network}`)
@@ -402,28 +498,35 @@ export async function describeGrants(
     texts = session.grants.map((grant) => grant.text)
     groupKeyId = session.groupKeyId
   }
-  const grants = await Promise.all(
-    texts.map(async (text): Promise<GrantStatus> => {
-      const result = await openEnvGrant(app, credentials, text)
-      if ('info' in result) {
-        groupKeyId ??= result.info.groupKeyId
-        const stored = storedGrant(result.info)
-        const group = groupOf(stored.node)
-        return {
-          ...(group == null ? {} : { group }),
-          expiresAt: stored.expiresAt,
-          state: 'valid',
-        }
-      }
-      return {
-        ...unverified(text),
-        state: result.error.code === 'expired' ? 'expired' : 'refused',
-        ...(result.error.code === 'expired'
-          ? {}
-          : { reason: result.error.code }),
-      }
-    })
+  // Open every Grant, then go through them in order, so the group key id is
+  // the first valid Grant's, as resolveGrants takes it.
+  const results = await Promise.all(
+    texts.map((text) => openEnvGrant(app, credentials, text, groupKeyId))
   )
+  const grants = results.map((result, i): GrantStatus => {
+    if ('info' in result) {
+      const { info } = result
+      groupKeyId ??= info.groupKeyId
+      const expiresAt = isoDate(info.expires)
+      const known = {
+        ...(info.group == null ? {} : { group: info.group }),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+      }
+      if (info.groupKeyId !== groupKeyId) {
+        return { ...known, state: 'refused', reason: 'wrong-group-key' }
+      }
+      if (expiresAt === undefined) {
+        return { ...known, state: 'refused', reason: 'bad-expires' }
+      }
+      return { ...known, state: 'valid' }
+    }
+    const { code } = result.error
+    return {
+      ...unverified(texts[i] ?? ''),
+      state: code === 'expired' ? 'expired' : 'refused',
+      ...(code === 'expired' ? {} : { reason: code }),
+    }
+  })
   return { source, ...(groupKeyId ? { groupKeyId } : {}), grants }
 }
 
@@ -436,12 +539,10 @@ function unverified(text: string): Pick<GrantStatus, 'group' | 'expiresAt'> {
     const { chain } = decodeGrantText(text).delivery
     const node = chain.links.at(-1)?.node
     const group = node == null ? undefined : groupOf(node)
-    const date = new Date(chain.expires * 1000)
+    const expiresAt = isoDate(chain.expires)
     return {
       ...(group == null ? {} : { group }),
-      ...(Number.isNaN(date.getTime())
-        ? {}
-        : { expiresAt: date.toISOString() }),
+      ...(expiresAt === undefined ? {} : { expiresAt }),
     }
   } catch {
     return {}
