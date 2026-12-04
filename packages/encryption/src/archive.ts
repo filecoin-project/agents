@@ -66,6 +66,14 @@ export interface ArchiveEntry {
   readonly size: number
 }
 
+/** A byte range of one file. A range past the file's end is cut at the end. */
+export interface FileRange {
+  /** The first byte. Defaults to 0. */
+  offset?: number | undefined
+  /** How many bytes. Defaults to the rest of the file. */
+  length?: number | undefined
+}
+
 /** An open encrypted upload. */
 export interface Archive {
   /** The wrapper's one entry: the uploaded file or folder's name. */
@@ -75,12 +83,16 @@ export interface Archive {
   /** Every directory and file, sorted by path. */
   list(): readonly ArchiveEntry[]
   /**
-   * One file's bytes, decrypted batch by batch as the stream is read.
+   * One file's bytes, decrypted batch by batch as the stream is read. With a
+   * range, the stream holds only those bytes, and the archive decrypts only
+   * the leaves that overlap them, so a video player can seek.
    *
    * @param path - A file path from {@link Archive.list}.
+   * @param range - The bytes to read. Defaults to the whole file.
+   * @throws {RangeError} When `offset` or `length` isn't a whole number of at least 0.
    * @throws {DecryptError} `not-a-file` for a path that isn't a file, `archive-closed` after `close()`.
    */
-  open(path: string): ReadableStream<Uint8Array>
+  open(path: string, range?: FileRange): ReadableStream<Uint8Array>
   /** Zero the piece key and stop the range reads still running. Every later read fails, and a read already running releases nothing more. */
   close(): void
 }
@@ -431,12 +443,20 @@ function createArchive(
     name,
     kind,
     list: () => entries,
-    open(path) {
+    open(path, range = {}) {
+      const start = limitOption('offset', range.offset, 0)
+      const length = limitOption('length', range.length, Infinity)
       if (reader.closed.aborted) throw closedError()
       const file = lay.files.get(path)
       if (file == null)
         throw new DecryptError('not-a-file', 'The archive has no such file')
-      return readFile(file, reader, maxBatch)
+      return readFile(
+        file,
+        reader,
+        maxBatch,
+        start,
+        Math.min(file.size, start + length)
+      )
     },
     close() {
       closing.abort(closedError())
@@ -463,10 +483,10 @@ interface Run {
  * again without another read. An empty leaf is a section too, and is checked
  * like any other.
  */
-function batches(file: FilePlacement, maxBatch: number): Run[] {
+function batches(leaves: readonly FileLeaf[], maxBatch: number): Run[] {
   const out: Run[] = []
   let run: Run | undefined
-  for (const item of file.leaves) {
+  for (const item of leaves) {
     if (run != null && item.leaf.offset >= run.start && end(item) <= run.end) {
       run.items.push(item)
       continue
@@ -501,6 +521,7 @@ function sectionHead(item: FileLeaf): Uint8Array {
  * One file as a stream. A pull hands out one checked leaf: it decrypts the
  * next batch of whole sections when the last one is spent, and checks each
  * section's varint and CID, and each leaf against its CID. With
+ * a range, it reads only the leaves that overlap it. With
  * `highWaterMark: 0`, every leaf goes to a read that is waiting, so nothing
  * sits in the stream's queue after `close()`, and the archive holds no
  * reference to the stream. Cancelling the stream cancels its range read, and
@@ -509,9 +530,22 @@ function sectionHead(item: FileLeaf): Uint8Array {
 function readFile(
   file: FilePlacement,
   reader: Reader,
-  maxBatch: number
+  maxBatch: number,
+  rangeStart = 0,
+  rangeEnd = file.size
 ): ReadableStream<Uint8Array> {
-  const runs = batches(file, maxBatch)
+  // The whole file keeps every leaf, so an empty file's one empty leaf is still checked.
+  const whole = rangeStart === 0 && rangeEnd === file.size
+  const runs = batches(
+    whole
+      ? file.leaves
+      : file.leaves.filter(
+          (item) =>
+            item.fileOffset + item.len > rangeStart &&
+            item.fileOffset < rangeEnd
+        ),
+    maxBatch
+  )
   // The file's own scope: cancelling this stream stops only its reads, and closing the archive stops them too.
   const cancelling = new AbortController()
   const signal = AbortSignal.any([reader.closed, cancelling.signal])
@@ -568,7 +602,12 @@ function readFile(
             verified.add(item.leaf)
           }
           if (signal.aborted) throw closedError()
-          controller.enqueue(bytes)
+          // A leaf at an edge of the range is checked whole, then cut to the range.
+          const from = Math.max(rangeStart - item.fileOffset, 0)
+          const to = Math.min(rangeEnd - item.fileOffset, item.len)
+          controller.enqueue(
+            from === 0 && to === item.len ? bytes : bytes.subarray(from, to)
+          )
           if (last) drop()
           // Close with the last leaf, so a reader that stops at the file's size sees the end without another read.
           if (last && next >= runs.length) controller.close()
