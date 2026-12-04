@@ -137,7 +137,7 @@ The loader reads the start of the piece while it downloads. When the bytes parse
 
 The redirect acts on a CAR header that isn't verified yet, because waiting for the whole piece would give up the time the redirect saves. A provider that lies in the header can send the visitor to another root's origin. The content there is verified against that root, and the address bar shows the root, but it isn't proven to be the content of the piece. A CAR that opens from the piece has no such gap.
 
-The header of the file browser on a piece origin shows the PieceCID, the size, and the provider, with a download of the verified piece.
+The header of the file browser on a piece origin shows the PieceCID, the size, and the provider. A file inside a CAR piece has two downloads, so the toolbar's download button has a menu beside it: the file, or the whole verified piece. A folder's toolbar offers the piece.
 
 ### Size cap
 
