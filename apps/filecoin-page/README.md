@@ -38,12 +38,12 @@ pnpm --filter filecoin-page dev
 
 Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`. Browsers resolve every `*.localhost` name to this machine and treat it as a secure context, so the service worker runs. In development the service worker loads as a module from `src/sw/index.ts`, and plain-http providers count.
 
-| Variable             | Default                                                           | Meaning                                             |
-| -------------------- | ----------------------------------------------------------------- | --------------------------------------------------- |
-| `VITE_ROUTERS`       | `https://cid.contact,https://delegated-ipfs.dev`                  | Delegated routing endpoints, asked at the same time |
-| `VITE_DNS_RESOLVERS` | `https://cloudflare-dns.com/dns-query,https://dns.google/resolve` | DNS-over-HTTPS endpoints for DNSLink                |
-| `VITE_FALLBACK_GATEWAYS` | `https://trustless-gateway.link` | Gateways tried after every listed provider. Empty turns them off |
-| `VITE_ALLOW_HTTP`    | off                                                               | `true` counts plain-http providers, for tests       |
+| Variable                 | Default                                                           | Meaning                                                          |
+| ------------------------ | ----------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `VITE_ROUTERS`           | `https://cid.contact,https://delegated-ipfs.dev`                  | Delegated routing endpoints, asked at the same time              |
+| `VITE_DNS_RESOLVERS`     | `https://cloudflare-dns.com/dns-query,https://dns.google/resolve` | DNS-over-HTTPS endpoints for DNSLink                             |
+| `VITE_FALLBACK_GATEWAYS` | `https://trustless-gateway.link`                                  | Gateways tried after every listed provider. Empty turns them off |
+| `VITE_ALLOW_HTTP`        | off                                                               | `true` counts plain-http providers, for tests                    |
 
 ## Checks
 
