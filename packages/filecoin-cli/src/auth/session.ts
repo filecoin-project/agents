@@ -4,6 +4,7 @@ import { type Address, getAddress, type Hex, isAddress } from 'viem'
 import type { App } from '../app.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
+import { grantSteps } from './grants.ts'
 import { buildAuthorizeUrl } from './login.ts'
 import { SCOPE_IDS } from './scope-ids.ts'
 import {
@@ -64,8 +65,10 @@ export function resolveCredentials(app: App): SessionCredentials | undefined {
         network: app.network,
         name: session.name,
         days: session.days,
+        grant: session.grantRequest,
         tags: app.linkTags,
-      })
+      }),
+      { grant: session.grantRequest != null }
     )
   }
   return {
@@ -75,8 +78,35 @@ export function resolveCredentials(app: App): SessionCredentials | undefined {
   }
 }
 
-/** Error returned while the wallet owner has not approved the session key. */
-export function loginPending(network: Network, url: string): CliError {
+/** Options for {@link loginPending}. */
+export type LoginPendingOptions = {
+  /** The login asked the console for a group key Grant. */
+  grant?: boolean | undefined
+  /** The owner already approved the key; only the Grant is missing. */
+  approved?: boolean | undefined
+}
+
+/**
+ * Error returned while the wallet owner has not approved the session key, or
+ * has not yet issued the group key Grant a login asked for. When the login
+ * asked for a Grant, the agent imports it with `filecoin login --grant`,
+ * which also confirms the approval.
+ */
+export function loginPending(
+  network: Network,
+  url: string,
+  options: LoginPendingOptions = {}
+): CliError {
+  if (options.grant) {
+    return new CliError({
+      code: ErrorCodes.loginPending,
+      message: options.approved
+        ? 'The session key is waiting for a group key Grant from the Filecoin Pay console.'
+        : 'The session key is waiting for approval and a group key Grant in the Filecoin Pay console.',
+      details: { url },
+      next: grantSteps(network, url),
+    })
+  }
   return new CliError({
     code: ErrorCodes.loginPending,
     message:

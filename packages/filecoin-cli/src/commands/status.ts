@@ -1,20 +1,26 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
 import { STORAGE_ERRORS } from '../errors.ts'
-import { account, accountEnv, formatBytes } from './shared.ts'
+import {
+  account,
+  accountEnv,
+  encryptionAccount,
+  encryptionAccountEnv,
+  formatBytes,
+} from './shared.ts'
 
 /**
- * `filecoin status`: session, scope expiries, wallet and Filecoin Pay
- * balances, runway, stored bytes, and funding readiness.
+ * `filecoin status`: session, scope expiries, group key Grants, wallet and
+ * Filecoin Pay balances, runway, stored bytes, and funding readiness.
  */
 export const status = defineCommand({
   name: 'status',
   description:
-    'Show the session, scope expiries, balances, runway, storage, and funding readiness',
+    'Show the session, scope expiries, Grants, balances, runway, storage, and funding readiness',
   examples: ['filecoin status', 'filecoin status --network mainnet'],
-  input: z.strictObject(account),
-  env: accountEnv,
-  secrets: ['sessionKey'],
+  input: z.strictObject({ ...account, ...encryptionAccount }),
+  env: { ...accountEnv, ...encryptionAccountEnv },
+  secrets: ['sessionKey', 'grant'],
   output: z.object({
     network: z.string(),
     session: z.object({
@@ -27,6 +33,29 @@ export const status = defineCommand({
         .record(z.string(), z.string())
         .optional()
         .describe('Expiry per scope, or "expired" or "not granted"'),
+      encryption: z
+        .object({
+          source: z
+            .enum(['env', 'config'])
+            .describe('FILECOIN_GRANT, or Grants saved by filecoin login'),
+          groupKeyId: z.string().optional().describe('Group key id (foc/gkid)'),
+          grants: z.array(
+            z.object({
+              group: z
+                .string()
+                .optional()
+                .describe('Group it opens; absent for the whole group key'),
+              expiresAt: z.string().optional(),
+              state: z.enum(['valid', 'expired', 'refused']),
+              reason: z
+                .string()
+                .optional()
+                .describe('The check a refused Grant failed'),
+            })
+          ),
+        })
+        .optional()
+        .describe('Group key Grants that put --encrypt and get use'),
     }),
     wallet: z
       .object({
@@ -96,6 +125,15 @@ export const status = defineCommand({
     if (session.url) lines.push(`approve at: ${session.url}`)
     for (const [scope, expiry] of Object.entries(session.scopes ?? {})) {
       lines.push(`  ${scope}: ${expiry}`)
+    }
+    if (session.encryption) {
+      lines.push(`grants (${session.encryption.source}):`)
+      for (const grant of session.encryption.grants) {
+        const covers = grant.group ? `group ${grant.group}` : 'group key'
+        const until = grant.expiresAt ? ` until ${grant.expiresAt}` : ''
+        const reason = grant.reason ? ` (${grant.reason})` : ''
+        lines.push(`  ${covers}: ${grant.state}${until}${reason}`)
+      }
     }
     if (session.rootAddress) lines.push(`wallet: ${session.rootAddress}`)
     if (wallet) lines.push(`  FIL: ${wallet.fil}`, `  USDFC: ${wallet.usdfc}`)

@@ -9,6 +9,7 @@ import { defineHandler, isCliError } from 'clipact'
 import { formatEther, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { getBalance } from 'viem/actions'
+import { describeGrants } from '../auth/grants.ts'
 import {
   buildConsoleUrl,
   buildFundingUrl,
@@ -25,7 +26,7 @@ import { appFor } from './context.ts'
 const PROBE_SIZE = 1n << 20n
 
 /**
- * Report the session, its scope expiries, the wallet and Filecoin Pay
+ * Report the session, its scope expiries and group key Grants, the wallet and Filecoin Pay
  * balances, the runway, the stored bytes, and whether the payer can upload.
  * A missing or pending session is a state to report, not an error.
  */
@@ -54,22 +55,24 @@ export default defineHandler(status, async (ctx) => {
   }
   const root = credentials.rootAddress
   const signer = privateKeyToAccount(credentials.privateKey as Hex).address
-  const [expirations, summary, costs, fil, usdfc, storage] = await Promise.all([
-    getExpirations(app.client, {
-      address: root,
-      sessionKeyAddress: signer,
-      permissions: Object.values(FwssPermissions),
-    }),
-    Pay.getAccountSummary(app.client, { address: root }),
-    WarmStorage.getUploadCosts(app.client, {
-      clientAddress: root,
-      pieceSizes: [PROBE_SIZE],
-      isNewDataSet: true,
-    }),
-    getBalance(app.client, { address: root }),
-    ERC20.balance(app.client, { address: root }),
-    WarmStorage.getAccountTotalStorageSize(app.client, { address: root }),
-  ])
+  const [expirations, summary, costs, fil, usdfc, storage, encryption] =
+    await Promise.all([
+      getExpirations(app.client, {
+        address: root,
+        sessionKeyAddress: signer,
+        permissions: Object.values(FwssPermissions),
+      }),
+      Pay.getAccountSummary(app.client, { address: root }),
+      WarmStorage.getUploadCosts(app.client, {
+        clientAddress: root,
+        pieceSizes: [PROBE_SIZE],
+        isNewDataSet: true,
+      }),
+      getBalance(app.client, { address: root }),
+      ERC20.balance(app.client, { address: root }),
+      WarmStorage.getAccountTotalStorageSize(app.client, { address: root }),
+      describeGrants(app, credentials),
+    ])
   const now = BigInt(Math.floor(Date.now() / 1000))
   const scopes = Object.fromEntries(
     Object.entries(FwssPermissions).map(([id, permission]) => {
@@ -92,6 +95,7 @@ export default defineHandler(status, async (ctx) => {
       address: signer,
       rootAddress: root,
       scopes,
+      ...(encryption ? { encryption } : {}),
     },
     // FIL has 18 decimals, like ether.
     wallet: { fil: formatEther(fil), usdfc: formatUsdfc(usdfc.value) },

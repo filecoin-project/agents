@@ -8,6 +8,43 @@ export const NetworkSchema = z.enum(NETWORKS)
 export type { Network } from './network.ts'
 
 /**
+ * A group key Grant (`fgr1_…`) that `filecoin login --grant` checked and
+ * saved. `text` opens only with the session key it was made for; the key it
+ * opens is never saved. `node` and `expiresAt` repeat what the Grant says, so
+ * `filecoin status` can list it without opening it.
+ *
+ * @see ../../../docs/filecoin/encryption.md#grants-share-a-key
+ */
+export const GrantSchema = z.object({
+  /** The Grant text, without whitespace. */
+  text: z.string(),
+  /** `groupKey` for the whole group key, or `group:<path>` for one group. */
+  node: z.string(),
+  /** When the Grant stops opening, as an ISO 8601 date. */
+  expiresAt: z.string(),
+})
+
+/** A saved Grant. */
+export type StoredGrant = z.infer<typeof GrantSchema>
+
+/**
+ * The Grant parameters of the console link of a login that asked for one,
+ * from `grantLinkParams`. They are public: the session key's key-agreement
+ * public key, its signature over it, the node, and `maxdepth`.
+ *
+ * @see https://github.com/FilOzone/filecoin-pay-explorer/blob/staging/apps/explorer/src/utils/setupLink.ts
+ */
+export const GrantRequestSchema = z.object({
+  pubkey: z.string(),
+  pubkeysig: z.string(),
+  node: z.string(),
+  maxdepth: z.string(),
+})
+
+/** The Grant parameters of a pending request. */
+export type GrantRequest = z.infer<typeof GrantRequestSchema>
+
+/**
  * A session key saved by `filecoin login`. `rootAddress` is absent while the
  * login is pending approval in the Filecoin Pay console.
  */
@@ -24,6 +61,15 @@ export const SessionSchema = z.object({
   fromBlock: z.string(),
   /** Earliest expiry among the granted scopes, in Unix seconds. */
   expiresAt: z.string().optional(),
+  /**
+   * The Grant that `filecoin login --encrypt` asked the console for and that
+   * no imported Grant answers yet. The pending console link carries it.
+   */
+  grantRequest: GrantRequestSchema.optional(),
+  /** The group key id (`foc/gkid`) that every saved Grant is for. */
+  groupKeyId: z.string().optional(),
+  /** Grants of `groupKeyId` for this session key, one per node. */
+  grants: z.array(GrantSchema).optional(),
   createdAt: z.string(),
 })
 

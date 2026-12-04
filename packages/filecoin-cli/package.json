@@ -33,6 +33,7 @@
   },
   "devDependencies": {
     "@filecoin-project/api-client": "workspace:*",
+    "@filecoin-project/encryption": "workspace:*",
     "@filoz/synapse-core": "catalog:",
     "@ipld/car": "^6.2.1",
     "@ipld/dag-pb": "^4.2.0",

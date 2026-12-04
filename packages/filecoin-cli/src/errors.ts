@@ -13,6 +13,7 @@ export const ErrorCodes = {
   sessionExpired: 'session_expired',
   permissionDenied: 'permission_denied',
   sessionConflict: 'session_conflict',
+  grantRefused: 'grant_refused',
   insufficientFunds: 'insufficient_funds',
   notFound: 'not_found',
   outputExists: 'output_exists',
@@ -48,7 +49,8 @@ export const errors = {
     details: z.strictObject(operation),
   },
   [ErrorCodes.loginPending]: {
-    description: 'A session key waits for approval in the console.',
+    description:
+      'A session key waits for approval in the console, or for the Grant the console shows.',
     details: z.strictObject({
       url: z.string().describe('Console page that approves the key'),
       ...operation,
@@ -81,6 +83,17 @@ export const errors = {
         .string()
         .optional()
         .describe('Console page that approves the saved key, while pending'),
+    }),
+  },
+  [ErrorCodes.grantRefused]: {
+    description:
+      'A group key Grant (fgr1_…) failed a check: it is incomplete, expired, or for another session key, owner, network, or group key.',
+    details: z.strictObject({
+      reason: z
+        .string()
+        .describe(
+          'The check it failed, such as expired, wrong-owner, wrong-network, wrong-session-key, wrong-group-key, incomplete, or format-1'
+        ),
     }),
   },
   [ErrorCodes.insufficientFunds]: {

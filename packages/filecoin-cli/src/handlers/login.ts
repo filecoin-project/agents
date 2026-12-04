@@ -1,8 +1,18 @@
 import { CliError, defineHandler, type Next } from 'clipact'
-import { type Address, getAddress } from 'viem'
+import { type Address, getAddress, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { getBlockNumber } from 'viem/actions'
 import type { App } from '../app.ts'
+import {
+  checkGroupInput,
+  encryptCommand,
+  groupOf,
+  holdsGrant,
+  importGrant,
+  nodeOf,
+  precheck,
+  requestGrant,
+} from '../auth/grants.ts'
 import {
   buildAuthorizeUrl,
   checkAuthorization,
@@ -11,6 +21,7 @@ import {
   waitForAuthorization,
 } from '../auth/login.ts'
 import { openBrowser } from '../auth/open-browser.ts'
+import { prompts } from '../auth/prompt.ts'
 import { DEFAULT_KEY_NAME, SCOPE_IDS } from '../auth/scope-ids.ts'
 import { DEFAULT_SCOPES, isScopeId, type ScopeId } from '../auth/scopes.ts'
 import {
@@ -22,7 +33,14 @@ import {
 import { login } from '../commands/login.ts'
 import { type StoredSession, saveSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
+import type { Network } from '../network.ts'
 import { appFor } from './context.ts'
+
+/** The Grants of a completed login, as its result reports them. */
+type EncryptionResult = {
+  groupKeyId: string
+  grants: { group?: string; expiresAt: string }[]
+}
 
 /** Result of a completed login. */
 type LoginResult = {
@@ -31,6 +49,25 @@ type LoginResult = {
   rootAddress: string
   scopes: ScopeId[]
   expiresAt?: string
+  encryption?: EncryptionResult
+}
+
+/** An approved session. */
+type ApprovedSession = StoredSession & { rootAddress: string }
+
+/** The Grants saved with a session, for the login result. */
+function encryptionOf(session: StoredSession): EncryptionResult | undefined {
+  if (!(session.groupKeyId && session.grants?.length)) return undefined
+  return {
+    groupKeyId: session.groupKeyId,
+    grants: session.grants.map((grant) => {
+      const group = groupOf(grant.node)
+      return {
+        ...(group == null ? {} : { group }),
+        expiresAt: grant.expiresAt,
+      }
+    }),
+  }
 }
 
 /** Known scopes of a saved session; the defaults if it lists none. */
@@ -48,6 +85,7 @@ function authorizeUrl(app: App, session: StoredSession): string {
     network: app.network,
     name: session.name,
     days: session.days,
+    grant: session.grantRequest,
     tags: app.linkTags,
   })
 }
@@ -57,9 +95,9 @@ function saveApproval(
   app: App,
   session: StoredSession,
   grants: ScopeGrants & { root: Address }
-): StoredSession {
+): ApprovedSession {
   const expiresAt = grants.expiresAt?.toString()
-  const approved: StoredSession = {
+  const approved: ApprovedSession = {
     ...session,
     rootAddress: grants.root,
     ...(expiresAt ? { expiresAt } : {}),
@@ -128,6 +166,7 @@ async function finishLogin(
       ),
     })
   }
+  const encryption = encryptionOf(session)
   return {
     network: app.network,
     address: session.address,
@@ -136,7 +175,77 @@ async function finishLogin(
     ...(grants.expiresAt
       ? { expiresAt: new Date(Number(grants.expiresAt) * 1000).toISOString() }
       : {}),
+    ...(encryption ? { encryption } : {}),
   }
+}
+
+/**
+ * Import a pasted Grant into an approved session, save it, and finish the
+ * login with the key's saved scopes. Throws `grant_refused` for a Grant that
+ * fails a check, and `session_expired` when the key holds none of its
+ * scopes.
+ */
+async function finishWithGrant(
+  app: App,
+  approved: ApprovedSession,
+  text: string
+): Promise<LoginResult> {
+  const { session } = await importGrant({ app, session: approved, text })
+  saveSession(app.config, app.network, session)
+  const root = getAddress(approved.rootAddress)
+  const signer = getAddress(session.address)
+  const scopes = savedScopes(session)
+  const grants = await readScopes({ client: app.client, root, signer, scopes })
+  if (grants.granted.length === 0) {
+    throw sessionExpired(app, scopes, await heldScopes(app, root, signer))
+  }
+  return finishLogin(app, session, { root, ...grants })
+}
+
+/** Options for {@link awaitGrant}. */
+type AwaitGrantOptions = {
+  app: App
+  session: ApprovedSession
+  /** The console link that issues the Grant. */
+  url: string
+  /** Prompt for the Grant; otherwise return the link as `login_pending`. */
+  prompt: boolean
+  signal: AbortSignal
+}
+
+/**
+ * Get the Grant an approved session asked for: a human pastes it at a
+ * prompt; anyone else gets the console link as `login_pending`, whose steps
+ * end with `filecoin login --grant`.
+ */
+async function awaitGrant(options: AwaitGrantOptions): Promise<LoginResult> {
+  const { app, session, url } = options
+  if (!options.prompt) {
+    throw loginPending(app.network, url, { grant: true, approved: true })
+  }
+  const text = await prompts.grant(options.signal)
+  return finishWithGrant(app, session, text)
+}
+
+/**
+ * Error returned by `--grant` when no session key is saved: a Grant opens
+ * only with the key it was made for, so the agent starts a login that asks
+ * for one.
+ */
+function noKeyForGrant(network: Network): CliError {
+  return new CliError({
+    code: ErrorCodes.authRequired,
+    message:
+      'No session key for this network; a Grant opens only with the session key it was made for.',
+    next: [
+      {
+        by: 'agent',
+        command: encryptCommand(network),
+        description:
+          'Start a login that asks for a Grant, then relay the approval link it returns to the user',
+      },
+    ],
+  })
 }
 
 /**
@@ -231,7 +340,15 @@ export default defineHandler(login, async (ctx) => {
     )
   }
   if (input.check) {
-    for (const field of ['scopes', 'name', 'days', 'fresh'] as const) {
+    for (const field of [
+      'scopes',
+      'name',
+      'days',
+      'fresh',
+      'encrypt',
+      'group',
+      'grant',
+    ] as const) {
       if (input[field] !== undefined && input[field] !== false) {
         throw invalidInput(
           `--check confirms the saved key as it is; drop --${field}.`,
@@ -240,12 +357,76 @@ export default defineHandler(login, async (ctx) => {
       }
     }
   }
+  if (input.grant !== undefined) {
+    for (const field of [
+      'scopes',
+      'name',
+      'days',
+      'fresh',
+      'encrypt',
+      'group',
+    ] as const) {
+      if (input[field] !== undefined && input[field] !== false) {
+        throw invalidInput(
+          `--grant imports the Grant as the console issued it for the saved key; drop --${field}.`,
+          field
+        )
+      }
+    }
+  }
+  const group = input.group == null ? undefined : checkGroupInput(input.group)
   const app = await appFor(ctx)
   const human = ctx.mode.interactive && ctx.mode.agent === false
   const wait = input.wait ?? human
   const key = `sessions.${app.network}` as const
   const saved = app.config.get(key)
   const scopes = input.scopes ?? (saved ? savedScopes(saved) : DEFAULT_SCOPES)
+
+  if (input.grant !== undefined) {
+    if (!saved) throw noKeyForGrant(app.network)
+    // Refuse a Grant for another key, or an expired one, before any wait.
+    await precheck(input.grant, saved.privateKey as Hex, app.network)
+    let approved: ApprovedSession
+    if (saved.rootAddress) {
+      approved = { ...saved, rootAddress: saved.rootAddress }
+    } else {
+      const check = {
+        client: app.client,
+        signer: getAddress(saved.address),
+        scopes: savedScopes(saved),
+        fromBlock: BigInt(saved.fromBlock),
+      }
+      const state = wait
+        ? await waitForAuthorization({
+            ...check,
+            timeoutMs: input.timeout * 1000,
+            signal: ctx.signal,
+          })
+        : await checkAuthorization(check)
+      if (state.status === 'pending') {
+        throw loginPending(app.network, authorizeUrl(app, saved), {
+          grant: true,
+        })
+      }
+      approved = saveApproval(app, saved, state)
+    }
+    return ctx.ok(await finishWithGrant(app, approved, input.grant))
+  }
+
+  // The Grant this login asks for: the one --encrypt or --group names, else
+  // one the saved login still waits for. --check only confirms the key.
+  const encrypt = input.encrypt || group !== undefined
+  const wanted = encrypt
+    ? nodeOf(group)
+    : input.check
+      ? undefined
+      : saved?.grantRequest?.node
+  if (encrypt && !scopes.includes('addPieces')) {
+    throw invalidInput(
+      '--encrypt needs addPieces in --scopes: the console issues a Grant only to a key that can add pieces.',
+      'scopes'
+    )
+  }
   let session: StoredSession | undefined
 
   if (saved && !input.fresh) {
@@ -285,6 +466,37 @@ export default defineHandler(login, async (ctx) => {
         signer,
         scopes,
       })
+      // An approved key that holds every scope asks the console for a
+      // Grant it lacks, without --fresh: the Grant is for the same key.
+      if (
+        wanted !== undefined &&
+        grants.missing.length === 0 &&
+        !holdsGrant(current, wanted)
+      ) {
+        const asking: ApprovedSession = {
+          ...current,
+          rootAddress: current.rootAddress,
+          grantRequest:
+            current.grantRequest?.node === wanted
+              ? current.grantRequest
+              : await requestGrant(current.privateKey as Hex, groupOf(wanted)),
+        }
+        saveSession(app.config, app.network, asking)
+        const url = authorizeUrl(app, asking)
+        if (wait && human) {
+          ctx.log(`Issue the Grant in your browser:\n  ${url}`)
+          if (input.open) openBrowser(url)
+        }
+        return ctx.ok(
+          await awaitGrant({
+            app,
+            session: asking,
+            url,
+            prompt: wait && human,
+            signal: ctx.signal,
+          })
+        )
+      }
       if (
         grants.missing.length === 0 ||
         (input.scopes == null && grants.granted.length > 0)
@@ -308,6 +520,8 @@ export default defineHandler(login, async (ctx) => {
     }
   }
 
+  // A new key keeps asking for the Grant the saved key asked for or held.
+  const inherited = saved?.grantRequest?.node ?? saved?.grants?.[0]?.node
   if (!session) {
     if (input.check) throw notLoggedIn(app.network)
     const privateKey = generatePrivateKey()
@@ -322,6 +536,8 @@ export default defineHandler(login, async (ctx) => {
       createdAt: new Date().toISOString(),
     }
   }
+  const node =
+    wanted ?? (session === saved || input.check ? undefined : inherited)
 
   // Flags given now change the name and expiry; the rest stay as saved.
   const pending: StoredSession = {
@@ -329,8 +545,15 @@ export default defineHandler(login, async (ctx) => {
     name: input.name ?? session.name ?? DEFAULT_KEY_NAME,
     ...(input.days == null ? {} : { days: input.days }),
   }
+  if (node !== undefined && pending.grantRequest?.node !== node) {
+    pending.grantRequest = await requestGrant(
+      pending.privateKey as Hex,
+      groupOf(node)
+    )
+  }
   saveSession(app.config, app.network, pending)
   const url = authorizeUrl(app, pending)
+  const asksGrant = pending.grantRequest !== undefined
   const check = {
     client: app.client,
     signer: getAddress(pending.address),
@@ -338,13 +561,41 @@ export default defineHandler(login, async (ctx) => {
     fromBlock: BigInt(pending.fromBlock),
   }
 
-  if (!wait) {
-    const state = await checkAuthorization(check)
-    if (state.status === 'pending') throw loginPending(app.network, url)
-    return ctx.ok(await finishLogin(app, pending, state))
+  /** Finish once the owner approved: get the Grant first if one was asked for. */
+  const approvedWith = (
+    state: Exclude<
+      Awaited<ReturnType<typeof checkAuthorization>>,
+      {
+        status: 'pending'
+      }
+    >
+  ): Promise<LoginResult> => {
+    if (!asksGrant || holdsGrant(pending, pending.grantRequest?.node ?? '')) {
+      return finishLogin(app, pending, state)
+    }
+    const approved = saveApproval(app, pending, state)
+    return awaitGrant({
+      app,
+      session: approved,
+      url,
+      prompt: wait && human,
+      signal: ctx.signal,
+    })
   }
 
-  ctx.log(`Approve the session key in your browser:\n  ${url}`)
+  if (!wait) {
+    const state = await checkAuthorization(check)
+    if (state.status === 'pending') {
+      throw loginPending(app.network, url, { grant: asksGrant })
+    }
+    return ctx.ok(await approvedWith(state))
+  }
+
+  ctx.log(
+    asksGrant
+      ? `Approve the session key and issue the Grant in your browser:\n  ${url}`
+      : `Approve the session key in your browser:\n  ${url}`
+  )
   if (input.open && human) openBrowser(url)
   ctx.progress({ phase: 'login', message: 'Waiting for approval on chain' })
   const state = await waitForAuthorization({
@@ -352,6 +603,8 @@ export default defineHandler(login, async (ctx) => {
     timeoutMs: input.timeout * 1000,
     signal: ctx.signal,
   })
-  if (state.status === 'pending') throw loginPending(app.network, url)
-  return ctx.ok(await finishLogin(app, pending, state))
+  if (state.status === 'pending') {
+    throw loginPending(app.network, url, { grant: asksGrant })
+  }
+  return ctx.ok(await approvedWith(state))
 })

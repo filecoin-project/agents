@@ -33,6 +33,25 @@ export const accountEnv = {
   rootAddress: 'FILECOIN_ROOT_ADDRESS',
 } as const
 
+/**
+ * Input of commands that read or write encrypted uploads: the group key
+ * Grants of a session key from `FILECOIN_GRANT`, for cloud agents and CI that
+ * set `FILECOIN_SESSION_KEY`. It replaces the Grants `filecoin login` saved.
+ *
+ * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
+ */
+export const encryptionAccount = {
+  grant: z
+    .string()
+    .optional()
+    .describe(
+      'Group key Grants (fgr1_…, comma-separated) for the session key, instead of the ones saved by filecoin login --grant'
+    ),
+}
+
+/** Environment variables for {@link encryptionAccount}; `grant` is a secret. */
+export const encryptionAccountEnv = { grant: 'FILECOIN_GRANT' } as const
+
 /** Page size and cursor of list commands. */
 export const paging = {
   limit: z
