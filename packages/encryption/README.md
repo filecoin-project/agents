@@ -43,7 +43,7 @@ A caller attaches its own next step by code. For example, `no-grant` and `expire
 
 ## Read one file
 
-`openArchive` takes the envelope as a FEE `RandomAccessSource`, such as one over HTTP range requests, or as bytes. It decrypts only the inner CAR's metadata, then decrypts each file you open, checking every leaf's section and its bytes against its CID. It refuses an inner CAR that isn't exactly what an encrypted put writes. A file holds one batch of decrypted sections at a time, so a repeated chunk whose first use is more than one batch back is decrypted again. `close()` zeroes the piece key and aborts the archive's signal, which stops every range read still running. Cancelling one file's stream stops only that file's reads. A read that is running when you close the archive releases nothing more:
+`openArchive` takes the envelope as a FEE `RandomAccessSource`, such as one over HTTP range requests, or as bytes. It decrypts only the inner CAR's metadata, then decrypts each file you open, checking every leaf's section and its bytes against its CID. It refuses an inner CAR that isn't exactly what an encrypted put writes. `open(path, { offset, length })` reads a byte range of one file and decrypts only the leaves that overlap it, so a video player can seek. A file holds one batch of decrypted sections at a time, so a repeated chunk whose first use is more than one batch back is decrypted again. `close()` zeroes the piece key and aborts the archive's signal, which stops every range read still running. Cancelling one file's stream stops only that file's reads. A read that is running when you close the archive releases nothing more:
 
 ```ts
 import { openArchive } from '@filecoin-project/encryption/archive'
