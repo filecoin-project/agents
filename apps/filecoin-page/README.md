@@ -68,7 +68,7 @@ pnpm --filter filecoin-page test:e2e     # the built app, end to end
 pnpm --filter filecoin-page test:live    # the gateway code against real routers and providers
 ```
 
-All tests run on [Vitest](https://vitest.dev/), as three projects in `vitest.config.ts`. `test` runs the `unit` project in Node.js. `test:browser` and `test:e2e` need Playwright's Chromium, which `pnpm exec playwright install chromium` downloads.
+All tests run on [Vitest](https://vitest.dev/), as three projects in `vitest.config.ts`. `test` runs the `unit` project in Node.js. `test:browser` and `test:e2e` need Playwright's Chromium, which `pnpm exec playwright install chromium` downloads. In CI, `check` runs the unit tests, and the `filecoin-page` workflow runs the other two.
 
 `test:browser` uses [Vitest Browser Mode](https://vitest.dev/guide/browser/). It runs the unit tests again in Chromium, where the retrieval code runs for real, and the tests in `test/browser`, which render one component each.
 
