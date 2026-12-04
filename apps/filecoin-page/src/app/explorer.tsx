@@ -482,10 +482,15 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
 
   /** Open a path: update the address bar, the crumbs, the tree, and the pane. */
   const go = useCallback(
-    async (target: readonly string[], push: boolean): Promise<void> => {
+    async (
+      target: readonly string[],
+      push: boolean,
+      keepSheet = false
+    ): Promise<void> => {
       const turn = ++latest.current
       const stale = (): boolean => turn !== latest.current
-      setSheet(false)
+      // A folder picked in the sheet opens there, so the sheet stays for the next pick.
+      if (!keepSheet) setSheet(false)
       setPath(target)
       try {
         const stat =
@@ -536,7 +541,8 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
   }, [go])
 
   const open = useCallback(
-    (target: readonly string[]) => void go(target, true),
+    (target: readonly string[], directory = false) =>
+      void go(target, true, directory),
     [go]
   )
   const tree = hasTree && (

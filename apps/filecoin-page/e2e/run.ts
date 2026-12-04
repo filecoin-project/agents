@@ -542,6 +542,32 @@ await scenario('the file browser fits a phone', async (page) => {
   }
 })
 
+await scenario(
+  'a phone keeps the file sheet open while folders open and close',
+  async (page) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto(url(folder.root.toString()))
+    await page.waitForSelector('.prose h1')
+    await page.click('button[aria-label="Files"]')
+    const sheet = page.locator('[data-slot="sheet-content"]')
+    const tree = sheet.locator('file-tree-container')
+    await tree.getByText('src', { exact: true }).click()
+    await tree.getByText('main.ts', { exact: true }).waitFor()
+    assert.ok(await sheet.isVisible(), 'the sheet closed when a folder opened')
+    await tree.getByText('src', { exact: true }).click()
+    await tree
+      .getByText('main.ts', { exact: true })
+      .waitFor({ state: 'hidden' })
+    assert.ok(await sheet.isVisible(), 'the sheet closed when a folder closed')
+    await tree.getByText('img', { exact: true }).click()
+    await tree.getByText('pic.svg', { exact: true }).click()
+    // A file closes the sheet and opens in the viewer.
+    await sheet.waitFor({ state: 'hidden' })
+    await page.waitForSelector('.stage img')
+    await shot(page, 'sheet-after')
+  }
+)
+
 await scenario('the home page opens what is pasted', async (page) => {
   await page.goto(`http://localhost:${APP_PORT}/`)
   await shot(page, 'home')

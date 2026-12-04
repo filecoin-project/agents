@@ -15,7 +15,7 @@ interface Listing {
   /** A path to select once the listing reaches it. */
   wanted: string | undefined
   /** Called when the user picks a file or a folder. */
-  onOpen: (path: string[]) => void
+  onOpen: (path: string[], directory: boolean) => void
   listeners: Set<() => void>
 }
 
@@ -57,7 +57,7 @@ function listingOf(source: Source): Listing {
         const key = picked.endsWith('/') ? picked.slice(0, -1) : picked
         if (key === listing.selected) return
         listing.selected = key
-        listing.onOpen(key.split('/'))
+        listing.onOpen(key.split('/'), picked.endsWith('/'))
       },
     }),
     status: 'Listing files…',
@@ -109,14 +109,14 @@ function listingOf(source: Source): Listing {
  * @param props.source - The content to list.
  * @param props.path - The path that is open.
  * @param props.directory - Whether the open path is a directory.
- * @param props.onOpen - Called when the user picks a file or a folder.
+ * @param props.onOpen - Called when the user picks a file or a folder, with whether it is a folder.
  * @see https://trees.software/docs
  */
 export default function SourceTree(props: {
   source: Source
   path: readonly string[]
   directory: boolean
-  onOpen: (path: string[]) => void
+  onOpen: (path: string[], directory: boolean) => void
 }) {
   const listing = listingOf(props.source)
   listing.onOpen = props.onOpen
