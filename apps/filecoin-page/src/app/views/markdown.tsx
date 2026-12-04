@@ -1,4 +1,5 @@
 import '@pierre/words/styles.css'
+import './math.css'
 import dark from '@pierre/highlights/themes/pierre-dark'
 import light from '@pierre/highlights/themes/pierre-light'
 import { createHighlightsPlugin } from '@pierre/words/highlights'
@@ -95,6 +96,8 @@ function Page(props: ViewProps & { text: string }) {
   return (
     <Markdown
       className="prose"
+      // A code block is part of the page, and the file has its own Download.
+      controls={{ code: { copy: true, download: false } }}
       math
       mode="static"
       plugins={plugins}

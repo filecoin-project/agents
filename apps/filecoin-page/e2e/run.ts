@@ -368,6 +368,18 @@ await scenario(
     await page.waitForFunction(
       () => document.querySelectorAll('.prose svg').length >= 2
     )
+    // Math is set in the font its layout was measured with.
+    await page.waitForFunction(() =>
+      document.fonts.check('16px "STIX Two Math"')
+    )
+    // A code block offers Copy and no Download.
+    const controls = await page.evaluate(() =>
+      [...document.querySelectorAll('.prose button')].map(
+        (button) => button.textContent?.trim() ?? ''
+      )
+    )
+    assert.ok(controls.includes('Copy'), 'a code block has Copy')
+    assert.ok(!controls.includes('Download'), 'a code block has no Download')
     await shot(page, 'readme')
     // Code.
     await page.goto(url(folder.root.toString(), '/src/main.ts'))

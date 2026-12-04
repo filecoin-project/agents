@@ -1,0 +1,16 @@
+/*
+ * @pierre/words lays math out with the metrics of STIX Two Math. A device
+ * that has no copy of the font gets this one, so the letters and the digits
+ * of a formula come from the same face. It downloads only when a page
+ * draws math.
+ */
+@font-face {
+  font-family: "STIX Two Math";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src:
+    local("STIX Two Math"),
+    url("@fontsource/stix-two-math/files/stix-two-math-latin-400-normal.woff2")
+    format("woff2");
+}
