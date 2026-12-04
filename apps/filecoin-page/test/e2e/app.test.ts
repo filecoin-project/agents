@@ -548,6 +548,16 @@ scenario('the help page explains the gateway', async (page) => {
   expect(missing).toStrictEqual([])
   await page.click('nav[aria-label="On this page"] a[href="#pieces"]')
   await page.waitForSelector('a[href="#pieces"][aria-current="location"]')
+  // At a phone's width the contents are a menu, and its button names the open section.
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.click('[data-contents-menu]')
+  await page.click('[role="menuitem"][href="#shares"]')
+  await page.waitForSelector(
+    '[data-contents-menu]:has-text("Encrypted shares")'
+  )
+  expect(new URL(page.url()).hash).toBe('#shares')
+  if (size != null) await page.setViewportSize(size)
   // The examples are links to stored content on this site.
   const examples = await page.evaluate(() =>
     [...document.querySelectorAll('[data-try]')].map(

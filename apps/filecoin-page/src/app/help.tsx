@@ -8,6 +8,7 @@
 import {
   AppWindow,
   ArrowUpRight,
+  ChevronDown,
   CircleAlert,
   Download,
   Eye,
@@ -19,8 +20,16 @@ import {
   Ruler,
   ShieldCheck,
   SunMoon,
+  TableOfContents,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Table,
   TableBody,
@@ -102,7 +111,7 @@ function Section(props: { id: string; children: ReactNode }) {
       className="flex flex-col gap-4 border-t pt-10"
     >
       <h2
-        className="flex scroll-mt-6 items-center gap-3 text-xl font-semibold tracking-tight"
+        className="flex scroll-mt-6 items-center max-lg:scroll-mt-20 gap-3 text-xl font-semibold tracking-tight"
         id={props.id}
       >
         {Icon != null && (
@@ -209,26 +218,64 @@ function useCurrentSection(): string | undefined {
   return current
 }
 
-/** The list of contents. Beside the text on a wide window, above it on a narrow one. */
+/**
+ * The list of contents. On a wide window it is a list beside the text. On a
+ * narrow one it is a menu that stays at the top of the window, and its
+ * button names the section being read.
+ */
 function Contents() {
   const current = useCurrentSection()
+  const title = SECTIONS.find(([id]) => id === current)?.[1]
   return (
     <nav
       aria-label="On this page"
-      className="lg:sticky lg:top-8 lg:max-h-[calc(100vh-4rem)] lg:w-52 lg:shrink-0 lg:self-start lg:overflow-y-auto"
+      className="z-10 max-lg:sticky max-lg:top-0 max-lg:-mx-5 max-lg:border-b max-lg:bg-background/90 max-lg:px-5 max-lg:py-2.5 max-lg:backdrop-blur-sm sm:max-lg:-mx-8 sm:max-lg:px-8 lg:sticky lg:top-8 lg:max-h-[calc(100vh-4rem)] lg:w-52 lg:shrink-0 lg:self-start lg:overflow-y-auto"
     >
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              className="w-full justify-between lg:hidden"
+              data-contents-menu
+              variant="outline"
+            />
+          }
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <TableOfContents data-icon="inline-start" />
+            <span className="truncate">{title ?? 'On this page'}</span>
+          </span>
+          <ChevronDown data-icon="inline-end" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          className="w-(--anchor-width) lg:hidden"
+        >
+          {SECTIONS.map(([id, name, Icon]) => (
+            <DropdownMenuItem
+              aria-current={current === id ? 'location' : undefined}
+              className="aria-[current=location]:font-medium aria-[current=location]:text-primary"
+              key={id}
+              render={<a href={`#${id}`} />}
+            >
+              <Icon />
+              {name}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       <p className="mb-2 px-2.5 text-xs font-medium text-muted-foreground max-lg:hidden">
         On this page
       </p>
-      <ul className="flex gap-1 text-sm max-lg:flex-wrap lg:flex-col lg:gap-px">
-        {SECTIONS.map(([id, title]) => (
+      <ul className="flex flex-col gap-px text-sm max-lg:hidden">
+        {SECTIONS.map(([id, name]) => (
           <li key={id}>
             <a
               aria-current={current === id ? 'location' : undefined}
-              className="block rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=location]:bg-accent aria-[current=location]:text-accent-foreground max-lg:border max-lg:py-1"
+              className="block rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=location]:bg-accent aria-[current=location]:text-accent-foreground"
               href={`#${id}`}
             >
-              {title}
+              {name}
             </a>
           </li>
         ))}
@@ -244,7 +291,7 @@ function Help() {
   const api = hostOf(FILECOIN_API)
   return (
     <Page help>
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 pt-10 pb-24 lg:flex-row lg:gap-14 lg:pt-14">
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 pt-4 pb-24 lg:flex-row lg:gap-14 lg:pt-14">
         <Contents />
         <article className="flex min-w-0 max-w-[46rem] flex-1 flex-col gap-12 text-[15px]/7">
           <header className="flex flex-col gap-4">
