@@ -180,12 +180,18 @@ export class Gateway {
    * @param root - The root CID.
    * @param name - The entry's name.
    * @param signal - Stops the lookup.
-   * @throws {RetrievalError} `no-providers`, `unavailable`, `bad-block`, or `unsupported`.
+   * @param dir - The directory under the root that holds the entry, such as the path of a DNSLink record. The root itself by default.
+   * @throws {RetrievalError} `no-providers`, `unavailable`, `bad-block`, or `unsupported`. `not-found` when `dir` names nothing.
    */
-  async has(root: CID, name: string, signal?: AbortSignal): Promise<boolean> {
+  async has(
+    root: CID,
+    name: string,
+    signal?: AbortSignal,
+    dir: readonly string[] = []
+  ): Promise<boolean> {
     const retrieval = new Retrieval(this.network, root, signal)
     try {
-      const node = await resolve(retrieval, root, [], { scope: 'block' })
+      const node = await resolve(retrieval, root, dir, { scope: 'block' })
       if (node.kind !== 'directory') return false
       retrieval.plan = {
         cid: node.cid,

@@ -106,8 +106,11 @@ export async function ensureServiceWorker(): Promise<void> {
 }
 
 /**
- * Ask the service worker what a path names.
+ * Ask the service worker what a path names. For a path that names nothing,
+ * the site's `_redirects` file may answer: with the file a rule serves in
+ * its place, or with a redirect, which this page follows at once.
  *
+ * @see https://specs.ipfs.tech/http-gateways/web-redirects-file/
  * @param segments - The decoded path segments.
  * @param guess - Set for a name in the root that may well be missing. The worker then asks no provider for a file the root does not list.
  * @throws {AppError} With the retrieval code.
@@ -116,9 +119,11 @@ export async function statPath(
   segments: readonly string[],
   guess = false
 ): Promise<Stat> {
-  const response = await fetch(
-    `${STAT_PATH}?path=${encodeURIComponent(encodePath(segments))}${guess ? '&guess=1' : ''}`
-  )
+  const query = new URLSearchParams({ path: encodePath(segments) })
+  if (guess) query.set('guess', '1')
+  // A redirect keeps the page's own query, as the spec asks.
+  else if (location.search !== '') query.set('search', location.search)
+  const response = await fetch(`${STAT_PATH}?${query}`)
   if (!(response.headers.get('content-type') ?? '').includes('json'))
     throw new AppError(
       'failed',
@@ -126,6 +131,15 @@ export async function statPath(
     )
   const reply = (await response.json()) as StatReply
   if ('error' in reply) throw fromApi(reply.error)
+  if ('redirect' in reply) {
+    // An HTTP redirect keeps the fragment of the address when its target has none, and so does this one.
+    const target = new URL(reply.redirect)
+    if (target.hash === '' && !reply.redirect.endsWith('#'))
+      target.hash = location.hash
+    location.replace(target)
+    // The page is leaving, so nothing waits on an answer.
+    return await new Promise<never>(() => undefined)
+  }
   return reply.stat
 }
 

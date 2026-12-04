@@ -372,6 +372,116 @@ scenario('a DNSLink name renders its site', async (page) => {
   await page.waitForSelector('[role="alert"] h1')
 })
 
+/** Runs in the page: what the service worker's stat endpoint says about a path, with a query for the page's address. */
+const STAT = async ([path, search]: [string, string]) => {
+  const query = new URLSearchParams({ path, search })
+  return (await (await fetch(`/_fp/api/stat?${query}`)).json()) as unknown
+}
+
+scenario('_redirects serves a single-page app', async (page) => {
+  // A first visit: the server answers with the shell, and the worker then serves the app's page.
+  await page.goto(url(content.redirects, '/app/settings?tab=2'))
+  await page.waitForSelector('#spa[data-route]')
+  expect(await page.title()).toBe('App')
+  expect(await page.getAttribute('#spa', 'data-route')).toBe(
+    '/app/settings?tab=2'
+  )
+  // With the worker in control, the rewrite answers at once, with a 200.
+  const answer = await page.goto(url(content.redirects, '/users/42/'))
+  expect(answer?.status()).toBe(200)
+  await page.waitForSelector('#spa[data-route="/users/42/"]')
+  // A file that exists is served as it is, and the rules never see it.
+  const svg = await page.evaluate(async () => {
+    const response = await fetch('/photo.svg')
+    return [response.status, response.headers.get('content-type')]
+  })
+  expect(svg).toStrictEqual([200, 'image/svg+xml; charset=utf-8'])
+  // An image that exists opens in the viewer, and no rule sees it.
+  await page.goto(url(content.redirects, '/photo.svg'))
+  await page.waitForSelector('.view-image img')
+  // A missing name that says image still gets the app's page.
+  await page.goto(url(content.redirects, '/missing.png'))
+  await page.waitForSelector('#spa[data-route="/missing.png"]')
+  // A DNSLink name applies the rules of the root it points at.
+  await page.goto(url(dnslinkLabel('spa.test') as string, '/deep/link'))
+  await page.waitForSelector('#spa[data-route="/deep/link"]')
+})
+
+scenario(
+  '_redirects redirects, rewrites, and serves error pages',
+  async (page) => {
+    // A first visit: the shell follows the redirect, and keeps the fragment as HTTP does.
+    await page.goto(url(content.redirects, '/old/page?ref=1#heading'))
+    await page.waitForSelector('#new')
+    expect(page.url()).toBe(url(content.redirects, '/new/?ref=1#heading'))
+    await page.goto(url(content.redirects, '/posts/7'))
+    await page.waitForSelector('#new')
+    expect(page.url()).toBe(url(content.redirects, '/new/?post=7'))
+    // A redirect to an ipfs:// URL goes through the apex to the CID's origin.
+    await page.goto(url(content.redirects, '/elsewhere'))
+    await page.waitForSelector('#about')
+    expect(page.url()).toBe(url(content.site, '/about/'))
+    // A rewrite to an image opens it in the viewer at the requested address.
+    await page.goto(url(content.redirects, '/pic/1'))
+    await page.waitForSelector('.view-image img')
+    expect(page.url()).toBe(url(content.redirects, '/pic/1'))
+    const image = await page.evaluate(async () => {
+      const response = await fetch('/pic/1')
+      return [response.status, response.headers.get('content-type')]
+    })
+    expect(image).toStrictEqual([200, 'image/svg+xml; charset=utf-8'])
+    // A 404 rule serves the site's own page with its status, also for HEAD.
+    const missing = await page.goto(url(content.redirects, '/private/x'))
+    await page.waitForSelector('#custom-404')
+    expect(missing?.status()).toBe(404)
+    const statuses = await page.evaluate(async () => [
+      (await fetch('/private/y', { method: 'HEAD' })).status,
+      (await fetch('/gone')).status,
+    ])
+    expect(statuses).toStrictEqual([404, 410])
+    // A redirect out of the site keeps the request's query.
+    expect(
+      await page.evaluate(STAT, ['/away', '?q=1'] as [string, string])
+    ).toStrictEqual({
+      redirect: 'https://example.net/landing?q=1',
+    })
+  }
+)
+
+scenario(
+  'a 404 rule answers a missing image path before the rules are read',
+  async (page) => {
+    // The home page exists, so the worker has not read the rules yet.
+    await page.goto(url(content.redirects, '/'))
+    await page.waitForSelector('#spa[data-route]')
+    const missing = await page.goto(url(content.redirects, '/private/hero.png'))
+    await page.waitForSelector('#custom-404')
+    expect(missing?.status()).toBe(404)
+  }
+)
+
+scenario('a broken _redirects file shows what is wrong', async (page) => {
+  // Paths that exist are served as usual.
+  await page.goto(url(content.brokenRedirects, '/'))
+  await page.waitForSelector('#broken-home')
+  const broken = await page.goto(url(content.brokenRedirects, '/missing'))
+  expect(broken?.status()).toBe(500)
+  await page.waitForSelector('[role="alert"] h1')
+  expect(await page.textContent('[role="alert"] h1')).toBe(
+    'This site has a broken _redirects file'
+  )
+  expect(await page.textContent('[role="alert"]')).toContain(
+    'Line 2: status 999 is not allowed'
+  )
+  await shot(page, 'broken-redirects')
+  const status = await page.evaluate(
+    async () => (await fetch('/missing.css')).status
+  )
+  expect(status).toBe(500)
+  await page.getByRole('button', { name: 'Open the root' }).click()
+  await page.waitForSelector('#broken-home')
+})
+
 scenario('an open share link decrypts in the browser', async (page) => {
   await page.goto(content.shareLink)
   await page.waitForSelector('[data-trust="encrypted"]')
@@ -390,7 +500,7 @@ scenario('an open share link decrypts in the browser', async (page) => {
   await page.waitForFunction(
     () =>
       document.querySelector('[data-slot="tree-status"]')?.textContent ===
-      '9 items'
+      '11 items'
   )
   await shot(page, 'share')
   // A decrypted page runs no script, so it cannot reach the viewer around it.
@@ -409,6 +519,35 @@ scenario('an open share link decrypts in the browser', async (page) => {
       .locator('#dot')
       .evaluate((element) => (element as HTMLImageElement).naturalWidth)
   ).toBe(7)
+  // The share's `_redirects` applies inside the share, and a rule that leaves it is a 404.
+  const shared = await page.evaluate(async () => {
+    const frame = document.querySelector('.view-html iframe')
+    const base = new URL(
+      (frame as HTMLIFrameElement).src,
+      location.href
+    ).pathname.replace(/^(\/_fp\/enc\/[^/]+\/[^/]+\/).*$/, '$1')
+    const moved = await fetch(`${base}old`)
+    const missing = await fetch(`${base}nowhere`)
+    const away = await fetch(`${base}away`)
+    // A target that climbs out of the share once the browser resolves its dots.
+    const climbed = await fetch(`${base}escape/x`)
+    // A folder without an index.html exists, so no rule answers for it.
+    const folder = await fetch(`${base}src/`)
+    return {
+      moved: [moved.status, new URL(moved.url).pathname.endsWith('/more/')],
+      missing: [missing.status, (await missing.text()).includes('share-404')],
+      away: away.status,
+      escape: climbed.status,
+      folder: [folder.status, (await folder.text()).includes('share-404')],
+    }
+  })
+  expect(shared).toStrictEqual({
+    moved: [200, true],
+    missing: [404, true],
+    away: 404,
+    escape: 404,
+    folder: [404, false],
+  })
   // No file name reaches the address bar.
   expect(!page.url().includes('secret')).toBeTruthy()
   // A decrypted video plays, and a seek reads the range it needs through the page.
@@ -566,6 +705,8 @@ scenario('the help page explains the gateway', async (page) => {
   expect(new URL(page.url()).pathname).toBe('/help')
   expect(await page.title()).toBe('Help · filecoin.page')
   await shot(page, 'help')
+  await page.locator('#redirects').scrollIntoViewIfNeeded()
+  await shot(page, 'help-redirects')
   // Each entry of the contents names a section of the page.
   const missing = await page.evaluate(() =>
     [...document.querySelectorAll('nav[aria-label="On this page"] a')]

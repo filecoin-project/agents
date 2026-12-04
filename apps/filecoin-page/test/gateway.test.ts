@@ -177,6 +177,27 @@ describe('gateway', async () => {
     expect(web.log.every((entry) => entry.status === 200)).toBeTruthy()
   })
 
+  it('looks an entry up in a directory under the root from its listing alone', async () => {
+    const { gateway, web } = setup(dag)
+    expect(await gateway.has(dag.root, 'readme.md', undefined, ['docs'])).toBe(
+      true
+    )
+    expect(await gateway.has(dag.root, '_redirects', undefined, ['docs'])).toBe(
+      false
+    )
+    // Only the blocks of the path were asked for: no request names an entry, and none reads a file.
+    expect(
+      web.log.every(
+        (entry) =>
+          !entry.url.includes('readme.md') && !entry.url.includes('_redirects')
+      ),
+      JSON.stringify(web.log, null, 1)
+    ).toBeTruthy()
+    expect(await code(gateway.has(dag.root, 'x', undefined, ['nope']))).toBe(
+      'not-found'
+    )
+  })
+
   it('reports a missing path as not-found', async () => {
     const { gateway } = setup(dag)
     expect(await code(gateway.stat(dag.root, ['nope']))).toBe('not-found')

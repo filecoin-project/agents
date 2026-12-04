@@ -173,8 +173,30 @@ The service worker decides this for each request:
 | A page asks for a subresource, or a frame navigates                | The stored bytes, whatever their type                         |
 | Any request with `?filename=`, or `?download` unless it is `false` | The stored bytes, as a download                               |
 | A folder URL without its trailing slash                            | A redirect to the URL with the slash                          |
+| A path that names nothing, on a site with a `_redirects` file      | What the first rule that matches says                         |
 
 This rule is what lets one app be both a website host and a file viewer. An image opened in a tab gets the viewer. The same image in a page's `<img>` gets its bytes.
+
+## Redirects and single-page apps
+
+A site can put a `_redirects` file at its root. The gateway follows the [IPFS web redirects spec](https://specs.ipfs.tech/http-gateways/web-redirects-file/) as Kubo's gateway applies it in [boxo](https://github.com/ipfs/boxo/blob/main/gateway/handler_unixfs_redirects.go). `@helia/verified-fetch`, which the old service-worker gateway used, differs in two ways that this gateway doesn't copy: its patterns aren't anchored, so `/a` also matches `/x/a`, and it serves a 404 rule's page with a 200.
+
+- Rules run only for a path that names nothing. A file or folder that exists is served as it is, so a folder without `index.html` still gets the file tree.
+- Each line is `from to [status]`. In `from`, `:name` matches one segment and a trailing `*` matches the rest, which `to` names as `:splat`. The first rule that matches wins.
+- Status 200 serves `to` at the requested address. A rewrite isn't matched again, so a missing target is a 404.
+- Status 301, the default, and 302, 303, 307, and 308 redirect. The request's query goes with the redirect, and its values win over the target's. An `ipfs://` or `ipns://` target goes through the apex to its own origin.
+- Status 404, 410, and 451 serve `to` with that status.
+- A file over 64 KiB, or with a line that breaks the format, fails every missing path with a 500 and an error screen that names the line. Paths that exist still open.
+
+A single-page app opts in with `/* /index.html 200`, and a custom 404 page with `/* /404.html 404`. The gateway serves no `404.html` and no `index.html` for a missing path on its own. A site then behaves the same here as on any other IPFS subdomain or DNSLink gateway.
+
+`src/shared/redirects.ts` parses the file and matches paths. The service worker reads the file once for each site root, when a path first names nothing. At the root CID it looks the name up in the root's block, which the request has already read, so a site without the file costs no request. The rules of a DNSLink name are kept for the root it points at, so a new release brings its own rules.
+
+Three places apply the rules:
+
+- **A request for content.** It gets the redirect, or the target's bytes with the rule's status.
+- **`/_fp/api/stat`.** The shell asks it about the path in the address bar. It answers with the target's stat, or with `{ redirect }`, which the shell follows. A navigation to a name that says image or video first asks whether the root has a `_redirects` file, from the root's block, without reading it. Without one it gets the shell without a lookup. With one it reads the path's metadata: a file gets the shell, and a missing path gets the rule's status and not a 200.
+- **A share.** The page that holds the key applies the folder's own `_redirects` to a path that names nothing. A redirect stays under the share's `/_fp/enc/{session}/` prefix. A rule that leads to another site gets a 404, because following it would tell that site who opened the share.
 
 ## Encrypted shares
 
@@ -194,6 +216,7 @@ Four rules protect the person who opens a share:
 - **A decrypted web page runs no script and loads nothing from other sites.** Every decrypted response carries a Content Security Policy that allows only the share's own files, turns scripts off, and sandboxes any document made from it. The viewer's frame has the same sandbox. A script in a same-origin frame could reach the viewer around it and make requests to other sites through it, and any such request would tell that site who opened the share. The policy covers an SVG as well as an HTML page, and a file opened in a tab of its own.
 - **A link inside a decrypted site stays inside the share.** A link to `/about/` would move the frame out of `/_fp/enc/`, so the service worker redirects the frame back under the share's prefix.
 - **Markdown in a share loads no remote images**, for the same reason. That covers an image node in a Mermaid diagram.
+- **A `_redirects` rule can't send the frame out of the share.** Rules work inside the share, and a rule that leads to another site gets a 404.
 
 `archive.open(path, { offset, length })` is new in the encryption package. It decrypts only the leaves a range overlaps, which is what lets a video in a share seek.
 
@@ -346,6 +369,8 @@ Two rows don't compare the same work:
 | 40  | A CAR piece always opens from the verified piece. When a router lists a gateway for its root, the details menu links to the root's origin | Hugo's choice on 2026-12-04, after review of PR 200. It replaces his first rule, a redirect to the root's origin. The redirect acted on the CAR header before the piece was verified, so a provider could send the visitor to a root that isn't in the piece                            |
 | 41  | A legacy PieceCID v1 gets an error that asks for the v2                                                                                   | A v1 doesn't carry the size of the bytes, so a download can't be checked to the byte                                                                                                                                                                                                    |
 | 42  | The CLI's and the API's piece links stay as they are                                                                                      | Hugo's decision on 2026-12-04                                                                                                                                                                                                                                                           |
+| 43  | `_redirects` follows the IPFS spec as boxo applies it, with no implicit `404.html` and no guessed single-page-app fallback                | Hugo's choice on 2026-12-04. A site behaves the same as on other IPFS gateways, and a missing file never gets HTML with a 200                                                                                                                                                           |
+| 44  | A share applies its folder's `_redirects`, and a rule that leads to another site gets a 404                                               | Following it would tell that site who opened the share                                                                                                                                                                                                                                  |
 
 ## Limits and follow-ups
 
@@ -360,7 +385,6 @@ Two rows don't compare the same work:
 
 - **sha2-256 only.** A block with another hash, such as blake3, fails as unsupported, before any provider is asked.
 - **No IPNS keys.** `/ipns/{key}` and DNSLink records that point at a key aren't resolved.
-- **No `_redirects` file** and no single-page-app fallback for a stored site.
 - **Providers of the root only.** The worker asks routing about the root CID, and assumes its providers hold the whole DAG.
 - **Share links only.** A wallet owner or a session key can't decrypt here yet. The encryption package has the resolvers for both.
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
