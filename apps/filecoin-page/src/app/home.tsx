@@ -28,14 +28,8 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group'
-import {
-  contentUrl,
-  dnslinkUrl,
-  originUrl,
-  parseAddressInput,
-} from '../shared/address.ts'
-import { LEGACY_PIECE_MESSAGE } from '../shared/piece.ts'
-import { SHARE_PATH } from '../shared/protocol.ts'
+import { parseAddressInput } from '../shared/address.ts'
+import { addressUrl, EXAMPLES } from './examples.ts'
 import { mount, Page } from './ui.tsx'
 
 /** What the field says it recognized, by kind of address. */
@@ -66,52 +60,13 @@ const POINTS: readonly (readonly [LucideIcon, string, string])[] = [
   ],
 ]
 
-/**
- * Stored content to try, one of each kind the gateway opens. The folder is
- * a showcase with one file for every viewer, stored on Filecoin, and the rest
- * is public content on Filecoin and IPFS providers.
- */
-const EXAMPLES: readonly (readonly [LucideIcon, string, string])[] = [
-  [
-    FolderTree,
-    'A folder',
-    'bafybeie4wfbrdssutjdqosorlg362wmfihb7hc6eyhnvzovl4ixtay72ne',
-  ],
-  [Globe, 'A website', 'peerpad.net'],
-  [
-    Image,
-    'An image',
-    'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy',
-  ],
-  [
-    Film,
-    'A video',
-    'bafybeigagd5nmnn2iys2f3doro7ydrevyr2mzarwidgadawmamiteydbzi',
-  ],
+/** Stored content to try, one of each kind the gateway opens. */
+const TRY: readonly (readonly [LucideIcon, string, string])[] = [
+  [FolderTree, 'A folder', EXAMPLES.folder],
+  [Globe, 'A website', EXAMPLES.website],
+  [Image, 'An image', EXAMPLES.image],
+  [Film, 'A video', EXAMPLES.video],
 ]
-
-/**
- * Where an address opens on this site, or `undefined` when it is not one.
- *
- * @param address - A CID, a PieceCID, a DNSLink name, or a share link.
- * @throws {RangeError} For a legacy PieceCID v1, or a CID too long for a subdomain.
- */
-function addressUrl(address: string): string | undefined {
-  const parsed = parseAddressInput(address, location.host)
-  if (parsed == null) return undefined
-  const { host, protocol } = location
-  if (parsed.kind === 'dnslink')
-    return dnslinkUrl(parsed.domain, host, protocol, parsed.rest)
-  if (parsed.kind === 'share')
-    return contentUrl(
-      parsed.cid,
-      host,
-      protocol,
-      `${SHARE_PATH}#${parsed.fragment}`
-    )
-  if (parsed.kind === 'legacy-piece') throw new RangeError(LEGACY_PIECE_MESSAGE)
-  return originUrl(parsed.cid, host, protocol, parsed.rest)
-}
 
 /** The home page. */
 function Home() {
@@ -193,7 +148,7 @@ function Home() {
         </form>
         <ul className="mt-4 flex flex-wrap items-center gap-2 text-sm">
           <li className="mr-1 text-muted-foreground">Try</li>
-          {EXAMPLES.map(([Icon, label, address]) => (
+          {TRY.map(([Icon, label, address]) => (
             <li key={label}>
               <Button
                 nativeButton={false}

@@ -531,6 +531,41 @@ scenario('the home page opens what is pasted', async (page) => {
   await page.waitForSelector('#about')
 })
 
+scenario('the help page explains the gateway', async (page) => {
+  await page.goto(`${apex}/`)
+  // The header of every screen links to it.
+  await page.click('[data-help-link]')
+  await page.waitForSelector('h1:has-text("What filecoin.page can do")')
+  expect(new URL(page.url()).pathname).toBe('/help')
+  expect(await page.title()).toBe('Help · filecoin.page')
+  await shot(page, 'help')
+  // Each entry of the contents names a section of the page.
+  const missing = await page.evaluate(() =>
+    [...document.querySelectorAll('nav[aria-label="On this page"] a')]
+      .map((link) => (link as HTMLAnchorElement).hash.slice(1))
+      .filter((id) => document.getElementById(id) == null)
+  )
+  expect(missing).toStrictEqual([])
+  await page.click('nav[aria-label="On this page"] a[href="#pieces"]')
+  await page.waitForSelector('a[href="#pieces"][aria-current="location"]')
+  // The examples are links to stored content on this site.
+  const examples = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-try]')].map(
+      (link) => (link as HTMLAnchorElement).hostname
+    )
+  )
+  expect(examples.length).toBeGreaterThan(3)
+  expect(examples.every((host) => host.endsWith('.localhost'))).toBeTruthy()
+  // A direct visit opens the page too, at the section the link names.
+  await page.goto(`${apex}/help#shares`)
+  await page.waitForSelector('#shares')
+  // On a content origin the path belongs to the stored content, and the menu links to the apex.
+  await page.goto(url(content.site, '/_fp/browse/'))
+  await page.click('[data-trust="verified"]')
+  const link = await page.getAttribute('[data-trust-help]', 'href')
+  expect(link).toBe(`${apex}/help#verification`)
+})
+
 /** The URL of a path on a piece's origin. */
 const piece = (name: keyof typeof content.pieces, rest = '/'): string =>
   url(content.pieces[name].label, rest)

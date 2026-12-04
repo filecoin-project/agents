@@ -22,6 +22,9 @@ export { canonicalPath, PathError, pathSegments } from './path.ts'
 /** Every path the app keeps for itself on a content origin starts with this. */
 export const RESERVED_PREFIX = '/_fp/'
 
+/** The help page, on the apex only. On a content origin the path belongs to the stored content. */
+export const HELP_PATH = '/help'
+
 /** The most characters of one DNS label. */
 const MAX_LABEL = 63
 

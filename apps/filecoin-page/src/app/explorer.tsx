@@ -9,6 +9,7 @@
 import {
   Check,
   ChevronDown,
+  CircleQuestionMark,
   Copy,
   Download,
   ExternalLink,
@@ -81,7 +82,7 @@ import { PIECE_RAW_PATH, type Stat } from '../shared/protocol.ts'
 import { ErrorNotice } from './error.tsx'
 import type { PieceOrigin, Source } from './source.ts'
 import { AppError, listProviders } from './sw-client.ts'
-import { homeUrl, mount } from './ui.tsx'
+import { helpUrl, homeUrl, mount } from './ui.tsx'
 import { DownloadButton, Loading, type ViewProps } from './views/shared.tsx'
 
 /** The modes a file opens in, first one by default. */
@@ -647,7 +648,8 @@ function CopyRow(props: { label: string; value: string }) {
 
 /**
  * Why the content can be trusted, as a badge that opens the details: how
- * it was checked, the CIDs with a copy action, and where it came from.
+ * it was checked, the CIDs with a copy action, where it came from, and a
+ * link to the help page.
  *
  * @param props.source - The content.
  * @param props.current - The file or folder that is open, when it is not the root.
@@ -737,6 +739,20 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
             </div>
           </>
         )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          data-trust-help
+          render={
+            <a
+              href={helpUrl(
+                encrypted ? 'shares' : piece == null ? 'verification' : 'pieces'
+              )}
+            />
+          }
+        >
+          <CircleQuestionMark />
+          {encrypted ? 'How shares work' : 'How this is checked'}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
