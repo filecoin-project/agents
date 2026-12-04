@@ -18,7 +18,26 @@ import {
   shareKey,
   shareKeyResolver,
 } from '@filecoin-project/encryption'
+import { Download, LockKeyhole } from 'lucide-react'
 import type { CID } from 'multiformats/cid'
+import { type FormEvent, type ReactNode, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Field, FieldError } from '@/components/ui/field'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from '@/components/ui/input-group'
+import { Spinner } from '@/components/ui/spinner'
 import { contentUrl, parseSiteHost } from '../shared/address.ts'
 import { typeFromBytes, typeFromName } from '../shared/media.ts'
 import {
@@ -30,10 +49,10 @@ import {
   type TreeEntry,
 } from '../shared/protocol.ts'
 import { parseRange, resolveRange } from '../shared/range.ts'
-import { h, ICONS, icon } from './dom.ts'
 import { sessions } from './main.ts'
 import type { Source } from './source.ts'
 import { AppError, statPath } from './sw-client.ts'
+import { mount, Page } from './ui.tsx'
 
 /** Bytes of the envelope read up front: its header and, for a small upload, all of its metadata. */
 const HEAD_BYTES = 256 * 1024
@@ -244,10 +263,90 @@ function archiveSource(archive: Archive, cid: string): Source {
   }
 }
 
-/** A card in the middle of the page. */
-function card(app: HTMLElement, ...children: (Node | string | false)[]): void {
-  app.replaceChildren(
-    h('main', { class: 'center' }, h('div', { class: 'notice' }, ...children))
+/**
+ * One question in the middle of the page: what is asked, why, and a form.
+ *
+ * @param props.title - What the page needs, as its heading.
+ * @param props.description - Where to find it.
+ * @param props.footer - Another way out, under the form.
+ */
+function Ask(props: {
+  title: string
+  description: string
+  children?: ReactNode
+  footer?: ReactNode
+}) {
+  return (
+    <Page center>
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <div className="mb-2 flex size-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+            <LockKeyhole className="size-5" />
+          </div>
+          <CardTitle>
+            <h1>{props.title}</h1>
+          </CardTitle>
+          <CardDescription>{props.description}</CardDescription>
+        </CardHeader>
+        {props.children != null && <CardContent>{props.children}</CardContent>}
+        {props.footer != null && <CardFooter>{props.footer}</CardFooter>}
+      </Card>
+    </Page>
+  )
+}
+
+/**
+ * A one-field form: the field, its button, and what is wrong with the last
+ * answer.
+ *
+ * @param props.problem - What was wrong with the last answer, or an empty string.
+ * @param props.onAnswer - Called with the trimmed text. A returned string is shown as the problem.
+ */
+function AnswerForm(props: {
+  name: string
+  label: string
+  placeholder: string
+  action: string
+  secret?: boolean
+  problem: string
+  onAnswer: (value: string) => string | undefined
+}) {
+  const [problem, setProblem] = useState(props.problem)
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    const value = String(new FormData(event.currentTarget).get(props.name))
+    if (value.trim() === '') return
+    setProblem(props.onAnswer(value.trim()) ?? '')
+  }
+  return (
+    <form noValidate onSubmit={submit}>
+      <Field data-invalid={problem !== '' || undefined}>
+        <InputGroup className="h-11 border-input bg-background pr-1">
+          <InputGroupInput
+            aria-invalid={problem !== '' || undefined}
+            aria-label={props.label}
+            autoComplete="off"
+            autoFocus
+            className="pl-4 font-mono placeholder:font-sans"
+            name={props.name}
+            placeholder={props.placeholder}
+            spellCheck={false}
+            type={props.secret === true ? 'password' : 'text'}
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              className="h-8 px-4"
+              size="sm"
+              type="submit"
+              variant="default"
+            >
+              {props.action}
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+        <FieldError>{problem}</FieldError>
+      </Field>
+    </form>
   )
 }
 
@@ -271,19 +370,20 @@ function failure(error: unknown): string {
 /**
  * Fetch the envelope, decrypt its metadata, and open the file browser.
  *
- * @param app - The element to fill.
  * @param share - The parsed share link.
  * @param accessKey - The Access key, for a restricted link.
  */
-async function unlock(
-  app: HTMLElement,
-  share: ParsedShare,
-  accessKey?: string
-): Promise<void> {
-  card(
-    app,
-    h('div', { class: 'spinner' }),
-    h('p', {}, 'Fetching and decrypting…')
+async function unlock(share: ParsedShare, accessKey?: string): Promise<void> {
+  mount(
+    <Page center>
+      <div
+        className="flex items-center gap-3 text-sm text-muted-foreground"
+        role="status"
+      >
+        <Spinner />
+        Fetching and decrypting
+      </div>
+    </Page>
   )
   const key = shareKey(share, accessKey)
   let root = await statPath([])
@@ -295,78 +395,54 @@ async function unlock(
   }
   const source = await envelopeSource(url, root.size)
   const archive = await openArchive(source, shareKeyResolver(share, key))
-  const { openExplorer } = await import('./explorer.ts')
-  await openExplorer(app, archiveSource(archive, share.rootCid.toString()), [])
+  const { openExplorer } = await import('./explorer.tsx')
+  openExplorer(archiveSource(archive, share.rootCid.toString()), [])
 }
 
 /** Ask for the Access key of a restricted link. */
-function askAccessKey(
-  app: HTMLElement,
-  share: ParsedShare,
-  note?: string
-): void {
-  const input = h('input', {
-    type: 'password',
-    name: 'access-key',
-    placeholder: 'fak1_…',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    'aria-label': 'Access key',
-  })
-  const problem = h('p', { class: 'problem', role: 'alert' }, note ?? '')
-  const form = h(
-    'form',
-    {
-      class: 'ask',
-      onsubmit: (event: Event) => {
-        event.preventDefault()
-        const value = input.value.trim()
-        if (value === '') return
-        unlock(app, share, value).catch((error: unknown) => {
-          askAccessKey(app, share, failure(error))
-        })
-      },
-    },
-    input,
-    h('button', { class: 'button primary', type: 'submit' }, 'Unlock')
+function askAccessKey(share: ParsedShare, note = ''): void {
+  mount(
+    <Ask
+      description="The sender has it. It starts with fak1_ and travels apart from the link."
+      // A new key each time, so the form starts over with the new note.
+      key={crypto.randomUUID()}
+      title="This share needs its Access key"
+    >
+      <AnswerForm
+        action="Unlock"
+        label="Access key"
+        name="access-key"
+        onAnswer={(value) => {
+          unlock(share, value).catch((error: unknown) => {
+            askAccessKey(share, failure(error))
+          })
+          return undefined
+        }}
+        placeholder="fak1_…"
+        problem={note}
+        secret
+      />
+    </Ask>
   )
-  card(
-    app,
-    icon(ICONS.lock, 28),
-    h('h1', {}, 'This share needs its Access key'),
-    h(
-      'p',
-      {},
-      'The sender has it. It starts with fak1_ and travels apart from the link.'
-    ),
-    form,
-    problem
-  )
-  input.focus()
 }
 
 /**
  * Open the share link in the address bar.
  *
- * @param app - The element to fill.
  * @param cid - This origin's root CID.
  */
-export async function openShareFromLocation(
-  app: HTMLElement,
-  cid: CID
-): Promise<void> {
+export async function openShareFromLocation(cid: CID): Promise<void> {
   let share: ParsedShare
   try {
     share = parseShareLink(location.href)
   } catch (error) {
-    card(
-      app,
-      h('h1', {}, 'This share link is not complete'),
-      h(
-        'p',
-        {},
-        error instanceof Error ? error.message : 'Copy the link again.'
-      )
+    mount(
+      <Ask
+        description={
+          error instanceof Error ? error.message : 'Copy the link again.'
+        }
+        title="This share link is not complete"
+      />
     )
     return
   }
@@ -381,7 +457,7 @@ export async function openShareFromLocation(
   if (share.accessKey == null) {
     const removed =
       (history.state as { keyRemoved?: unknown } | null)?.keyRemoved === true
-    askAccessKey(app, share, removed ? KEY_REMOVED : undefined)
+    askAccessKey(share, removed ? KEY_REMOVED : '')
     return
   }
   // Before any request: a reload or a copy of the address no longer carries the key.
@@ -391,14 +467,10 @@ export async function openShareFromLocation(
     location.href.replace(/&k=[^&]*/, '')
   )
   try {
-    await unlock(app, share)
+    await unlock(share)
   } catch (error) {
     if (error instanceof AppError) throw error
-    card(
-      app,
-      h('h1', {}, 'This share did not open'),
-      h('p', {}, failure(error))
-    )
+    mount(<Ask description={failure(error)} title="This share did not open" />)
   }
 }
 
@@ -406,64 +478,44 @@ export async function openShareFromLocation(
  * Stored content that is an encrypted envelope, opened without its share
  * link: ask for the link.
  *
- * @param app - The element to fill.
  * @param cid - This origin's root CID.
  */
-export function showUnlock(app: HTMLElement, cid: CID): void {
-  const input = h('input', {
-    type: 'text',
-    name: 'share-link',
-    placeholder: 'https://filecoin.page/#v1/…',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    'aria-label': 'Share link',
-  })
-  const problem = h('p', { class: 'problem', role: 'alert' }, '')
-  const form = h(
-    'form',
-    {
-      class: 'ask',
-      onsubmit: (event: Event) => {
-        event.preventDefault()
-        try {
-          const share = parseShareLink(input.value)
-          if (!share.rootCid.equals(cid)) {
-            problem.textContent = 'That link is for other content.'
-            return
+export function showUnlock(cid: CID): void {
+  mount(
+    <Ask
+      description="Paste its share link to read it. Decryption happens in this browser."
+      footer={
+        <Button
+          nativeButton={false}
+          render={<a download={ENCRYPTED_FILE_NAME} href="/?download=true" />}
+          variant="ghost"
+        >
+          <Download data-icon="inline-start" />
+          Download encrypted file
+        </Button>
+      }
+      title="This content is encrypted"
+    >
+      <AnswerForm
+        action="Open"
+        label="Share link"
+        name="share-link"
+        onAnswer={(value) => {
+          try {
+            const share = parseShareLink(value)
+            if (!share.rootCid.equals(cid))
+              return 'That link is for other content.'
+            const text = value.replace(/\s+/g, '')
+            location.hash = text.slice(text.indexOf('#'))
+            void openShareFromLocation(cid)
+            return undefined
+          } catch (error) {
+            return error instanceof Error ? error.message : 'Not a share link'
           }
-          const text = input.value.replace(/\s+/g, '')
-          location.hash = text.slice(text.indexOf('#'))
-          void openShareFromLocation(app, cid)
-        } catch (error) {
-          problem.textContent =
-            error instanceof Error ? error.message : 'Not a share link'
-        }
-      },
-    },
-    input,
-    h('button', { class: 'button primary', type: 'submit' }, 'Open')
+        }}
+        placeholder="https://filecoin.page/#v1/…"
+        problem=""
+      />
+    </Ask>
   )
-  card(
-    app,
-    icon(ICONS.lock, 28),
-    h('h1', {}, 'This content is encrypted'),
-    h(
-      'p',
-      {},
-      'Paste its share link to read it. Decryption happens in this browser.'
-    ),
-    form,
-    problem,
-    h(
-      'a',
-      {
-        class: 'button',
-        href: '/?download=true',
-        download: ENCRYPTED_FILE_NAME,
-      },
-      icon(ICONS.download),
-      'Download encrypted file'
-    )
-  )
-  input.focus()
 }

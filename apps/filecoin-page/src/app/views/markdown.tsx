@@ -2,10 +2,11 @@ import '@pierre/words/styles.css'
 import dark from '@pierre/highlights/themes/pierre-dark'
 import light from '@pierre/highlights/themes/pierre-light'
 import { createHighlightsPlugin } from '@pierre/words/highlights'
-import { createDomRenderer } from '@pierre/words/html'
-import { h } from '../dom.ts'
-import type { View } from '../explorer.ts'
-import { loadText } from './text.ts'
+import { Markdown } from '@pierre/words/react'
+import { TextFile, type ViewProps } from './shared.tsx'
+
+/** Highlights code fences. One plugin serves every Markdown file. */
+const plugins = { code: createHighlightsPlugin({ themes: { light, dark } }) }
 
 /** Resolve a relative reference against a file's directory. Returns `undefined` when it climbs above the root. */
 function resolvePath(
@@ -39,28 +40,33 @@ function resolvePath(
  *
  * @see https://words.pierre.computer/
  */
-export const markdownView: View = async (context) => {
-  const text = await loadText(context)
-  if (text == null || context.signal.aborted) return undefined
-  const { source, path, pane } = context
+export default function MarkdownView(props: ViewProps) {
+  const { source, path } = props
   const directory = path.slice(0, -1)
-  const article = h('article', { class: 'prose' })
-  pane.append(article)
-  const renderer = createDomRenderer(article, {
-    plugins: { code: createHighlightsPlugin({ themes: { light, dark } }) },
-    urlTransform(url, key) {
-      if (url.startsWith('#')) return url
-      if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//')) {
-        if (!/^(https?:|mailto:|\/\/)/i.test(url)) return null
-        return key === 'src' && !source.remoteImages ? null : url
-      }
-      const target = resolvePath(directory, url)
-      if (target == null) return null
-      // A share keeps file names out of the address bar, so its links between files are dropped.
-      if (key === 'href') return source.encrypted ? null : source.url(target)
-      return source.url(target)
-    },
-  })
-  renderer.update(text, false)
-  return undefined
+  return (
+    <TextFile {...props}>
+      {(text) => (
+        <Markdown
+          className="prose"
+          mode="static"
+          plugins={plugins}
+          urlTransform={(url, key) => {
+            if (url.startsWith('#')) return url
+            if (/^[a-z][a-z0-9+.-]*:/i.test(url) || url.startsWith('//')) {
+              if (!/^(https?:|mailto:|\/\/)/i.test(url)) return null
+              return key === 'src' && !source.remoteImages ? null : url
+            }
+            const target = resolvePath(directory, url)
+            if (target == null) return null
+            // A share keeps file names out of the address bar, so its links between files are dropped.
+            if (key === 'href')
+              return source.encrypted ? null : source.url(target)
+            return source.url(target)
+          }}
+        >
+          {text}
+        </Markdown>
+      )}
+    </TextFile>
+  )
 }

@@ -1,5 +1,4 @@
-import { h } from '../dom.ts'
-import type { View } from '../explorer.ts'
+import type { ViewProps } from './shared.tsx'
 
 /**
  * A web page in a frame: an HTML file, or a folder's `index.html`. The
@@ -9,15 +8,14 @@ import type { View } from '../explorer.ts'
  *
  * @see https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe#sandbox
  */
-export const frameView: View = ({ pane, url, name }) => {
-  pane.append(
-    h('iframe', {
-      src: url,
-      title: name,
-      sandbox:
-        'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads',
-      referrerpolicy: 'no-referrer',
-    })
+export default function FrameView({ url, name }: ViewProps) {
+  return (
+    <iframe
+      className="block size-full border-0 bg-white"
+      referrerPolicy="no-referrer"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+      src={url}
+      title={name}
+    />
   )
-  return undefined
 }

@@ -5,7 +5,17 @@
  * @module
  */
 
-import { h } from './dom.ts'
+import { CircleAlert, RotateCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty'
+import { mount, Page } from './ui.tsx'
 
 /** A title and a next step for each code. */
 const COPY: Record<string, [title: string, next: string]> = {
@@ -37,12 +47,12 @@ const COPY: Record<string, [title: string, next: string]> = {
 }
 
 /**
- * Show an error in place of content, with a retry button.
+ * An error in place of content, with a retry button.
  *
- * @param container - The element to fill.
- * @param error - The error. An object with `code` and `message` picks its own copy.
+ * @param props.error - The error. An object with `code` and `message` picks its own copy.
  */
-export function showError(container: HTMLElement, error: unknown): void {
+export function ErrorNotice(props: { error: unknown }) {
+  const { error } = props
   const code = (error as { code?: unknown } | null)?.code
   const message =
     error instanceof Error ? error.message : 'Something went wrong'
@@ -50,17 +60,36 @@ export function showError(container: HTMLElement, error: unknown): void {
     'Something went wrong',
     message,
   ]
-  container.replaceChildren(
-    h(
-      'div',
-      { class: 'notice', role: 'alert' },
-      h('h1', {}, title),
-      h('p', {}, next === '' ? message : next),
-      h(
-        'button',
-        { class: 'button', type: 'button', onclick: () => location.reload() },
-        'Try again'
-      )
-    )
+  return (
+    <Empty role="alert">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <CircleAlert />
+        </EmptyMedia>
+        <EmptyTitle>
+          <h1>{title}</h1>
+        </EmptyTitle>
+        <EmptyDescription>{next === '' ? message : next}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button onClick={() => location.reload()} variant="outline">
+          <RotateCw data-icon="inline-start" />
+          Try again
+        </Button>
+      </EmptyContent>
+    </Empty>
+  )
+}
+
+/**
+ * Show an error as the whole page.
+ *
+ * @param error - The error.
+ */
+export function showError(error: unknown): void {
+  mount(
+    <Page center>
+      <ErrorNotice error={error} />
+    </Page>
   )
 }

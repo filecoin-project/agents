@@ -249,11 +249,26 @@ const url = (label: string, rest = '/'): string =>
   `http://${label}.localhost:${APP_PORT}${rest}`
 let failed = 0
 
-/** Save a screenshot when `E2E_SHOTS` names a directory, for a look at the result. */
+/**
+ * Save screenshots when `E2E_SHOTS` names a directory, for a look at the
+ * result: the page as it is, in the dark scheme, and at a phone's width.
+ */
 async function shot(page: Page, name: string): Promise<void> {
   const directory = process.env.E2E_SHOTS
-  if (directory != null)
-    await page.screenshot({ path: `${directory}/${name}.png` })
+  if (directory == null) return
+  // Past the entrance animation of a screen.
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: `${directory}/${name}.png` })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  // Past the color transitions of buttons and badges.
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `${directory}/${name}-dark.png` })
+  await page.emulateMedia({ colorScheme: 'light' })
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: `${directory}/${name}-phone.png` })
+  if (size != null) await page.setViewportSize(size)
 }
 
 /** Run one scenario in a fresh browser context, so each starts with no service worker. */
@@ -330,14 +345,14 @@ await scenario(
   'a folder without index.html renders a file tree and viewers',
   async (page) => {
     await page.goto(url(folder.root.toString()))
-    await page.waitForSelector(
-      '.side file-tree-container, .side [data-file-tree], .tree > *'
-    )
+    await page.waitForSelector('aside file-tree-container')
     // The README opens by default.
     await page.waitForSelector('.prose h1')
     assert.equal(await page.textContent('.prose h1'), 'Fixture folder')
     await page.waitForFunction(
-      () => document.querySelector('.side-status')?.textContent === '8 items'
+      () =>
+        document.querySelector('[data-slot="tree-status"]')?.textContent ===
+        '8 items'
     )
     // The README's relative image loads from the folder.
     await page.waitForFunction(() => {
@@ -365,7 +380,7 @@ await scenario(
     await page.waitForFunction(
       () => document.querySelector('.zoom-label')?.textContent === '100%'
     )
-    await page.click('button[title="Zoom in"]')
+    await page.click('button[aria-label="Zoom in"]')
     assert.equal(await page.textContent('.zoom-label'), '125%')
     await shot(page, 'image')
     // PDF.
@@ -395,7 +410,8 @@ await scenario(
     })
     // A file no viewer opens.
     await page.goto(url(folder.root.toString(), '/data.bin'))
-    await page.waitForSelector('.view .notice a[download]')
+    await page.waitForSelector('.view-binary a[download]')
+    await shot(page, 'binary')
     // A path that does not exist.
     await page.goto(url(folder.root.toString(), '/missing.txt'))
     await page.waitForSelector('[role="alert"] h1')
@@ -403,6 +419,7 @@ await scenario(
       await page.textContent('[role="alert"] h1'),
       'Nothing at this path'
     )
+    await shot(page, 'error')
   }
 )
 
@@ -433,7 +450,7 @@ await scenario('a DNSLink name renders its site', async (page) => {
 
 await scenario('an open share link decrypts in the browser', async (page) => {
   await page.goto(share.link)
-  await page.waitForSelector('.badge.encrypted')
+  await page.waitForSelector('[data-trust="encrypted"]')
   // The key left the address bar before any request.
   assert.ok(!page.url().includes('&k='))
   assert.ok(page.url().startsWith(url(envelopeRoot.toString())))
@@ -445,7 +462,9 @@ await scenario('an open share link decrypts in the browser', async (page) => {
     .evaluate((element) => getComputedStyle(element).color)
   assert.equal(color, 'rgb(4, 5, 6)')
   await page.waitForFunction(
-    () => document.querySelector('.side-status')?.textContent === '5 items'
+    () =>
+      document.querySelector('[data-slot="tree-status"]')?.textContent ===
+      '5 items'
   )
   await shot(page, 'share')
   // No file name reaches the address bar.
@@ -454,7 +473,7 @@ await scenario('an open share link decrypts in the browser', async (page) => {
   await page.reload()
   await page.waitForSelector('input[name="access-key"]')
   assert.match(
-    (await page.textContent('.problem')) ?? '',
+    (await page.textContent('[data-slot="field-error"]')) ?? '',
     /removed from the address bar/
   )
 })
@@ -471,11 +490,13 @@ await scenario(
     )
     await page.click('button[type="submit"]')
     await page.waitForFunction(
-      () => (document.querySelector('.problem')?.textContent ?? '') !== ''
+      () =>
+        (document.querySelector('[data-slot="field-error"]')?.textContent ??
+          '') !== ''
     )
     await page.fill('input[name="access-key"]', restricted.accessKey as string)
     await page.click('button[type="submit"]')
-    await page.waitForSelector('.badge.encrypted')
+    await page.waitForSelector('[data-trust="encrypted"]')
   }
 )
 
@@ -484,9 +505,10 @@ await scenario(
   async (page) => {
     await page.goto(url(envelopeRoot.toString()))
     await page.waitForSelector('input[name="share-link"]')
+    await shot(page, 'unlock')
     await page.fill('input[name="share-link"]', share.link)
     await page.click('button[type="submit"]')
-    await page.waitForSelector('.badge.encrypted')
+    await page.waitForSelector('[data-trust="encrypted"]')
   }
 )
 
