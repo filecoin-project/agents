@@ -567,8 +567,13 @@ scenario('the help page explains the gateway', async (page) => {
   expect(examples.length).toBeGreaterThan(3)
   expect(examples.every((host) => host.endsWith('.localhost'))).toBeTruthy()
   // A direct visit opens the page too, at the section the link names.
-  await page.goto(`${apex}/help#shares`)
-  await page.waitForSelector('#shares')
+  const fresh = await page.context().newPage()
+  await fresh.goto(`${apex}/help#shares`)
+  await fresh.waitForFunction(() => {
+    const top = document.getElementById('shares')?.getBoundingClientRect().top
+    return top != null && top >= 0 && top < 200
+  })
+  await fresh.close()
   // On a content origin the path belongs to the stored content, and the menu links to the apex.
   await page.goto(url(content.site, '/_fp/browse/'))
   await page.click('[data-trust="verified"]')

@@ -289,6 +289,10 @@ function Help() {
   const routers = listed(ROUTERS.map(hostOf))
   const fallbacks = listed(FALLBACK_GATEWAYS.map(hostOf))
   const api = hostOf(FILECOIN_API)
+  // A direct visit to `/help#pieces`: the browser looked for the heading before this page drew it.
+  useEffect(() => {
+    document.getElementById(location.hash.slice(1))?.scrollIntoView()
+  }, [])
   return (
     <Page help>
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-8 pt-4 pb-24 lg:flex-row lg:gap-14 lg:pt-14">
@@ -390,8 +394,9 @@ function Help() {
             />
             <P>
               Each root CID, domain, and piece gets an address of its own under
-              filecoin.page. The browser then keeps the storage and the cookies
-              of one site apart from every other site.
+              filecoin.page. The browser then keeps the storage of one site
+              apart from every other site. Cookies are kept apart too, except
+              one that a site sets for the whole of filecoin.page.
             </P>
             <Rows
               head={['Address', 'Serves']}
@@ -666,9 +671,10 @@ function Help() {
             </P>
             <List>
               <li>
-                <B>A new release shows on the next navigation.</B> The answer is
-                kept for the record's time to live, between one minute and one
-                hour. Every file of one page load comes from the same release.
+                <B>A new release shows once the last answer expires.</B> The
+                answer is kept for the record's time to live, between one minute
+                and one hour, and the next navigation after that asks again.
+                Every file of one page load comes from the same release.
               </li>
               <li>
                 <B>A visited site opens offline</B>, from the last answer, when
