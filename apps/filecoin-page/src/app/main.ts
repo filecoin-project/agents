@@ -24,6 +24,7 @@ import {
 } from '../shared/address.ts'
 import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
 import {
+  BAD_CID_ADDRESS_MESSAGE,
   BAD_PIECE_ADDRESS_MESSAGE,
   isLegacyPiece,
   LARGE_PIECE_ADDRESS_MESSAGE,
@@ -360,7 +361,7 @@ async function openApex(): Promise<void> {
     const [, namespace, target = '', path = '/'] = linked
     const rest = `${path}${location.search}${location.hash}`
     const { host, protocol } = location
-    /** What is wrong with a piece address, which the error screen shows. */
+    /** What is wrong with the address, which the error screen shows. */
     let refused: [code: string, message: string] | undefined
     try {
       if (namespace === 'ipns')
@@ -378,9 +379,11 @@ async function openApex(): Promise<void> {
       }
       if (refused == null) return
     } catch {
-      // A path that names nothing valid falls through to the home page, except under `/piece/`.
+      // A path that names nothing valid gets the error screen. A bad name under `/ipns/` never gets here.
       if (namespace === 'piece')
         refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
+      else if (namespace === 'ipfs')
+        refused = ['bad-cid-address', BAD_CID_ADDRESS_MESSAGE]
     }
     if (refused != null) throw new AppError(...refused)
   }

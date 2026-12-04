@@ -37,6 +37,7 @@ import {
 } from '../src/shared/address.ts'
 import { APEX_HOST, ROUTERS } from '../src/shared/config.ts'
 import {
+  BAD_CID_ADDRESS_MESSAGE,
   BAD_PIECE_ADDRESS_MESSAGE,
   isLegacyPiece,
   LARGE_PIECE_ADDRESS_MESSAGE,
@@ -86,6 +87,20 @@ const text = (message: string, status: number): Response =>
       'cache-control': 'no-store',
     },
   })
+
+/**
+ * Whether an `Accept` header asks for HTML. `text/html;q=0` refuses it.
+ *
+ * @param accept - The header's value, or `null` when the request has none.
+ */
+function acceptsHtml(accept: string | null): boolean {
+  return (accept ?? '').split(',').some((range) => {
+    const [type = '', ...params] = range.split(';').map((part) => part.trim())
+    if (type.toLowerCase() !== 'text/html') return false
+    const q = params.find((param) => /^q=/i.test(param))
+    return q == null || Number(q.slice(2)) > 0
+  })
+}
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -145,9 +160,10 @@ export default {
         const cid = parseCid(match[2] ?? '')
         const rest = `${match[3] ?? '/'}${url.search}`
         if (cid == null) {
-          if (match[1] !== 'piece')
-            return text('The path names no valid CID', 400)
-          refused = BAD_PIECE_ADDRESS_MESSAGE
+          refused =
+            match[1] === 'piece'
+              ? BAD_PIECE_ADDRESS_MESSAGE
+              : BAD_CID_ADDRESS_MESSAGE
         } else if (isLegacyPiece(cid)) refused = LEGACY_PIECE_MESSAGE
         else if (parsePiece(cid) != null) {
           if (pieceLabel(cid) != null)
@@ -169,7 +185,7 @@ export default {
           )
         }
         // Only a tab can show the app's error screen. Any other client gets the reason as text.
-        if (!(request.headers.get('accept') ?? '').includes('text/html'))
+        if (!acceptsHtml(request.headers.get('accept')))
           return text(refused, 400)
       }
     }

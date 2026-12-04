@@ -463,17 +463,22 @@ function Crumbs(props: {
     </BreadcrumbLink>
   )
   const root = (
-    <span className={cn(!source.encrypted && 'font-mono text-[13px]')}>
+    <span
+      className={cn(
+        'whitespace-nowrap',
+        !source.encrypted && 'font-mono text-[13px]'
+      )}
+    >
       {shorten(source.title, wide ? 8 : 5)}
     </span>
   )
-  // The segments shown: all of them, or the last one or two behind an ellipsis.
+  // The segments shown: all of them, or the last ones. A wide header marks the hidden ones with an ellipsis.
   const keep = wide ? 3 : 1
   const hidden = Math.max(0, path.length - keep)
   return (
     <Breadcrumb aria-label="Path" className="min-w-0">
       <BreadcrumbList className="flex-nowrap">
-        <BreadcrumbItem>
+        <BreadcrumbItem className="shrink-0">
           {path.length === 0 ? (
             <BreadcrumbPage>{root}</BreadcrumbPage>
           ) : (
@@ -488,7 +493,8 @@ function Crumbs(props: {
             )
           )}
         </BreadcrumbItem>
-        {hidden > 0 && (
+        {/* A narrow header has no room for the ellipsis beside the root and the open file. The tree lists what it stands for. */}
+        {hidden > 0 && wide && (
           <>
             <BreadcrumbSeparator />
             <BreadcrumbItem>
@@ -501,7 +507,9 @@ function Crumbs(props: {
           return (
             <Fragment key={path.slice(0, index + 1).join('/')}>
               <BreadcrumbSeparator />
-              <BreadcrumbItem className="min-w-0">
+              <BreadcrumbItem
+                className={index === path.length - 1 ? 'min-w-10' : 'min-w-0'}
+              >
                 {index === path.length - 1 ? (
                   <BreadcrumbPage className="truncate">
                     {segment}
@@ -705,7 +713,10 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
         }
       >
         <Icon className="text-success" data-icon="inline-start" />
-        {encrypted ? 'Encrypted' : 'Verified'}
+        {/* The narrowest phones keep the icon and the name for a screen reader. */}
+        <span className="max-[359px]:sr-only">
+          {encrypted ? 'Encrypted' : 'Verified'}
+        </span>
         <ChevronDown data-icon="inline-end" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80 max-w-[90vw]">

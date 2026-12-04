@@ -300,6 +300,14 @@ scenario(
       'Nothing at this path'
     )
     await shot(page, 'error')
+    // A retry cannot find a missing path, so the error leads to the root.
+    // The root is asked whether it is a share. "No" is an answer, so it logs no 404 in the console.
+    const probe = page.waitForResponse((response) =>
+      response.url().includes('guess=1')
+    )
+    await page.getByRole('button', { name: 'Open the root' }).click()
+    await page.waitForURL(url(content.folder, '/'))
+    expect((await probe).status()).toBe(200)
   }
 )
 
@@ -342,6 +350,11 @@ scenario(
     await page.waitForSelector('.view-html iframe')
     const frame = page.frameLocator('.view-html iframe')
     await frame.locator('#hello').waitFor()
+    // A missing path under the file browser leads back to the file browser's root.
+    await page.goto(url(content.site, '/_fp/browse/missing.txt'))
+    await page.getByRole('button', { name: 'Open the root' }).click()
+    await page.waitForURL(url(content.site, '/_fp/browse/'))
+    await page.waitForSelector('.view-html iframe')
   }
 )
 
@@ -480,6 +493,20 @@ scenario('the file browser fits a phone', async (page) => {
       `${path} badge`
     ).toBeTruthy()
   }
+  // The narrowest phones keep the root on one line and still show the open file's name.
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(url(content.folder, '/src/main.ts'))
+  await page.waitForSelector('.view')
+  const crumbs = page.locator('nav[aria-label="Path"] li')
+  const rootBox = await crumbs.first().boundingBox()
+  const fileBox = await crumbs.last().boundingBox()
+  expect(rootBox != null && rootBox.height < 30, 'root wraps').toBeTruthy()
+  expect(fileBox != null && fileBox.width >= 40, 'file hidden').toBeTruthy()
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    )
+  ).toBe(0)
 })
 
 scenario(
@@ -818,6 +845,21 @@ scenario('the apex and the address box open pieces', async (page) => {
   // A retry cannot fix an address, so the error leads back to the address box.
   await page.getByRole('button', { name: 'Open another address' }).click()
   await page.waitForSelector('input[name="address"]')
+  // An address under `/ipfs/` that names no CID gets the error screen too, and text for other clients.
+  const noCid = await page.request.get(`${apex}/ipfs/notacid`, {
+    headers: { accept: '*/*' },
+  })
+  expect(noCid.status()).toBe(400)
+  expect(await noCid.text()).toContain('names no CID')
+  // So does a client that lists HTML only to refuse it.
+  const refusesHtml = await page.request.get(`${apex}/ipfs/notacid`, {
+    headers: { accept: 'text/html;q=0, text/plain' },
+  })
+  expect(refusesHtml.headers()['content-type']).toContain('text/plain')
+  const noCidShown = await page.goto(`${apex}/ipfs/notacid`)
+  expect(noCidShown?.status()).toBe(400)
+  await page.getByText('Not a CID').waitFor()
+  await page.getByRole('button', { name: 'Open another address' }).waitFor()
   await page.goto(`${apex}/`)
   await page.fill('input[name="address"]', v1)
   await page.click('button[type="submit"]')

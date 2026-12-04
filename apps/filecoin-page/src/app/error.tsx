@@ -5,7 +5,13 @@
  * @module
  */
 
-import { ArrowLeft, CircleAlert, ExternalLink, RotateCw } from 'lucide-react'
+import {
+  ArrowLeft,
+  CircleAlert,
+  ExternalLink,
+  FolderOpen,
+  RotateCw,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Empty,
@@ -15,6 +21,8 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
+import { RESERVED_PREFIX } from '../shared/address.ts'
+import { BROWSE_PREFIX } from '../shared/protocol.ts'
 import { mount, Page } from './ui.tsx'
 
 /** A title and a next step for each code. */
@@ -62,13 +70,19 @@ const COPY: Record<string, [title: string, next: string]> = {
   ],
   'legacy-piece': ['PieceCID v1 not supported', ''],
   'bad-piece-address': ['Not a PieceCID v2', ''],
+  'bad-cid-address': ['Not a CID', ''],
 }
 
 /** The errors that say the address itself is wrong, which a retry cannot fix. */
-const ADDRESS_ERRORS = new Set(['legacy-piece', 'bad-piece-address'])
+const ADDRESS_ERRORS = new Set([
+  'legacy-piece',
+  'bad-piece-address',
+  'bad-cid-address',
+])
 
 /**
- * An error in place of content, with a retry button. An error that carries
+ * An error in place of content, with a retry button, or a link to the
+ * address box or to the root when a retry cannot help. An error that carries
  * a provider's own link to a piece also offers that link, marked as not
  * verified.
  *
@@ -84,6 +98,21 @@ export function ErrorNotice(props: { error: unknown }) {
     'Something went wrong',
     message,
   ]
+  const { pathname } = location
+  const browsing =
+    pathname === BROWSE_PREFIX || pathname.startsWith(`${BROWSE_PREFIX}/`)
+  /**
+   * Where the root of this content is: the file browser's own root for a path
+   * under it, and `/` otherwise. A share has none, because its root is behind
+   * a key that `/` does not carry.
+   */
+  const rootHref = browsing
+    ? pathname.length > BROWSE_PREFIX.length + 1
+      ? `${BROWSE_PREFIX}/`
+      : undefined
+    : pathname === '/' || pathname.startsWith(RESERVED_PREFIX)
+      ? undefined
+      : '/'
   return (
     <Empty role="alert">
       <EmptyHeader>
@@ -114,6 +143,16 @@ export function ErrorNotice(props: { error: unknown }) {
           >
             <ArrowLeft data-icon="inline-start" />
             Open another address
+          </Button>
+        ) : rootHref != null && code === 'not-found' ? (
+          // The content is there and this path is not, so the way on is the root.
+          <Button
+            nativeButton={false}
+            render={<a href={rootHref} />}
+            variant="outline"
+          >
+            <FolderOpen data-icon="inline-start" />
+            Open the root
           </Button>
         ) : (
           <Button onClick={() => location.reload()} variant="outline">
