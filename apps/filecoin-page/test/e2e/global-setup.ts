@@ -399,10 +399,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
         ])
     ),
     tampered: new Set([stored.tampered.cid.toString()]),
-    unlisted: new Set([
-      pieceFolder.root.toString(),
-      pieceEnvelopeDag.root.toString(),
-    ]),
+    // The encrypted CAR's root stays listed: a share must not offer the root's origin even then.
+    unlisted: new Set([pieceFolder.root.toString()]),
   }
 
   const fixture = await startFixture(

@@ -709,13 +709,17 @@ scenario(
         path
       )
     // The checked piece says that its root has an origin of its own.
-    expect(await listed('/_fp/api/providers')).toStrictEqual({
+    expect(await listed('/_fp/api/providers?root')).toStrictEqual({
       providers: [{ origin: content.provider }],
       rootListed: true,
     })
+    // Only a page that asks about the root has it sent to the routers.
+    expect(await listed('/_fp/api/providers')).toStrictEqual({
+      providers: [{ origin: content.provider }],
+    })
     await page.goto(piece('folder'))
     await page.waitForSelector('[data-trust="verified"]')
-    expect(await listed('/_fp/api/providers')).toStrictEqual({
+    expect(await listed('/_fp/api/providers?root')).toStrictEqual({
       providers: [{ origin: content.provider }],
     })
     await page.click('[data-trust="verified"]')
@@ -734,6 +738,18 @@ scenario('a share link opens an encrypted piece', async (page) => {
       document.querySelector('[data-slot="tree-status"]')?.textContent ===
       '1 item'
   )
+  // The routers list this root, and the unlocked share still offers no way out to it.
+  const asked: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/_fp/api/providers')) asked.push(request.url())
+  })
+  await page.click('[data-trust="encrypted"]')
+  await page.waitForSelector('[data-trust-providers]')
+  await page.waitForTimeout(300)
+  // The share's page does not ask about the root, so the root reaches no router.
+  expect(asked).toStrictEqual([piece('envelope', '/_fp/api/providers')])
+  expect(await page.locator('[data-trust-root]').count()).toBe(0)
+  await page.keyboard.press('Escape')
   // Without its link the piece asks for one.
   await page.goto(piece('envelope'))
   await page.waitForSelector('input[name="share-link"]')
