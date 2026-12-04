@@ -39,7 +39,7 @@ Each root gets an origin of its own, so the browser's same-origin policy keeps o
 | `https://filecoin.page/#v1/{cid}&d=…`      | A share link. The page moves it to `/_fp/share` on the CID's origin, fragment and all |
 | `https://filecoin.page/`                   | The home page, with one box that takes any of the above                               |
 
-The app keeps one path prefix for itself on every content origin: `/_fp/`. It holds the service worker (`/_fp/sw.js`), the built assets (`/_fp/assets/`), the two JSON endpoints the page calls (`/_fp/api/stat` and `/_fp/api/tree`, and `/_fp/api/piece` on a piece's origin), the verified bytes of a piece (`/_fp/piece`), the file browser's own address (`/_fp/browse/{path}`), the entry of a share link (`/_fp/share`), and decrypted files (`/_fp/enc/{session}/{path}`). A stored site keeps every other path, `/assets/` included.
+The app keeps one path prefix for itself on every content origin: `/_fp/`. It holds the service worker (`/_fp/sw.js`), the built assets (`/_fp/assets/`), the JSON endpoints the page calls (`/_fp/api/stat`, `/_fp/api/tree`, and `/_fp/api/providers`, and `/_fp/api/piece` on a piece's origin), the verified bytes of a piece (`/_fp/piece`), the file browser's own address (`/_fp/browse/{path}`), the entry of a share link (`/_fp/share`), and decrypted files (`/_fp/enc/{session}/{path}`). A stored site keeps every other path, `/assets/` included.
 
 ## How a first visit loads
 
@@ -137,7 +137,7 @@ The loader reads the start of the piece while it downloads. When the bytes parse
 
 The redirect acts on a CAR header that isn't verified yet, because waiting for the whole piece would give up the time the redirect saves. A provider that lies in the header can send the visitor to another root's origin. The content there is verified against that root, and the address bar shows the root, but it isn't proven to be the content of the piece. A CAR that opens from the piece has no such gap.
 
-The header of the file browser on a piece origin shows the PieceCID, and the tooltip of its Verified badge names the size and the provider. A file inside a CAR piece has two downloads, so the toolbar's download button has a menu beside it: the file, or the whole verified piece. A folder's toolbar offers the piece.
+The Verified badge in the header of the file browser opens a menu of details, on every origin. It says how the content was checked, lists the PieceCID, the root CID, the DNSLink name, and the CID of the open file, each with a copy action, and names the storage providers. The page asks the service worker for the providers at `/_fp/api/providers`. A file inside a CAR piece has two downloads, so the toolbar's download button has a menu beside it: the file, or the whole verified piece. A folder's toolbar offers the piece.
 
 ### Size cap
 
