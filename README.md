@@ -12,16 +12,17 @@ Packages under `packages/` publish to npm.
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | [`packages/filecoin-cli`](packages/filecoin-cli/README.md)               | [`filecoin`](https://www.npmjs.com/package/filecoin)                                         | `filecoin`, a CLI that stores files and folders on Filecoin and returns retrieval URLs. People and agents both run it. |
 | [`packages/filecoin-api-client`](packages/filecoin-api-client/README.md) | [`@filecoin-project/api-client`](https://www.npmjs.com/package/@filecoin-project/api-client) | A typed filecoin-api client generated from the API's OpenAPI document.                                                 |
-| [`packages/encryption`](packages/encryption/README.md)                   | [`@filecoin-project/encryption`](https://www.npmjs.com/package/@filecoin-project/encryption) | Filecoin's encrypted upload format: group keys, Grants, FEE envelopes, the inner CAR, and share links.             |
+| [`packages/encryption`](packages/encryption/README.md)                   | [`@filecoin-project/encryption`](https://www.npmjs.com/package/@filecoin-project/encryption) | Filecoin's encrypted upload format: group keys, Grants, FEE envelopes, the inner CAR, and share links.                 |
 
 ## Apps
 
 Apps under `apps/` are private Cloudflare Workers.
 
-| Directory                                          | Hosts                                | Contents                                                                                                                                                              |
-| -------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`apps/filecoin-api`](apps/filecoin-api/README.md) | `api.filecoin.io`, `mcp.filecoin.io` | A REST API and an MCP server for providers, data sets, pieces, Filecoin Pay rails, and session keys.                                                                  |
-| [`apps/filecoin-app`](apps/filecoin-app/README.md) | `poc.filecoin.cloud`                 | A proof-of-concept web app built on the other components here. It reads filecoin-api through the API client, serves the plugin's agent skills, and documents the CLI. |
+| Directory                                            | Hosts                                | Contents                                                                                                                                                                |
+| ---------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`apps/filecoin-api`](apps/filecoin-api/README.md)   | `api.filecoin.io`, `mcp.filecoin.io` | A REST API and an MCP server for providers, data sets, pieces, Filecoin Pay rails, and session keys.                                                                    |
+| [`apps/filecoin-app`](apps/filecoin-app/README.md)   | `poc.filecoin.cloud`                 | A proof-of-concept web app built on the other components here. It reads filecoin-api through the API client, serves the plugin's agent skills, and documents the CLI.   |
+| [`apps/filecoin-page`](apps/filecoin-page/README.md) | `filecoin.page`, not deployed yet    | A browser gateway. A service worker fetches content from storage providers and verifies it, renders websites, files, and folders, and decrypts share links in the page. |
 
 [Deployments and domains](docs/filecoin/deployments.md) shows how the apps and their domains relate, and lists every hostname, including the `filecoin.cloud` ones kept for older links.
 
