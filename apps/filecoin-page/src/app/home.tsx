@@ -73,8 +73,8 @@ function Home() {
 
   return (
     <Page>
-      <div className="mx-auto flex w-full max-w-2xl flex-col pt-[10vh] pb-16">
-        <h1 className="text-4xl leading-[1.05] font-semibold tracking-[-0.035em] text-balance sm:text-6xl">
+      <div className="mx-auto flex w-full max-w-2xl flex-col pt-[10vh] pb-16 2xl:max-w-3xl 2xl:pt-[14vh]">
+        <h1 className="text-4xl leading-[1.05] font-semibold tracking-[-0.035em] text-balance sm:text-6xl 2xl:text-7xl">
           Open anything stored on Filecoin.
         </h1>
         <p className="mt-5 max-w-[56ch] text-base/7 text-pretty text-muted-foreground sm:text-lg/8">

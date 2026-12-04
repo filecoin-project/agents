@@ -512,6 +512,29 @@ await scenario(
   }
 )
 
+await scenario(
+  'a folder that holds an envelope asks for its share link',
+  async (page) => {
+    await page.goto(url(envelopeDag.root.toString()))
+    await page.waitForSelector('input[name="share-link"]')
+  }
+)
+
+await scenario('the file browser fits a phone', async (page) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  for (const path of ['/', '/src/main.ts', '/img/pic.svg', '/clip.mp4']) {
+    await page.goto(url(folder.root.toString(), path))
+    await page.waitForSelector('.view')
+    await page.waitForTimeout(500)
+    const wider = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth
+    )
+    assert.equal(wider, 0, `${path} is wider than the window`)
+    const badge = await page.locator('[data-trust]').boundingBox()
+    assert.ok(badge != null && badge.x + badge.width <= 375, `${path} badge`)
+  }
+})
+
 await scenario('the home page opens what is pasted', async (page) => {
   await page.goto(`http://localhost:${APP_PORT}/`)
   await shot(page, 'home')

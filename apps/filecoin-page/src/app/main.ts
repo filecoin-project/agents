@@ -23,6 +23,7 @@ import {
   BROWSE_PREFIX,
   type ProvidersMessage,
   type ReadRequest,
+  type Stat,
 } from '../shared/protocol.ts'
 import { rendersAsPage, storedSource } from './source.ts'
 import { AppError, ensureServiceWorker, statPath } from './sw-client.ts'
@@ -99,6 +100,30 @@ async function prepare(site: Site): Promise<ProvidersMessage | undefined> {
   }
 }
 
+/**
+ * The name an upload made as a folder gives its envelope. It is
+ * `ENCRYPTED_FILE_NAME` of `@filecoin-project/encryption`, repeated here so
+ * that the shell does not load that package.
+ */
+const ENVELOPE_NAME = 'encrypted.fee'
+
+/**
+ * Whether the root is an encrypted upload opened without its share link: the
+ * envelope itself, or a folder that holds one under {@link ENVELOPE_NAME}.
+ * The folder's listing is already cached, so the check costs a request only
+ * when that file exists.
+ */
+async function holdsEnvelope(
+  root: Stat,
+  path: readonly string[]
+): Promise<boolean> {
+  if (root.encrypted === true) return true
+  if (root.kind !== 'directory' || root.index === true || path.length > 0)
+    return false
+  const envelope = await statPath([ENVELOPE_NAME]).catch(() => undefined)
+  return envelope?.encrypted === true
+}
+
 /** Open the content of this origin: a root CID, or what a DNSLink name points at. */
 async function openContent(site: Site): Promise<void> {
   const firstVisit = navigator.serviceWorker?.controller == null
@@ -120,9 +145,9 @@ async function openContent(site: Site): Promise<void> {
     location.reload()
     return
   }
-  if (root.encrypted === true && site.kind === 'cid') {
+  if (site.kind === 'cid' && (await holdsEnvelope(root, path))) {
     const { showUnlock } = await import('./encrypted.tsx')
-    showUnlock(site.cid)
+    showUnlock(site.cid, root.encrypted === true ? '/' : `/${ENVELOPE_NAME}`)
     return
   }
   const { openExplorer } = await import('./explorer.tsx')

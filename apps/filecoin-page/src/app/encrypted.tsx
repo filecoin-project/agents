@@ -479,15 +479,21 @@ export async function openShareFromLocation(cid: CID): Promise<void> {
  * link: ask for the link.
  *
  * @param cid - This origin's root CID.
+ * @param envelopePath - Where the envelope is: the root, or a file in the root folder.
  */
-export function showUnlock(cid: CID): void {
+export function showUnlock(cid: CID, envelopePath = '/'): void {
   mount(
     <Ask
       description="Paste its share link to read it. Decryption happens in this browser."
       footer={
         <Button
           nativeButton={false}
-          render={<a download={ENCRYPTED_FILE_NAME} href="/?download=true" />}
+          render={
+            <a
+              download={ENCRYPTED_FILE_NAME}
+              href={`${envelopePath}?download=true`}
+            />
+          }
           variant="ghost"
         >
           <Download data-icon="inline-start" />

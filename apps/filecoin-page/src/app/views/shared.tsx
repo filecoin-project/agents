@@ -16,6 +16,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { formatBytes } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import type { Stat } from '../../shared/protocol.ts'
 import { ErrorNotice } from '../error.tsx'
 import type { Source } from '../source.ts'
@@ -45,6 +46,8 @@ export function DownloadButton(props: {
   name: string
   variant?: 'default' | 'outline'
   size?: 'default' | 'sm'
+  /** Show only the icon on a phone, where a toolbar has no room for the word. */
+  compact?: boolean
 }) {
   return (
     <Button
@@ -54,7 +57,9 @@ export function DownloadButton(props: {
       variant={props.variant ?? 'default'}
     >
       <Download data-icon="inline-start" />
-      Download
+      <span className={cn(props.compact === true && 'max-sm:sr-only')}>
+        Download
+      </span>
     </Button>
   )
 }

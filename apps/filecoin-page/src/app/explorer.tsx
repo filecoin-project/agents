@@ -182,12 +182,19 @@ function Toolbar(props: {
 }) {
   return (
     <div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-      <strong className="truncate text-sm font-medium" title={props.name}>
+      <strong
+        className="min-w-0 truncate text-sm font-medium"
+        title={props.name}
+      >
         {props.name}
       </strong>
-      {props.meta.map((text) => (
+      {props.meta.map((text, index) => (
         <span
-          className="shrink-0 text-xs text-muted-foreground tabular-nums max-sm:last-of-type:hidden"
+          className={cn(
+            'shrink-0 text-xs text-muted-foreground tabular-nums',
+            // A phone has room for the first fact only.
+            index > 0 && 'max-sm:hidden'
+          )}
           key={text}
         >
           {text}
@@ -253,6 +260,7 @@ function FilePane(props: { source: Source; opened: Opened }) {
           </Tooltip>
         )}
         <DownloadButton
+          compact
           name={path.at(-1) ?? source.cid}
           size="sm"
           url={url}
@@ -438,7 +446,7 @@ function Trust(props: { encrypted: boolean }) {
       <TooltipTrigger
         render={
           <Badge
-            className="cursor-default"
+            className="shrink-0 cursor-default"
             data-trust={props.encrypted ? 'encrypted' : 'verified'}
             tabIndex={0}
             variant="outline"
@@ -548,7 +556,7 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
   )
 
   return (
-    <div className="grid h-full grid-rows-[3rem_minmax(0,1fr)]">
+    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[3rem_minmax(0,1fr)]">
       <header className="flex min-w-0 items-center gap-3 border-b px-3">
         {hasTree && !wide && (
           <Sheet onOpenChange={setSheet} open={sheet}>
