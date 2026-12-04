@@ -158,7 +158,7 @@ export default function PdfView({ url }: ViewProps) {
           >
             Fit
           </Button>
-          <span className="px-2 text-xs text-muted-foreground tabular-nums">
+          <span className="px-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
             {count} {count === 1 ? 'page' : 'pages'}
           </span>
         </ZoomControls>
