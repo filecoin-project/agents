@@ -16,6 +16,7 @@ import {
   asksDownload,
   contentUrl,
   dnslinkUrl,
+  HELP_PATH,
   originUrl,
   parseSiteHost,
   pathSegments,
@@ -334,7 +335,7 @@ async function openContent(site: Site): Promise<void> {
   openExplorer(storedSource(title, root, piece), path)
 }
 
-/** The apex: forward a share link or a path link to its own origin, else show the home page. */
+/** The apex: forward a share link or a path link to its own origin, else show the help page or the home page. */
 async function openApex(): Promise<void> {
   if (location.hash.startsWith('#v1/')) {
     try {
@@ -384,6 +385,14 @@ async function openApex(): Promise<void> {
     if (refused != null) throw new AppError(...refused)
   }
   void ensureServiceWorker().catch(() => undefined)
+  if (
+    location.pathname === HELP_PATH ||
+    location.pathname === `${HELP_PATH}/`
+  ) {
+    const { showHelp } = await import('./help.tsx')
+    showHelp()
+    return
+  }
   const { showHome } = await import('./home.tsx')
   showHome()
 }

@@ -6,6 +6,8 @@ A browser gateway for content stored on Filecoin, made for the domain `filecoin.
 - A folder without one renders as a file tree.
 - A file opens in a viewer for its type: image, video, audio, code, Markdown, or PDF.
 
+The app has a help page for visitors at `https://filecoin.page/help`, in `src/app/help.tsx`. It lists every address the gateway reads and what each screen does, so update it when a feature changes.
+
 [filecoin.page design and decisions](../../docs/filecoin/filecoin-page.md) explains how it works and why.
 
 Built with:

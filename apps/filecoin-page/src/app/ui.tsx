@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Wordmark } from '@/components/logo'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { parseSiteHost } from '../shared/address.ts'
+import { HELP_PATH, parseSiteHost } from '../shared/address.ts'
 
 let root: Root | undefined
 
@@ -35,24 +35,43 @@ export function homeUrl(): string {
 }
 
 /**
- * A screen that is not the file browser: the name at the top left, and one
- * column of content.
+ * The help page, which lives on the apex: `https://filecoin.page/help`.
+ *
+ * @param section - The id of a section to open at, such as `pieces`.
+ */
+export function helpUrl(section?: string): string {
+  return `${homeUrl().slice(0, -1)}${HELP_PATH}${section == null ? '' : `#${section}`}`
+}
+
+/**
+ * A screen that is not the file browser: the name at the top left, a link
+ * to the help page at the top right, and one column of content.
  *
  * @param props.center - Put the content in the middle of the page, for a single card or a notice.
+ * @param props.help - Whether the screen is the help page, which the link in the header then marks as current.
  */
 export function Page(props: {
   center?: boolean
+  help?: boolean
   className?: string
   children: ReactNode
 }) {
   return (
     <div className="flex min-h-full flex-col">
-      <header className="flex h-14 shrink-0 items-center px-5 sm:px-8">
+      <header className="flex h-14 shrink-0 items-center justify-between px-5 sm:px-8">
         <a
           className="-mx-2 rounded-lg px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
           href={homeUrl()}
         >
           <Wordmark />
+        </a>
+        <a
+          aria-current={props.help === true ? 'page' : undefined}
+          className="-mx-2 rounded-lg px-2 py-1.5 text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:text-foreground"
+          data-help-link
+          href={helpUrl()}
+        >
+          Help
         </a>
       </header>
       <main

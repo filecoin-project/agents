@@ -38,6 +38,9 @@ Each root gets an origin of its own, so the browser's same-origin policy keeps o
 | `https://filecoin.page/piece/{pieceCid}`   | A redirect to the piece's origin. `/ipfs/{pieceCid}` redirects there too              |
 | `https://filecoin.page/#v1/{cid}&d=…`      | A share link. The page moves it to `/_fp/share` on the CID's origin, fragment and all |
 | `https://filecoin.page/`                   | The home page, with one box that takes any of the above                               |
+| `https://filecoin.page/help`               | The help page: every address above, the viewers, shares, pieces, and the errors       |
+
+The help page is on the apex only. On a content origin `/help` belongs to the stored content, so the header of every app screen and the menu of the Verified badge link to the apex.
 
 The app keeps one path prefix for itself on every content origin: `/_fp/`. It holds the service worker (`/_fp/sw.js`), the built assets (`/_fp/assets/`), the JSON endpoints the page calls (`/_fp/api/stat`, `/_fp/api/tree`, and `/_fp/api/providers`, and `/_fp/api/piece` on a piece's origin), the verified bytes of a piece (`/_fp/piece`), the file browser's own address (`/_fp/browse/{path}`), the entry of a share link (`/_fp/share`), and decrypted files (`/_fp/enc/{session}/{path}`). A stored site keeps every other path, `/assets/` included.
 
