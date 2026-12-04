@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import {
   Component,
+  type ComponentType,
   Fragment,
   lazy,
   type ReactNode,
@@ -85,19 +86,62 @@ const READMES = [
   'README.txt',
 ]
 
-const CodeView = lazy(() => import('./views/code.tsx'))
-const BinaryView = lazy(() => import('./views/binary.tsx'))
-const MediaView = lazy(() => import('./views/media.tsx'))
-const FrameView = lazy(() => import('./views/frame.tsx'))
-const SourceTree = lazy(() => import('./views/tree.tsx'))
+/** A component in a chunk of its own. */
+interface Chunk<Props> {
+  /** Fetch the chunk. It resolves when `View` can draw without a wait, or when the fetch failed. */
+  load: () => Promise<void>
+  /** The component. Before `load` resolves it suspends, as `React.lazy` does. */
+  View: ComponentType<Props>
+}
+
+/**
+ * A component that loads on demand and can be fetched before it is drawn.
+ * React keeps a `Suspense` fallback on the screen for 300 ms once it has
+ * shown one, so a viewer that suspends shows 300 ms late even when its chunk
+ * is cached. A caller that awaits `load` first never shows the fallback.
+ *
+ * @param loader - Imports the module whose default export is the component.
+ * @see https://react.dev/reference/react/lazy
+ */
+function chunk<Props extends object>(
+  loader: () => Promise<{ default: ComponentType<Props> }>
+): Chunk<Props> {
+  let loaded: ComponentType<Props> | undefined
+  let pending: Promise<void> | undefined
+  // A failed fetch is left to this one, which throws to the error boundary.
+  const Lazy = lazy(loader)
+  return {
+    load() {
+      pending ??= loader().then(
+        (module) => {
+          loaded = module.default
+        },
+        () => {
+          pending = undefined
+        }
+      )
+      return pending
+    },
+    View(props: Props) {
+      const View = (loaded ?? Lazy) as ComponentType<object>
+      return <View {...props} />
+    },
+  }
+}
+
+const CodeView = chunk(() => import('./views/code.tsx'))
+const BinaryView = chunk(() => import('./views/binary.tsx'))
+const MediaView = chunk(() => import('./views/media.tsx'))
+const FrameView = chunk(() => import('./views/frame.tsx'))
+const SourceTree = chunk(() => import('./views/tree.tsx'))
 
 /** The viewer of each kind. Each is its own chunk, fetched on first use. */
-const VIEWS: Record<ViewerKind, React.ComponentType<ViewProps>> = {
-  image: lazy(() => import('./views/image.tsx')),
+const VIEWS: Record<ViewerKind, Chunk<ViewProps>> = {
+  image: chunk(() => import('./views/image.tsx')),
   video: MediaView,
   audio: MediaView,
-  pdf: lazy(() => import('./views/pdf.tsx')),
-  markdown: lazy(() => import('./views/markdown.tsx')),
+  pdf: chunk(() => import('./views/pdf.tsx')),
+  markdown: chunk(() => import('./views/markdown.tsx')),
   code: CodeView,
   html: FrameView,
   binary: BinaryView,
@@ -215,7 +259,7 @@ function FilePane(props: { source: Source; opened: Opened }) {
   const modes = MODES[kind]
   const [mode, setMode] = useState(modes?.[0])
   const url = source.url(path)
-  const View = mode === 'Source' ? CodeView : VIEWS[kind]
+  const View = (mode === 'Source' ? CodeView : VIEWS[kind]).View
   return (
     <>
       <Toolbar
@@ -227,7 +271,10 @@ function FilePane(props: { source: Source; opened: Opened }) {
             aria-label="View"
             onValueChange={(value) => {
               const next = value[0] as string | undefined
-              if (next != null) setMode(next)
+              if (next == null) return
+              // The other mode's viewer is fetched first, so the switch shows no spinner.
+              const viewer = next === 'Source' ? CodeView : VIEWS[kind]
+              void viewer.load().then(() => setMode(next))
             }}
             size="sm"
             spacing={0}
@@ -290,7 +337,7 @@ function DirectoryPane(props: {
   const id = path.join('/')
   const readmeKind =
     readme == null ? undefined : viewerKind(readme.stat.type ?? '')
-  const Readme = readmeKind == null ? undefined : VIEWS[readmeKind]
+  const Readme = readmeKind == null ? undefined : VIEWS[readmeKind].View
   return (
     <>
       <Toolbar
@@ -311,7 +358,7 @@ function DirectoryPane(props: {
       </Toolbar>
       {stat.index === true ? (
         <ViewFrame id={id} kind="html">
-          <FrameView
+          <FrameView.View
             name={name}
             path={path}
             source={source}
@@ -514,6 +561,17 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
             readme = { path: readmePath, stat: found }
             break
           }
+        // The viewer's chunk is fetched before the pane changes, so the pane never shows a fallback.
+        const viewer =
+          stat.kind === 'directory'
+            ? stat.index === true
+              ? FrameView
+              : readme == null
+                ? undefined
+                : VIEWS[viewerKind(readme.stat.type ?? '')]
+            : VIEWS[viewerKind(stat.type ?? '')]
+        await viewer?.load()
+        if (stale()) return
         setShown(
           readme == null
             ? { path: target, stat }
@@ -545,9 +603,13 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
       void go(target, true, directory),
     [go]
   )
-  const tree = hasTree && (
+  const [treeLoaded, setTreeLoaded] = useState(false)
+  useEffect(() => {
+    if (hasTree) void SourceTree.load().then(() => setTreeLoaded(true))
+  }, [hasTree])
+  const tree = hasTree && treeLoaded && (
     <Suspense fallback={null}>
-      <SourceTree
+      <SourceTree.View
         directory={
           shown != null &&
           'stat' in shown &&

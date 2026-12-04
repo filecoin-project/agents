@@ -220,6 +220,24 @@ describe('gateway', async () => {
     }
   })
 
+  it('asks two providers for the first request, and then stays with the one that answered', async () => {
+    const { gateway, web } = setup(dag, {
+      'https://slow.test': { delay: 400 },
+      'https://fast.test': {},
+    })
+    const started = performance.now()
+    opened(await gateway.open(dag.root, ['index.html']))
+    expect(performance.now() - started).toBeLessThan(300)
+    const first = web.log.length
+    const file = opened(
+      await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
+    )
+    expect(await collect(file.body)).toStrictEqual(big)
+    expect(web.log.slice(first).map((entry) => entry.origin)).not.toContain(
+      'https://slow.test'
+    )
+  })
+
   it('gives up when the only provider fails after the hedge timer fired', async () => {
     const { gateway } = setup(dag, {
       'https://slow.test': { down: true, delay: 1700 },

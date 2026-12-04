@@ -103,6 +103,21 @@ async function* readRecords(response: Response): AsyncGenerator<PeerRecord> {
   }
 }
 
+/**
+ * The address of a router's provider list for a CID. The router leaves out
+ * peers that only speak Bitswap. For a well-known CID that is 2 kB in place
+ * of 200 kB. The Worker preloads the same address, so it is built in one place.
+ *
+ * @param router - The router's base URL, such as `https://cid.contact`.
+ * @param cid - The CID to look up, as a CID or its text.
+ */
+export function providersUrl(router: string, cid: CID | string): string {
+  const base = router.endsWith('/') ? router : `${router}/`
+  const url = new URL(`routing/v1/providers/${cid}`, base)
+  url.searchParams.set('filter-protocols', GATEWAY_PROTOCOL)
+  return url.href
+}
+
 /** What {@link findProviders} needs. */
 export interface RoutingOptions {
   /** Router base URLs, such as `https://cid.contact`. */
@@ -113,6 +128,12 @@ export interface RoutingOptions {
   signal?: AbortSignal
   /** Accept plain-http gateways, for local development. */
   allowHttp?: boolean
+  /**
+   * Send no `Accept` header, so the request matches the one a
+   * `<link rel="preload">` made and the browser answers from it. The router
+   * then answers with JSON in one piece, not with NDJSON.
+   */
+  preloaded?: boolean
   /** Called with each new gateway origin, in the order the routers list them. */
   onProvider: (origin: string) => void
 }
@@ -138,12 +159,10 @@ export async function findProviders(
   if (options.signal?.aborted === true) forward()
   await Promise.allSettled(
     options.routers.map(async (router) => {
-      const base = router.endsWith('/') ? router : `${router}/`
-      // The router leaves out peers that only speak Bitswap. For a well-known CID that is 2 kB in place of 200 kB.
-      const url = new URL(`routing/v1/providers/${cid}`, base)
-      url.searchParams.set('filter-protocols', GATEWAY_PROTOCOL)
-      const response = await run(url, {
-        headers: { Accept: 'application/x-ndjson' },
+      const response = await run(providersUrl(router, cid), {
+        ...(options.preloaded !== true && {
+          headers: { Accept: 'application/x-ndjson' },
+        }),
         signal: AbortSignal.any([
           stop.signal,
           AbortSignal.timeout(ROUTER_TIMEOUT_MS),

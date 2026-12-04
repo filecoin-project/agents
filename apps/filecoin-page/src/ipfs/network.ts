@@ -62,6 +62,8 @@ const PROVIDERS_FRESH_MS = 10 * 60 * 1000
 const PROVIDERS_STALE_MS = 24 * 60 * 60 * 1000
 /** Milliseconds to wait for one provider's response headers before asking the next one too. */
 const HEDGE_MS = 1500
+/** Providers asked at once for a root's first request, before any of them has answered one. */
+const RACE_WIDTH = 2
 /** Milliseconds one provider may take to send response headers. */
 const HEADERS_TIMEOUT_MS = 15_000
 /** Blocks a CAR stream may deliver that the walk did not ask for, before the stream is dropped. */
@@ -91,6 +93,12 @@ export class Providers {
   readonly carRefused = new Set<string>()
   /** Origins no router listed for this root. They stay behind the listed ones. */
   readonly fallbacks = new Set<string>()
+  /**
+   * Whether a provider has answered a request for this root. Until one has,
+   * the order is only the order the routers listed, which says nothing about
+   * speed, so the first request asks {@link RACE_WIDTH} providers at once.
+   */
+  proven = false
 
   /** Add an origin, unless it is already listed. */
   add(origin: string): void {
@@ -142,6 +150,7 @@ export class Providers {
 
   /** Move an origin that answered first to the front, so later requests start with it. */
   prefer(origin: string): void {
+    this.proven = true
     // A fallback that wins a race does not move ahead of the providers that list the content.
     if (this.fallbacks.has(origin)) return
     const index = this.origins.indexOf(origin)
@@ -349,9 +358,10 @@ interface CarStream {
 
 /**
  * Run `attempt` against providers until one succeeds. It starts with the
- * first provider, and adds the next one when an attempt fails or takes
- * longer than {@link HEDGE_MS}. The first success wins and the others are
- * aborted. An error that `isFinal` accepts ends the run at once.
+ * first provider, or with the first {@link RACE_WIDTH} while no provider of
+ * the root has answered yet. It adds the next one when an attempt fails or
+ * takes longer than {@link HEDGE_MS}. The first success wins and the others
+ * are aborted. An error that `isFinal` accepts ends the run at once.
  */
 async function firstSuccess<T>(
   providers: Providers,
@@ -422,6 +432,8 @@ async function firstSuccess<T>(
       const controller = new AbortController()
       running.set(origin, controller)
       timer = setTimeout(() => void launch(), HEDGE_MS)
+      // The next launch starts only now, after this origin is marked as tried.
+      if (!providers.proven && running.size < RACE_WIDTH) void launch()
       const headers = setTimeout(
         () =>
           controller.abort(

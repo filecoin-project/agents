@@ -1,7 +1,7 @@
 /**
- * The React side of the app. `main.ts` loads this module only when a screen
- * must be drawn, so a stored web page's first visit pays for neither React
- * nor the stylesheet.
+ * The React side of the app. `main.ts` loads this module apart from the
+ * shell, so a stored web page's first visit never waits for React or the
+ * stylesheet.
  *
  * @module
  */

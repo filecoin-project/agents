@@ -2,8 +2,9 @@
  * The app shell's entry. It is the only script a first visit loads before
  * content: it finds providers, starts the service worker, and then either
  * hands the tab to the stored web page or opens the file browser. It draws
- * nothing itself. Each screen is a React module loaded on demand, so a
- * stored web page's first visit downloads neither React nor the stylesheet.
+ * nothing itself. Each screen is a React module in a chunk of its own. The
+ * file browser starts to load while the providers answer, so a stored web
+ * page's first visit downloads it without using it.
  *
  * @module
  */
@@ -54,12 +55,23 @@ function findProvidersEarly(cid: CID): Promise<string[]> {
     void findProviders(cid, {
       routers: ROUTERS,
       allowHttp: ALLOW_HTTP,
+      // The Worker's `Link` headers started these requests before this script loaded.
+      preloaded: true,
       onProvider(origin) {
         origins.push(origin)
-        // The first provider is enough to start. The worker's own lookup fills in the rest later.
-        resolve(origins)
+        // One router's answer is enough to start. A preloaded answer arrives whole, so the
+        // other providers it lists follow in the same task, and the worker can race two of them.
+        if (origins.length === 1) setTimeout(() => resolve([...origins]), 0)
       },
-    }).finally(() => resolve(origins))
+    }).finally(() => {
+      resolve([...origins])
+      // The slower router may list more. They become the fallbacks of later requests.
+      navigator.serviceWorker?.controller?.postMessage({
+        type: 'fp-providers',
+        cid: cid.toString(),
+        origins,
+      } satisfies ProvidersMessage)
+    })
   })
 }
 
@@ -129,6 +141,12 @@ async function openContent(site: Site): Promise<void> {
   const firstVisit = navigator.serviceWorker?.controller == null
   const early = firstVisit ? prepare(site) : undefined
   await ensureServiceWorker()
+  // Every outcome but a stored web page's first visit draws a screen, so the
+  // screens load while the providers answer. That one visit fetches them unused.
+  // They load through the service worker, which keeps them for the next visit.
+  const share = site.kind === 'cid' && location.hash.startsWith('#v1/')
+  if (share) import('./encrypted.tsx').catch(() => undefined)
+  import('./explorer.tsx').catch(() => undefined)
   listenForReads()
   const message = await early
   if (message != null) navigator.serviceWorker.controller?.postMessage(message)

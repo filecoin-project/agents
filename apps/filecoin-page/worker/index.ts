@@ -14,12 +14,15 @@
  *   that asset. `/_fp/browse/` is the one exception: it is the file browser's
  *   own address, and gets the shell.
  * - Every other path, on every host, gets the shell. On a first visit the
- *   shell installs the service worker, which then answers the path.
+ *   shell installs the service worker, which then answers the path. A
+ *   navigation to a root CID's host also gets `Link` headers that preload
+ *   the provider lookups.
  *
  * @see https://developers.cloudflare.com/workers/static-assets/routing/worker-script/
  * @module
  */
 
+import { providersUrl } from '../src/ipfs/routing.ts'
 import {
   cidLabel,
   contentUrl,
@@ -28,6 +31,7 @@ import {
   parseCid,
   parseSiteHost,
 } from '../src/shared/address.ts'
+import { ROUTERS } from '../src/shared/config.ts'
 
 /** The headers of every shell response. */
 const SHELL_HEADERS: Record<string, string> = {
@@ -80,7 +84,8 @@ export default {
     // The browser fetches a worker script past the gateway, so the refusal has to come from here.
     if (request.headers.get('service-worker') === 'script')
       return text('A stored site cannot register a service worker here', 404)
-    if (parseSiteHost(url.host) == null) {
+    const site = parseSiteHost(url.host)
+    if (site == null) {
       const named = /^\/ipns\/([^/]+)(\/.*)?$/.exec(url.pathname)
       if (named != null) {
         const domain = (named[1] ?? '').toLowerCase()
@@ -125,6 +130,18 @@ export default {
     // Vite's development client needs inline scripts and a WebSocket, so the policy applies to deployments only.
     if (!url.hostname.endsWith('localhost'))
       headers.set('content-security-policy', SHELL_CSP)
+    // A tab's first visit to a root looks up its providers at once. The browser starts both lookups
+    // when the headers arrive, and the shell's script finds them answered or under way. The service
+    // worker's own copy of the shell has another destination, so later visits preload nothing.
+    if (
+      site?.kind === 'cid' &&
+      request.headers.get('sec-fetch-dest') === 'document'
+    )
+      for (const router of ROUTERS)
+        headers.append(
+          'link',
+          `<${providersUrl(router, site.cid)}>; rel=preload; as=fetch; crossorigin`
+        )
     return new Response(request.method === 'HEAD' ? null : shell.body, {
       headers,
     })

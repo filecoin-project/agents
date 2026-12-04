@@ -10,5 +10,5 @@
     "lib": ["ESNext"],
     "types": []
   },
-  "include": ["worker", "worker-configuration.d.ts"]
+  "include": ["worker", "worker-configuration.d.ts", "src/vite-env.d.ts"]
 }
