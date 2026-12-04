@@ -33,6 +33,22 @@ export const PIECE_PATH = '/_fp/api/piece'
 /** `GET /_fp/piece` on a piece's origin is the checked piece itself, as a download. */
 export const PIECE_RAW_PATH = '/_fp/piece'
 
+/**
+ * `GET /_fp/api/providers` answers with a {@link ProvidersReply}: where the
+ * service worker fetches this origin's content from.
+ */
+export const PROVIDERS_PATH = '/_fp/api/providers'
+
+/** The answer of {@link PROVIDERS_PATH}. */
+export interface ProvidersReply {
+  /** The provider origins, in the order the worker asks them. */
+  providers: {
+    origin: string
+    /** Set for a gateway no router listed for this content, asked after every listed provider. */
+    fallback?: true
+  }[]
+}
+
 /** A failure, as the service worker reports it. */
 export interface ApiError {
   code: RetrievalCode | 'failed'

@@ -10,6 +10,8 @@ import {
   type ApiError,
   PIECE_PATH,
   type PieceReply,
+  PROVIDERS_PATH,
+  type ProvidersReply,
   STAT_PATH,
   type Stat,
   type StatReply,
@@ -124,6 +126,21 @@ export async function statPath(
   const reply = (await response.json()) as StatReply
   if ('error' in reply) throw fromApi(reply.error)
   return reply.stat
+}
+
+/**
+ * Ask the service worker where this origin's content comes from. An origin
+ * whose worker does not answer has no known provider.
+ */
+export async function listProviders(): Promise<ProvidersReply['providers']> {
+  try {
+    const response = await fetch(PROVIDERS_PATH)
+    if (!(response.headers.get('content-type') ?? '').includes('json'))
+      return []
+    return ((await response.json()) as ProvidersReply).providers
+  } catch {
+    return []
+  }
 }
 
 /**

@@ -555,6 +555,28 @@ scenario('a CAR piece opens from the checked piece', async (page) => {
   await page.waitForSelector('[data-trust="verified"]')
   // No router lists the CAR's root, so the piece keeps its own origin.
   expect(page.url()).toBe(piece('folder'))
+  // The badge opens the details: how it was checked, the CIDs, and the provider.
+  await page.click('[data-trust="verified"]')
+  await page.waitForSelector('[data-trust-providers]')
+  expect(await page.textContent('[data-trust-how]')).toContain(
+    'checked against its PieceCID'
+  )
+  expect(await page.textContent('[data-trust-providers]')).toContain(
+    new URL(content.provider).host
+  )
+  expect(
+    await page
+      .locator('[data-copy]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-copy')))
+  ).toStrictEqual(['PieceCID', 'Root CID'])
+  // A row copies its whole value, not the shortened one on screen.
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.click('[data-copy="PieceCID"]')
+  await page.waitForSelector('[data-copy="PieceCID"] [aria-label="Copied"]')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    content.pieces.folder.cid
+  )
+  await page.keyboard.press('Escape')
   await page.waitForFunction(
     () => document.querySelector('.prose h1')?.textContent === 'Piece folder'
   )

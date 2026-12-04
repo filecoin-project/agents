@@ -7,7 +7,9 @@
  */
 
 import {
+  Check,
   ChevronDown,
+  Copy,
   Download,
   ExternalLink,
   File as FileIcon,
@@ -47,6 +49,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -77,7 +80,7 @@ import { type ViewerKind, viewerKind } from '../shared/media.ts'
 import { PIECE_RAW_PATH, type Stat } from '../shared/protocol.ts'
 import { ErrorNotice } from './error.tsx'
 import type { PieceOrigin, Source } from './source.ts'
-import { AppError } from './sw-client.ts'
+import { AppError, listProviders } from './sw-client.ts'
 import { homeUrl, mount } from './ui.tsx'
 import { DownloadButton, Loading, type ViewProps } from './views/shared.tsx'
 
@@ -607,33 +610,134 @@ function Downloads(props: {
   )
 }
 
-/** Why the content can be trusted: checked against its CID or its PieceCID, or decrypted here. */
-function Trust(props: { encrypted: boolean; piece?: PieceOrigin | undefined }) {
-  const Icon = props.encrypted ? LockKeyhole : ShieldCheck
+/** One line of the details menu that copies its value: a CID or a name. */
+function CopyRow(props: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false)
   return (
-    <Tooltip>
-      <TooltipTrigger
+    <DropdownMenuItem
+      // The menu stays open, so the row can say that the value was copied.
+      closeOnClick={false}
+      data-copy={props.label}
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(props.value)
+          .then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+          .catch(() => undefined)
+      }}
+    >
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="font-normal text-muted-foreground text-xs">
+          {props.label}
+        </span>
+        <span className="truncate font-mono text-xs">
+          {props.value.length > 40 ? shorten(props.value, 14) : props.value}
+        </span>
+      </span>
+      {copied ? (
+        <Check aria-label="Copied" className="text-success" />
+      ) : (
+        <Copy aria-label="Copy" className="text-muted-foreground" />
+      )}
+    </DropdownMenuItem>
+  )
+}
+
+/**
+ * Why the content can be trusted, as a badge that opens the details: how
+ * it was checked, the CIDs with a copy action, and where it came from.
+ *
+ * @param props.source - The content.
+ * @param props.current - The file or folder that is open, when it is not the root.
+ */
+function Trust(props: { source: Source; current: Stat | undefined }) {
+  const { source, current } = props
+  const { encrypted, piece } = source
+  const Icon = encrypted ? LockKeyhole : ShieldCheck
+  const [providers, setProviders] = useState<string[]>()
+  const named = !encrypted && piece == null && source.title !== source.cid
+  return (
+    <DropdownMenu
+      onOpenChange={(open) => {
+        // The worker reorders its providers as they answer, so each opening asks again.
+        if (!open) return
+        if (piece == null)
+          void listProviders().then((listed) =>
+            setProviders(
+              listed.map(
+                ({ origin, fallback }) =>
+                  `${new URL(origin).host}${fallback === true ? ' (public gateway)' : ''}`
+              )
+            )
+          )
+        else setProviders([new URL(piece.provider).host])
+      }}
+    >
+      <DropdownMenuTrigger
         render={
           <Badge
-            className="shrink-0 cursor-default"
-            data-piece-provider={props.piece?.provider}
-            data-trust={props.encrypted ? 'encrypted' : 'verified'}
-            tabIndex={0}
+            className="shrink-0 cursor-pointer"
+            data-trust={encrypted ? 'encrypted' : 'verified'}
+            render={<button type="button" />}
             variant="outline"
           />
         }
       >
         <Icon className="text-success" data-icon="inline-start" />
-        {props.encrypted ? 'Encrypted' : 'Verified'}
-      </TooltipTrigger>
-      <TooltipContent align="end" side="bottom">
-        {props.encrypted
-          ? 'Decrypted in this browser. The key never leaves this page.'
-          : props.piece == null
-            ? 'Every block was checked against its CID in this browser.'
-            : `The whole piece, ${formatBytes(props.piece.size)} from ${new URL(props.piece.provider).host}, was checked against its PieceCID in this browser.`}
-      </TooltipContent>
-    </Tooltip>
+        {encrypted ? 'Encrypted' : 'Verified'}
+        <ChevronDown data-icon="inline-end" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80 max-w-[90vw]">
+        <p className="px-3 py-2 text-muted-foreground text-xs" data-trust-how>
+          {encrypted
+            ? 'Decrypted in this browser. The key never leaves this page.'
+            : piece == null
+              ? 'Every block was checked against its CID in this browser.'
+              : `The whole piece, ${formatBytes(piece.size)}, was checked against its PieceCID in this browser.`}
+        </p>
+        <DropdownMenuSeparator />
+        {named && <CopyRow label="DNSLink name" value={source.title} />}
+        {piece != null && <CopyRow label="PieceCID" value={piece.cid} />}
+        {piece?.cid !== source.cid && (
+          <CopyRow
+            label={encrypted ? 'Encrypted root CID' : 'Root CID'}
+            value={source.cid}
+          />
+        )}
+        {!encrypted && current != null && current.cid !== source.cid && (
+          <CopyRow
+            label={current.kind === 'directory' ? 'This folder' : 'This file'}
+            value={current.cid}
+          />
+        )}
+        {providers != null && providers.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="px-3 py-2 text-xs" data-trust-providers>
+              <span className="text-muted-foreground">
+                {providers.length === 1
+                  ? 'Storage provider'
+                  : 'Storage providers'}
+              </span>
+              <ul className="mt-1 flex flex-col gap-0.5 font-mono">
+                {providers.slice(0, 6).map((host) => (
+                  <li className="truncate" key={host}>
+                    {host}
+                  </li>
+                ))}
+                {providers.length > 6 && (
+                  <li className="font-sans text-muted-foreground">
+                    and {providers.length - 6} more
+                  </li>
+                )}
+              </ul>
+            </div>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -800,7 +904,14 @@ function Explorer(props: { source: Source; initialPath: readonly string[] }) {
         </a>
         <Crumbs onOpen={open} path={path} source={source} wide={wide} />
         <span className="flex-1" />
-        <Trust encrypted={source.encrypted} piece={source.piece} />
+        <Trust
+          current={
+            shown != null && 'stat' in shown && shown.path.length > 0
+              ? shown.stat
+              : undefined
+          }
+          source={source}
+        />
       </header>
       <div className="flex min-h-0">
         {hasTree && wide && (

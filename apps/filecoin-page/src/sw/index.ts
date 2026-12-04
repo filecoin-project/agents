@@ -55,7 +55,9 @@ import {
   PIECE_PATH,
   PIECE_RAW_PATH,
   type PieceReply,
+  PROVIDERS_PATH,
   type ProvidersMessage,
+  type ProvidersReply,
   type ReadChunk,
   type ReadHead,
   type ReadRequest,
@@ -723,6 +725,32 @@ async function stat(event: FetchEvent, url: URL): Promise<Response> {
   }
 }
 
+/**
+ * `GET /_fp/api/providers`: where this origin's content comes from. A piece
+ * has the one provider its checked copy came from. A root has the providers
+ * the routers list, the one that answers first ahead of the others.
+ */
+async function providers(event: FetchEvent, url: URL): Promise<Response> {
+  try {
+    if (loader != null) {
+      const file = await verifiedPiece(event, url)
+      return json({
+        providers: [{ origin: file.provider }],
+      } satisfies ProvidersReply)
+    }
+    const { cid } = await currentRoot(event)
+    const listed = gateway.network.providers(cid)
+    return json({
+      providers: listed.origins.map((origin) =>
+        listed.fallbacks.has(origin) ? { origin, fallback: true } : { origin }
+      ),
+    } satisfies ProvidersReply)
+  } catch {
+    // The list is secondary information: a page shows none when it is not known.
+    return json({ providers: [] } satisfies ProvidersReply)
+  }
+}
+
 /** `GET /_fp/api/tree`: one JSON line per directory, as each is listed. */
 function tree(event: FetchEvent, url: URL): Response {
   const { signal } = event.request
@@ -1318,6 +1346,7 @@ self.addEventListener('fetch', (event) => {
   else if (path === PIECE_RAW_PATH && loader != null)
     event.respondWith(pieceDownload(event, url))
   else if (path === STAT_PATH) event.respondWith(stat(event, url))
+  else if (path === PROVIDERS_PATH) event.respondWith(providers(event, url))
   else if (path === TREE_PATH) event.respondWith(tree(event, url))
   else if (path === BROWSE_PREFIX || path.startsWith(`${BROWSE_PREFIX}/`)) {
     // The viewer's page is bound to a root like any other, so its requests all read one release.
