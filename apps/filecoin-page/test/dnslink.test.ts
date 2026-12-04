@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, expect, it } from 'vitest'
 import { isDomain, resolveDnsLink, txtValue } from '../src/ipfs/dnslink.ts'
 
 const CID_TEXT = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
@@ -38,9 +37,9 @@ describe('resolveDnsLink', () => {
         ],
       })
     )
-    assert.equal(link.cid.toString(), CID_TEXT)
-    assert.deepEqual(link.path, ['docs', 'v1 x'])
-    assert.equal(link.ttl, 120)
+    expect(link.cid.toString()).toBe(CID_TEXT)
+    expect(link.path).toStrictEqual(['docs', 'v1 x'])
+    expect(link.ttl).toBe(120)
   })
 
   it('follows a name that points at another name', async () => {
@@ -51,21 +50,20 @@ describe('resolveDnsLink', () => {
         'b.example': [`dnslink=/ipfs/${CID_TEXT}`],
       })
     )
-    assert.equal(link.cid.toString(), CID_TEXT)
+    expect(link.cid.toString()).toBe(CID_TEXT)
   })
 
   it('stops at a loop', async () => {
-    await assert.rejects(
+    await expect(
       resolveDnsLink(
         'a.example',
         resolver({ 'a.example': ['dnslink=/ipns/a.example'] })
-      ),
-      { code: 'unsupported' }
-    )
+      )
+    ).rejects.toMatchObject({ code: 'unsupported' })
   })
 
   it('refuses an IPNS key, and reports a name without a record', async () => {
-    await assert.rejects(
+    await expect(
       resolveDnsLink(
         'key.example',
         resolver({
@@ -73,19 +71,19 @@ describe('resolveDnsLink', () => {
             'dnslink=/ipns/k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
           ],
         })
-      ),
-      { code: 'unsupported' }
-    )
-    await assert.rejects(resolveDnsLink('none.example', resolver({})), {
+      )
+    ).rejects.toMatchObject({ code: 'unsupported' })
+    await expect(
+      resolveDnsLink('none.example', resolver({}))
+    ).rejects.toMatchObject({
       code: 'no-dnslink',
     })
-    await assert.rejects(
+    await expect(
       resolveDnsLink(
         'bad.example',
         resolver({ 'bad.example': ['dnslink=/ipfs/nope'] })
-      ),
-      { code: 'no-dnslink' }
-    )
+      )
+    ).rejects.toMatchObject({ code: 'no-dnslink' })
   })
 
   it('uses the first resolver that answers, and fails when none does', async () => {
@@ -98,32 +96,31 @@ describe('resolveDnsLink', () => {
       fetch,
       resolvers: ['https://down.test/query', 'https://dns.test/query'],
     })
-    assert.equal(link.cid.toString(), CID_TEXT)
-    await assert.rejects(
-      resolveDnsLink('site.example', resolver({ 'site.example': null })),
-      {
-        code: 'unavailable',
-      }
-    )
+    expect(link.cid.toString()).toBe(CID_TEXT)
+    await expect(
+      resolveDnsLink('site.example', resolver({ 'site.example': null }))
+    ).rejects.toMatchObject({
+      code: 'unavailable',
+    })
   })
 })
 
 describe('TXT values', () => {
   it('joins quoted strings and removes escapes', () => {
-    assert.equal(txtValue('"dnslink=/ipfs/" "bafy"'), 'dnslink=/ipfs/bafy')
-    assert.equal(txtValue('"a\\"b"'), 'a"b')
-    assert.equal(txtValue('plain'), 'plain')
+    expect(txtValue('"dnslink=/ipfs/" "bafy"')).toBe('dnslink=/ipfs/bafy')
+    expect(txtValue('"a\\"b"')).toBe('a"b')
+    expect(txtValue('plain')).toBe('plain')
   })
 
   it('knows a DNS name from other text', () => {
-    assert.equal(isDomain('docs.ipfs.tech'), true)
-    assert.equal(isDomain('_dnslink.docs.ipfs.tech'), true)
+    expect(isDomain('docs.ipfs.tech')).toBe(true)
+    expect(isDomain('_dnslink.docs.ipfs.tech')).toBe(true)
     for (const text of [
       'localhost',
       'a..b',
       '-a.b',
       'k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
     ])
-      assert.equal(isDomain(text), false, text)
+      expect(isDomain(text), text).toBe(false)
   })
 })
