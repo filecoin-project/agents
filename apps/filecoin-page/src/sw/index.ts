@@ -27,7 +27,7 @@ import {
   type LoadRequest,
   PieceLoader,
   type PieceStore,
-  VerifiedPiece,
+  type VerifiedPiece,
 } from '../piece/piece.ts'
 import {
   asksDownload,
@@ -183,29 +183,49 @@ const loader =
           const { quota, usage } = await navigator.storage.estimate()
           return quota == null ? undefined : quota - (usage ?? 0)
         },
-        // A CAR whose root a router lists has an IPFS origin, which opens it block by block.
-        listed(root, signal) {
-          if (cidLabel(root) == null) return Promise.resolve(false)
-          return new Promise<boolean>((resolve) => {
-            const found = new AbortController()
-            void findProviders(root, {
-              routers: ROUTERS,
-              allowHttp: ALLOW_HTTP,
-              signal: AbortSignal.any([signal, found.signal]),
-              onProvider() {
-                resolve(true)
-                found.abort()
-              },
-            }).then(
-              () => resolve(false),
-              () => resolve(false)
-            )
-          })
-        },
       })
 
 /** The piece that {@link gateway} reads now. */
 let served: VerifiedPiece | undefined
+
+/** Milliseconds the routers get to say whether a CAR's root is listed. */
+const ROOT_LISTED_MS = 5000
+
+/** The answer of {@link rootListed} for the piece that is served, asked once. */
+let rootAnswer: { root: CID; listed: Promise<boolean> } | undefined
+
+/**
+ * Whether a checked CAR's root also has an IPFS origin that can open it: a
+ * router lists a gateway for it. The page then offers that origin.
+ *
+ * @param root - The root of a CAR whose piece was checked.
+ */
+function rootListed(root: CID): Promise<boolean> {
+  if (rootAnswer?.root === root) return rootAnswer.listed
+  const listed =
+    cidLabel(root) == null
+      ? Promise.resolve(false)
+      : new Promise<boolean>((resolve) => {
+          const found = new AbortController()
+          void findProviders(root, {
+            routers: ROUTERS,
+            allowHttp: ALLOW_HTTP,
+            signal: AbortSignal.any([
+              AbortSignal.timeout(ROOT_LISTED_MS),
+              found.signal,
+            ]),
+            onProvider() {
+              resolve(true)
+              found.abort()
+            },
+          }).then(
+            () => resolve(false),
+            () => resolve(false)
+          )
+        })
+  rootAnswer = { root, listed }
+  return listed
+}
 
 /**
  * What a request says about where the piece is: the `network` and
@@ -235,7 +255,7 @@ async function loadRequest(event: FetchEvent, url: URL): Promise<LoadRequest> {
  * The checked piece of this origin. It is loaded when no copy is in memory,
  * which is also the case after the worker restarts.
  *
- * @throws {RetrievalError} When the piece cannot be loaded, or opens on its IPFS origin instead.
+ * @throws {RetrievalError} When the piece cannot be loaded.
  */
 async function verifiedPiece(
   event: FetchEvent,
@@ -245,11 +265,6 @@ async function verifiedPiece(
     throw new RetrievalError('not-found', 'This host serves no piece')
   const loaded =
     loader.verified ?? (await loader.load(await loadRequest(event, url)))
-  if (!(loaded instanceof VerifiedPiece))
-    throw new RetrievalError(
-      'not-found',
-      'This piece opens on the origin of its IPFS root'
-    )
   if (served !== loaded) {
     served = loaded
     envelope = undefined
@@ -729,7 +744,8 @@ async function stat(event: FetchEvent, url: URL): Promise<Response> {
 
 /**
  * `GET /_fp/api/providers`: where this origin's content comes from. A piece
- * has the one provider its checked copy came from. A root has the providers
+ * has the one provider its checked copy came from, and says whether the
+ * routers list its CAR's root. A root has the providers
  * the routers list, the one that answers first ahead of the others.
  */
 async function providers(event: FetchEvent, url: URL): Promise<Response> {
@@ -738,6 +754,9 @@ async function providers(event: FetchEvent, url: URL): Promise<Response> {
       const file = await verifiedPiece(event, url)
       return json({
         providers: [{ origin: file.provider }],
+        ...(file.root != null &&
+          !file.encrypted &&
+          (await rootListed(file.root)) && { rootListed: true as const }),
       } satisfies ProvidersReply)
     }
     const { cid } = await currentRoot(event)

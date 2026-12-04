@@ -19,6 +19,7 @@ import {
   PanelLeft,
   ShieldCheck,
 } from 'lucide-react'
+import { CID } from 'multiformats/cid'
 import {
   Component,
   type ComponentType,
@@ -76,6 +77,7 @@ import {
 } from '@/components/ui/tooltip'
 import { formatBytes, shorten } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { contentUrl, parseSiteHost } from '../shared/address.ts'
 import { type ViewerKind, viewerKind } from '../shared/media.ts'
 import { PIECE_RAW_PATH, type Stat } from '../shared/protocol.ts'
 import { ErrorNotice } from './error.tsx'
@@ -657,22 +659,34 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
   const { encrypted, piece } = source
   const Icon = encrypted ? LockKeyhole : ShieldCheck
   const [providers, setProviders] = useState<string[]>()
+  const [rootUrl, setRootUrl] = useState<string>()
   const named = !encrypted && piece == null && source.title !== source.cid
   return (
     <DropdownMenu
       onOpenChange={(open) => {
         // The worker reorders its providers as they answer, so each opening asks again.
         if (!open) return
-        if (piece == null)
-          void listProviders().then((listed) =>
+        if (piece != null) setProviders([new URL(piece.provider).host])
+        void listProviders().then((listed) => {
+          if (piece == null)
             setProviders(
-              listed.map(
+              listed.providers.map(
                 ({ origin, fallback }) =>
                   `${new URL(origin).host}${fallback === true ? ' (public gateway)' : ''}`
               )
             )
-          )
-        else setProviders([new URL(piece.provider).host])
+          // A CAR that the routers list also opens under its root, block by block.
+          const base = parseSiteHost(location.host)?.base
+          if (listed.rootListed === true && base != null)
+            setRootUrl(
+              contentUrl(
+                CID.parse(source.cid),
+                base,
+                location.protocol,
+                location.pathname
+              )
+            )
+        })
       }}
     >
       <DropdownMenuTrigger
@@ -712,6 +726,12 @@ function Trust(props: { source: Source; current: Stat | undefined }) {
             label={current.kind === 'directory' ? 'This folder' : 'This file'}
             value={current.cid}
           />
+        )}
+        {rootUrl != null && (
+          <DropdownMenuItem data-trust-root render={<a href={rootUrl} />}>
+            <ExternalLink />
+            Open under the root CID
+          </DropdownMenuItem>
         )}
         {providers != null && providers.length > 0 && (
           <>

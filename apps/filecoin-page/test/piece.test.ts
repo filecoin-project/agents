@@ -575,51 +575,6 @@ describe('piece loader', () => {
     })
   })
 
-  it('sends a CAR to the origin of its root when a router lists a gateway for it', async () => {
-    const asked: string[] = []
-    const { loader, store } = loaderFor(
-      car,
-      { providers: { [SP1]: {} }, index: indexed(car, SP1) },
-      {
-        listed: async (root) => {
-          asked.push(root.toString())
-          return true
-        },
-      }
-    )
-    const loaded = await loader.load()
-    expect(loaded).toMatchObject({ provider: SP1 })
-    expect((loaded as { redirect: CID }).redirect.toString()).toBe(
-      dag.root.toString()
-    )
-    expect(asked).toStrictEqual([dag.root.toString()])
-    expect(loader.status).toStrictEqual({
-      phase: 'redirect',
-      root: dag.root.toString(),
-      provider: SP1,
-    })
-    expect(loader.verified).toBeUndefined()
-    // Nothing of the piece is kept.
-    expect(store.map.size).toBe(0)
-  })
-
-  it('serves a CAR from the piece when no router lists its root, and never asks for a file', async () => {
-    const asked: string[] = []
-    const listed = async (root: CID): Promise<boolean> => {
-      asked.push(root.toString())
-      return false
-    }
-    const web = (piece: StoredPiece): PieceWebOptions => ({
-      providers: { [SP1]: {} },
-      index: indexed(piece, SP1),
-    })
-    const first = loaderFor(car, web(car), { listed })
-    expect(await first.loader.load()).toBeInstanceOf(VerifiedPiece)
-    const second = loaderFor(file, web(file), { listed })
-    expect(await second.loader.load()).toBeInstanceOf(VerifiedPiece)
-    expect(asked).toStrictEqual([dag.root.toString()])
-  })
-
   it('checks the stored copy again in a new worker, and asks no provider', async () => {
     const web: PieceWebOptions = {
       providers: { [SP1]: {} },

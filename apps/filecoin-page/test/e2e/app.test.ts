@@ -647,12 +647,30 @@ scenario('a piece that is one file opens in its viewer', async (page) => {
 })
 
 scenario(
-  'a CAR piece with an indexed root opens on the root origin',
+  'a CAR piece with an indexed root stays on the piece origin',
   async (page) => {
     await page.goto(piece('indexed', '/about/?network=mainnet'))
     await page.waitForSelector('#about')
-    // The link's hints are for the piece and stay behind.
-    expect(page.url()).toBe(url(content.site, '/about/'))
+    // The root is only named by the CAR, so the page does not leave the checked piece for it.
+    expect(page.url()).toBe(piece('indexed', '/about/?network=mainnet'))
+    const listed = (path: string) =>
+      page.evaluate(
+        async (at) => ((await (await fetch(at)).json()) as object) ?? {},
+        path
+      )
+    // The checked piece says that its root has an origin of its own.
+    expect(await listed('/_fp/api/providers')).toStrictEqual({
+      providers: [{ origin: content.provider }],
+      rootListed: true,
+    })
+    await page.goto(piece('folder'))
+    await page.waitForSelector('[data-trust="verified"]')
+    expect(await listed('/_fp/api/providers')).toStrictEqual({
+      providers: [{ origin: content.provider }],
+    })
+    await page.click('[data-trust="verified"]')
+    await page.waitForSelector('[data-trust-providers]')
+    expect(await page.locator('[data-trust-root]').count()).toBe(0)
   }
 )
 

@@ -33,8 +33,6 @@ export const CHUNK_BYTES = 1024 * 1024
 const HEADERS_TIMEOUT_MS = 20_000
 /** Milliseconds a download may go without a byte before the next provider is tried. */
 const STALL_MS = 30_000
-/** Milliseconds a finished download waits to learn whether the CAR's root has an IPFS origin to go to. */
-const REDIRECT_WAIT_MS = 5000
 /** Bytes of a piece kept to guess a file's type. */
 const SNIFF_BYTES = 512
 /** Checked chunks kept in memory, so blocks that share a chunk cost one read. */
@@ -65,8 +63,6 @@ export type PieceStatus =
       provider: string
       size: number
     }
-  /** The piece is a CAR whose root has an IPFS origin, which opens it block by block. */
-  | { phase: 'redirect'; root: string; provider: string }
   | {
       phase: 'failed'
       error: { code: string; message: string; direct?: string }
@@ -102,24 +98,7 @@ export interface LoaderOptions {
   stallMs?: number
   /** The bytes the browser can still store, when it says. */
   free?: () => Promise<number | undefined>
-  /**
-   * Whether a CAR's root has an IPFS origin that can open it: a router lists
-   * a gateway for it. The piece's page then goes there, and the download
-   * stops. Without this option a CAR is always served from the piece.
-   */
-  listed?: (root: CID, signal: AbortSignal) => Promise<boolean>
 }
-
-/** A CAR piece that opens on its root's IPFS origin instead. */
-export interface PieceRedirect {
-  /** The CAR's root CID. */
-  redirect: CID
-  /** The origin of the provider that sent the CAR's header. */
-  provider: string
-}
-
-/** What a load ends with. */
-export type Loaded = VerifiedPiece | PieceRedirect
 
 /** What the store keeps about a finished download. Page script can write it, so nothing here is trusted. */
 interface Meta {
@@ -420,8 +399,8 @@ export class PieceLoader {
   readonly #options: LoaderOptions
   readonly #fetch: typeof fetch
   readonly #chunkBytes: number
-  #loading: Promise<Loaded> | undefined
-  #loaded: Loaded | undefined
+  #loading: Promise<VerifiedPiece> | undefined
+  #loaded: VerifiedPiece | undefined
 
   /**
    * @param piece - The piece, as its PieceCID v2 describes it.
@@ -436,7 +415,7 @@ export class PieceLoader {
 
   /** The checked piece, once a load has ended with one. */
   get verified(): VerifiedPiece | undefined {
-    return this.#loaded instanceof VerifiedPiece ? this.#loaded : undefined
+    return this.#loaded
   }
 
   /**
@@ -447,7 +426,7 @@ export class PieceLoader {
    * @param request - What the piece's link said about where it is.
    * @throws {RetrievalError} `no-piece`, `unavailable`, `bad-piece`, `too-large`, or `no-space`.
    */
-  load(request: LoadRequest = {}): Promise<Loaded> {
+  load(request: LoadRequest = {}): Promise<VerifiedPiece> {
     if (this.#loaded != null) return Promise.resolve(this.#loaded)
     // At once, so a status read right after this call no longer shows the last failure.
     if (this.#loading == null) this.status = { phase: 'finding' }
@@ -455,19 +434,12 @@ export class PieceLoader {
       .then(
         (loaded) => {
           this.#loaded = loaded
-          this.status =
-            loaded instanceof VerifiedPiece
-              ? {
-                  phase: 'ready',
-                  kind: loaded.kind,
-                  provider: loaded.provider,
-                  size: this.piece.size,
-                }
-              : {
-                  phase: 'redirect',
-                  root: loaded.redirect.toString(),
-                  provider: loaded.provider,
-                }
+          this.status = {
+            phase: 'ready',
+            kind: loaded.kind,
+            provider: loaded.provider,
+            size: this.piece.size,
+          }
           return loaded
         },
         (error: unknown) => {
@@ -505,7 +477,7 @@ export class PieceLoader {
     })
   }
 
-  async #run(request: LoadRequest): Promise<Loaded> {
+  async #run(request: LoadRequest): Promise<VerifiedPiece> {
     const { piece } = this
     const { store } = this.#options
     const local = await this.#fromStore()
@@ -652,13 +624,13 @@ export class PieceLoader {
    *
    * @param url - The URL, which may redirect to a provider.
    * @param answered - Gets the origin of the provider that answered.
-   * @returns The piece or where it opens instead, `missing` for a 404,
+   * @returns The piece, `missing` for a 404,
    *   `mismatch` for bytes that are not the piece, and `failed` for any other failure.
    */
   async #download(
     url: string,
     answered: Set<string>
-  ): Promise<Loaded | 'missing' | 'mismatch' | 'failed'> {
+  ): Promise<VerifiedPiece | 'missing' | 'mismatch' | 'failed'> {
     const { piece } = this
     const { store } = this.#options
     const abort = new AbortController()
@@ -695,9 +667,6 @@ export class PieceLoader {
       await store.clear(prefix).catch(() => undefined)
     }
     let received = 0
-    let root: CID | undefined
-    let listed: Promise<boolean> | undefined
-    let redirect = false
     this.status = { phase: 'downloading', received, size: piece.size, provider }
     try {
       for (;;) {
@@ -718,40 +687,11 @@ export class PieceLoader {
           size: piece.size,
           provider,
         }
-        const { roots } = ingest.car
-        if (
-          listed == null &&
-          this.#options.listed != null &&
-          roots?.length === 1 &&
-          !ingest.car.failed
-        ) {
-          root = roots[0] as CID
-          // The router answers while the download goes on. A root with an IPFS origin ends it.
-          listed = this.#options
-            .listed(
-              root,
-              AbortSignal.any([
-                abort.signal,
-                AbortSignal.timeout(REDIRECT_WAIT_MS),
-              ])
-            )
-            .catch(() => false)
-          void listed.then((yes) => {
-            if (!yes) return
-            redirect = true
-            abort.abort()
-          })
-        }
       }
     } catch (error) {
       await drop()
-      if (redirect && root != null) return { redirect: root, provider }
       if (full(error)) throw noSpace(response.url || url)
       return 'failed'
-    }
-    if (listed != null && root != null && (await listed)) {
-      await drop()
-      return { redirect: root, provider }
     }
     if (received !== piece.size) {
       await drop()
