@@ -124,22 +124,25 @@ export default defineHandler(get, async (ctx) => {
   const wantsPiece = target === resource.pieceCid
   if (resource.rootCid && !wantsPiece) {
     const output = resolve(input.output ?? resource.name)
+    // An encrypted upload's DAG is one file, the ciphertext, whatever the
+    // input was; the resource keeps the input's kind.
+    const kind = resource.encrypted ? 'file' : resource.kind
     const dag = await downloadDag({
       url: providerIpfsUrl(resource),
       rootCid: resource.rootCid,
       output,
-      overwrite: resource.kind === 'file' && input.force,
+      overwrite: kind === 'file' && input.force,
       notFound: () => notIndexed(resource, target),
       signal: ctx.signal,
     })
     return ctx.ok({
-      kind: resource.kind,
+      kind,
       ref: resource.ref,
       pieceCid: resource.pieceCid,
       rootCid: resource.rootCid,
       output,
       size: dag.size,
-      ...(resource.kind === 'folder' ? { files: dag.files } : {}),
+      ...(kind === 'folder' ? { files: dag.files } : {}),
       url: dag.url,
     })
   }

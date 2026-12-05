@@ -21,7 +21,7 @@ import { openDatabase } from '../src/state/db.ts'
 import { saveResource } from '../src/state/resources.ts'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
 import { carStream, dfsBlocks } from './dfs-car.ts'
-import { packDirectory } from './helpers.ts'
+import { packDirectory, packFile } from './helpers.ts'
 
 const API = 'http://api.test'
 const SP = 'http://sp.test/base'
@@ -176,6 +176,53 @@ test('get <pieceCid> of a managed folder writes the stored CAR', async () => {
   assert.equal(data.size, site.bytes.length)
   assert.deepEqual(seen, ['piece'])
   assert.deepEqual(new Uint8Array(await readFile(output)), site.bytes)
+})
+
+test('get <ref> of an encrypted folder writes its ciphertext as a file, which --force replaces', async () => {
+  // The DAG of an encrypted upload is one file, encrypted.fee, whatever
+  // the input was; random bytes stand in for the ciphertext.
+  const fee = join(work, 'encrypted.fee')
+  await writeFile(fee, randomBytes(300_000))
+  const car = join(work, 'encrypted.car')
+  const { rootCid } = await packFile(fee, car)
+  const bytes = new Uint8Array(await readFile(car))
+  const hasher = Piece.hasher()
+  hasher.write(bytes)
+  const sealed: Packed = {
+    dir: fee,
+    car,
+    bytes,
+    rootCid: rootCid.toString(),
+    pieceCid: hasher.finalize().toString(),
+  }
+  const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
+  saveResource(db, {
+    ref: 'res_sealed',
+    kind: 'folder',
+    name: 'encrypted.fee',
+    encrypted: true,
+    chainId: CALIBRATION,
+    payer: ROOT,
+    pieceCid: sealed.pieceCid,
+    rootCid: sealed.rootCid,
+    size: bytes.length,
+    copies: [{ providerId: '9', dataSetId: '2', pieceId: '0', serviceURL: SP }],
+    status: 'active',
+    createdAt: '2026-12-05T00:00:00.000Z',
+  })
+  db.close()
+  server.use(...provider([], sealed))
+  const output = join(work, 'sealed.fee')
+  const first = await run(['get', 'res_sealed', '--output', output])
+  assert.ok(first.data, JSON.stringify(first))
+  const data = first.data as Record<string, unknown>
+  assert.equal(data.kind, 'file')
+  assert.equal(data.files, undefined)
+  assert.deepEqual(await readFile(output), await readFile(fee))
+
+  const again = await run(['get', 'res_sealed', '--output', output, '--force'])
+  assert.ok(again.data, JSON.stringify(again))
+  assert.equal((again.data as Record<string, unknown>).kind, 'file')
 })
 
 test('get <ref> reports a root Curio has not indexed as retryable', async () => {

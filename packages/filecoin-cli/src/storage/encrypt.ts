@@ -137,12 +137,18 @@ export async function inspectEncrypted(
  * Read an input's bytes for `planInnerCar` and `emitInnerCar`. Paths are
  * the walk's, relative to the folder, or `''` for a single file.
  */
-function sourceOf(source: EncryptedSource): InputSource {
+function sourceOf(source: EncryptedSource, stop?: AbortSignal): InputSource {
   const at = (path: string): string =>
     source.kind === 'file' ? source.root : join(source.root, ...path.split('/'))
   return {
-    stream: (path, { signal }) => createReadStream(at(path), { signal }),
+    // The package stops a read with its own signal; `stop` is the command's,
+    // so cancelling the put stops the read too.
+    stream: (path, { signal }) =>
+      createReadStream(at(path), {
+        signal: stop ? AbortSignal.any([signal, stop]) : signal,
+      }),
     async read(path, offset, length) {
+      stop?.throwIfAborted()
       const handle = await open(at(path), 'r')
       try {
         const buffer = new Uint8Array(length)
@@ -215,14 +221,17 @@ function encryptionFailure(error: unknown, network: Network): unknown {
 export async function planEncrypted(
   source: EncryptedSource,
   group: string | undefined,
-  network: Network
+  network: Network,
+  signal?: AbortSignal
 ): Promise<InnerCarPlan> {
   try {
-    return await planInnerCar(source.input, sourceOf(source), {
+    return await planInnerCar(source.input, sourceOf(source, signal), {
       maxBytes: MAX_ENCRYPTED_BYTES,
       overhead: (carBytes) => wrapOverhead(carBytes, group),
     })
   } catch (error) {
+    // The package reports a read the signal stopped as unreadable input.
+    signal?.throwIfAborted()
     throw encryptionFailure(error, network)
   }
 }
@@ -306,11 +315,15 @@ export async function stageEncrypted(
       )
     }
     const path = join(dir, ENCRYPTED_FILE_NAME)
-    const encryption = await encryptPlan(plan, sourceOf(options.source), {
-      credentials: { session: options.credentials },
-      dataSets: options.dataSets,
-      group,
-    })
+    const encryption = await encryptPlan(
+      plan,
+      sourceOf(options.source, signal),
+      {
+        credentials: { session: options.credentials },
+        dataSets: options.dataSets,
+        group,
+      }
+    )
     // `wx`: a staging directory is new, so an existing file is not ours.
     const handle = await open(path, 'wx', 0o600)
     try {
@@ -329,6 +342,7 @@ export async function stageEncrypted(
     }
   } catch (error) {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    signal?.throwIfAborted()
     throw encryptionFailure(error, network)
   }
 }

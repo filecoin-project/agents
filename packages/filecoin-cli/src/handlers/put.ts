@@ -107,6 +107,7 @@ export default defineHandler(put, async (ctx) => {
         network: app.network,
         dataSetMetadata: grant?.dataSetMetadata,
         backend,
+        signal: ctx.signal,
       })
     } else {
       estimate = await estimatePut({ ...options, backend })
@@ -197,7 +198,9 @@ export default defineHandler(put, async (ctx) => {
         {
           by: 'agent',
           command: `filecoin get ${result.resource.ref}`,
-          description: 'Download and verify the stored content',
+          description: result.resource.encrypted
+            ? `Download and verify the stored ciphertext as ${result.resource.name}; it stays encrypted`
+            : 'Download and verify the stored content',
         },
         {
           by: 'agent',

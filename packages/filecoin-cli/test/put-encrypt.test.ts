@@ -707,6 +707,17 @@ describe('filecoin put --encrypt', () => {
 })
 
 describe('staging an encrypted put', () => {
+  test('a cancelled command stops planning before it reads the input', async () => {
+    const { root } = await secretFolder()
+    const source = await inspectEncrypted(root, {})
+    const stop = new AbortController()
+    stop.abort()
+    await assert.rejects(
+      planEncrypted(source, undefined, 'calibration', stop.signal),
+      { name: 'AbortError' }
+    )
+  })
+
   test('writes every byte of a chunk the file takes in short writes', async () => {
     const dir = await tempDir()
     const path = join(dir, 'short.bin')

@@ -201,17 +201,18 @@ export function resourceRefsByPiece(
 
 /**
  * Refs of the resources in an account scope with a copy in any of
- * `dataSetIds`, keyed by that copy's `<dataSetId>/<pieceId>`.
+ * `dataSetIds`, and whether each is encrypted, keyed by that copy's
+ * `<dataSetId>/<pieceId>`.
  */
 export function resourceRefsByCopy(
   db: DatabaseSync,
   scope: AccountScope,
   dataSetIds: string[]
-): Map<string, string> {
+): Map<string, { ref: string; encrypted: boolean }> {
   if (dataSetIds.length === 0) return new Map()
   const rows = db
     .prepare(
-      `SELECT r.ref AS ref,
+      `SELECT r.ref AS ref, r.encrypted AS encrypted,
          json_extract(c.value, '$.dataSetId') AS data_set_id,
          json_extract(c.value, '$.pieceId') AS piece_id
        FROM resources r, json_each(r.copies) c
@@ -225,10 +226,14 @@ export function resourceRefsByCopy(
       JSON.stringify([...new Set(dataSetIds)])
     ) as {
     ref: string
+    encrypted: number
     data_set_id: string
     piece_id: string
   }[]
   return new Map(
-    rows.map((row) => [`${row.data_set_id}/${row.piece_id}`, row.ref])
+    rows.map((row) => [
+      `${row.data_set_id}/${row.piece_id}`,
+      { ref: row.ref, encrypted: row.encrypted === 1 },
+    ])
   )
 }

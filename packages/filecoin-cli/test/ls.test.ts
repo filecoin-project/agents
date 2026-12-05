@@ -212,3 +212,45 @@ test('ls reports a filecoin-api outage as retryable', async () => {
   assert.equal(error.code, 'service_unavailable')
   assert.equal(error.retryable, true)
 })
+
+test('ls gives an encrypted copy the plain link, not the browser one', async () => {
+  const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
+  saveResource(db, {
+    ref: 'res_sealed',
+    kind: 'folder',
+    name: 'encrypted.fee',
+    encrypted: true,
+    chainId: CALIBRATION,
+    payer: ROOT,
+    pieceCid: 'bafkzcibpiece50000x0',
+    rootCid: 'bafysealed',
+    size: 2048,
+    copies: [
+      {
+        providerId: '9',
+        dataSetId: '50000',
+        pieceId: '0',
+        serviceURL: 'https://calib.ezpdpz.net',
+      },
+    ],
+    status: 'active',
+    createdAt: '2026-12-05T00:00:00.000Z',
+  })
+  db.close()
+  server.use(
+    http.get(`${API}/v1/calibration/pieces`, () =>
+      HttpResponse.json({
+        data: [
+          apiPiece('50000', '0', {
+            metadata: { name: 'encrypted.fee', ipfsRootCID: 'bafysealed' },
+          }),
+        ],
+        nextCursor: null,
+      })
+    )
+  )
+  const json = await run(['ls'])
+  const pieces = (json.data as { pieces: Record<string, unknown>[] }).pieces
+  assert.equal(pieces[0]?.resourceRef, 'res_sealed')
+  assert.equal(pieces[0]?.url, `${API}/get/bafysealed?network=calibration`)
+})

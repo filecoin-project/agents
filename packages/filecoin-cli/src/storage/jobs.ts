@@ -293,7 +293,12 @@ export async function startEncryptedPut(
 ): Promise<PutResult> {
   const source = await inspectEncrypted(options.path, options)
   ctx.progress?.({ phase: 'encrypting', message: 'Planning the encryption' })
-  const plan = await planEncrypted(source, options.group, options.network)
+  const plan = await planEncrypted(
+    source,
+    options.group,
+    options.network,
+    ctx.signal
+  )
   ctx.signal?.throwIfAborted()
   const id = createId('op')
   const dataSets = await ctx.backend.listDataSets()
@@ -418,6 +423,8 @@ export type EstimateEncryptedPutOptions = {
    */
   dataSetMetadata?: Record<string, string> | undefined
   backend?: StorageBackend | undefined
+  /** Stops reading the input. */
+  signal?: AbortSignal | undefined
 }
 
 /**
@@ -431,7 +438,12 @@ export async function estimateEncryptedPut(
   options: EstimateEncryptedPutOptions
 ): Promise<PutEstimate> {
   const source = await inspectEncrypted(options.path, options)
-  const plan = await planEncrypted(source, options.group, options.network)
+  const plan = await planEncrypted(
+    source,
+    options.group,
+    options.network,
+    options.signal
+  )
   const estimate: PutEstimate = {
     kind: source.kind,
     name: options.name ?? ENCRYPTED_FILE_NAME,
