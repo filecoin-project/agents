@@ -25,6 +25,7 @@ export type Phase =
 
 /** Saved command input, used to resume with the original arguments. */
 export type OperationInput = {
+  /** The file or folder a put reads. Never saved for an encrypted put. */
   sourcePath?: string
   name?: string
   kind?: 'file' | 'folder'
@@ -58,6 +59,20 @@ export type OperationInput = {
    * for.
    */
   copies?: number
+  /**
+   * Set for `put --encrypt`. The put uploads the `encrypted.fee` staged in
+   * the operation's staging directory before the operation was saved, so a
+   * resume uploads the same bytes. `name` is the public `--name` or
+   * `encrypted.fee`, and `kind` the kind of what was encrypted.
+   */
+  encrypted?: boolean
+  /** The group an encrypted put's envelope is written under. */
+  group?: string
+  /**
+   * `foc/enc`, `foc/gkid`, and `foc/kc` of an encrypted put: both copies go
+   * to data sets that carry them.
+   */
+  dataSetMetadata?: Record<string, string>
 }
 
 /** How a put stores its content; see {@link OperationInput.format}. */
@@ -210,6 +225,11 @@ function fromRow(row: OperationRow): Operation {
 
 /** Options for {@link createOperation}. */
 export type CreateOperationOptions = {
+  /**
+   * The operation's ID, when the caller needs it first, as an encrypted put
+   * does to stage its upload. Default: a new one.
+   */
+  id?: string | undefined
   action: OperationAction
   resourceRef?: string | undefined
   chainId: string
@@ -224,7 +244,7 @@ export function createOperation(
   options: CreateOperationOptions
 ): Operation {
   const now = new Date().toISOString()
-  const id = createId('op')
+  const id = options.id ?? createId('op')
   db.prepare(
     `INSERT INTO operations
       (id, action, resource_ref, chain_id, payer, execution_status, phase, input, checkpoint, created_at, updated_at)

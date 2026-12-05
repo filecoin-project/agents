@@ -64,7 +64,8 @@ export const inspect = defineCommand({
       ...(r ? [`${r.ref} ${r.kind} ${r.name} (${r.status})`] : []),
       ...(r ? [`pieceCid: ${r.pieceCid}`] : []),
       ...(r?.rootCid ? [`rootCid: ${r.rootCid}`] : []),
-      ...(u ? [`piece: ${u.piece}`, `browser: ${u.browser}`] : []),
+      ...(u ? [`piece: ${u.piece}`] : []),
+      ...(u?.browser ? [`browser: ${u.browser}`] : []),
       ...(pieces.length === 0
         ? ['pieces: not indexed yet']
         : pieces.map((p) =>

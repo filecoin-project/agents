@@ -83,7 +83,20 @@ export const resource = z.object({
   rootCid: z.string().optional(),
   size: z.number().int().describe('Stored bytes'),
   copies: z.array(copy),
-  url: z.string().optional(),
+  url: z
+    .string()
+    .optional()
+    .describe('Link a browser renders; absent for encrypted uploads'),
+  encrypted: z
+    .boolean()
+    .optional()
+    .describe(
+      'Encrypted by put --encrypt: rootCid and pieceCid are of the ciphertext, and name is the public --name or encrypted.fee'
+    ),
+  group: z
+    .string()
+    .optional()
+    .describe('Group an encrypted upload is written under'),
   status: z.enum(['active', 'removal_pending']),
   createdAt: z.string(),
 })
@@ -121,7 +134,10 @@ export const urls = z.object({
   piece: z.string().describe('Exact stored bytes'),
   browser: z
     .string()
-    .describe('Link a browser renders: a folder through inbrowser.link'),
+    .optional()
+    .describe(
+      'Link a browser renders: a folder through inbrowser.link. Absent for encrypted uploads'
+    ),
 })
 
 /** A provider that failed to store a copy, and why. */
