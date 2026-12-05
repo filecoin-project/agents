@@ -60,6 +60,17 @@ export type Decrypted = {
 }
 
 /**
+ * A decryption that has checked every byte and holds its output staged,
+ * until {@link downloadDag} knows the download is complete too.
+ */
+export type StagedDecryption = {
+  /** Move the output into place. */
+  publish(): Promise<Decrypted>
+  /** Remove the staged output. */
+  discard(): Promise<void>
+}
+
+/**
  * How {@link downloadDag} treats a root file that is an FEE envelope. With
  * `require`, the root must be one file and every byte of it goes to `open`,
  * for a resource that local state records as encrypted. With `detect`, the
@@ -70,11 +81,13 @@ export type Decrypted = {
 export type DecryptRoot = {
   mode: 'require' | 'detect'
   /**
-   * Decrypt the envelope bytes as they arrive and publish the plaintext.
-   * The stream errors when the download fails, and `open` must then remove
-   * anything it wrote. Rejecting cancels the download.
+   * Decrypt the envelope bytes as they arrive into a staged output, which
+   * `downloadDag` publishes only once the CAR has ended and the walk has
+   * checked every block. The stream errors when the download fails, and
+   * `open` must then remove anything it wrote. Rejecting cancels the
+   * download.
    */
-  open(envelope: ReadableStream<Uint8Array>): Promise<Decrypted>
+  open(envelope: ReadableStream<Uint8Array>): Promise<StagedDecryption>
 }
 
 /** Result of {@link downloadDag}. */
@@ -206,7 +219,7 @@ class DecryptionClosed extends Error {
  */
 function decryptOut(decrypt: DecryptRoot): {
   out: Out
-  decrypting: Promise<Decrypted>
+  decrypting: Promise<StagedDecryption>
 } {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
   const writer = writable.getWriter()
@@ -485,6 +498,15 @@ export async function downloadDag(
   let existing = await stat(output).catch(() => undefined)
   // `output` takes the download only when it is not decrypted: with
   // `decrypt`, it is checked once the walk knows.
+  const tmp = `${output}.filecoin-partial`
+  // The plain download's partial path, cleared only once the download is
+  // known to be plain: a decryption stages elsewhere.
+  let prepared = false
+  const prepare = async () => {
+    prepared = true
+    await rm(tmp, { recursive: true, force: true })
+    await mkdir(dirname(output), { recursive: true })
+  }
   const claim = async (kind: 'file' | 'folder') => {
     if (decrypt) existing = await stat(output).catch(() => undefined)
     if (
@@ -492,8 +514,12 @@ export async function downloadDag(
       !(kind === 'file' && options.overwrite && existing.isFile())
     )
       throw outputExists(options.output)
+    if (decrypt) await prepare()
   }
-  if (!decrypt) await claim('file')
+  if (!decrypt) {
+    await claim('file')
+    await prepare()
+  }
   const root = CID.parse(options.rootCid)
   // Aborted when the walk fails, so the provider stops sending: leaving the
   // block loop does not cancel the body under the CAR reader.
@@ -519,13 +545,6 @@ export async function downloadDag(
   // With `dups=y` every repeat arrives again, so there is nothing to keep.
   const reuse = !/dups=y/.test(type)
 
-  // An encrypted resource is never written as is, so `output` stays alone.
-  const plain = decrypt?.mode !== 'require'
-  const tmp = `${output}.filecoin-partial`
-  if (plain) {
-    await rm(tmp, { recursive: true, force: true })
-    await mkdir(dirname(output), { recursive: true })
-  }
   const walk = new DagWalk(root, tmp, reuse, {
     claim,
     decrypt,
@@ -544,9 +563,12 @@ export async function downloadDag(
     }
     await walk.end()
     if (walk.decrypting) {
-      return { ...(await walk.decrypting), url, encrypted: true }
+      // The CAR has ended and every block checked out: only now does the
+      // decrypted output move into place.
+      const staged = await walk.decrypting
+      return { ...(await staged.publish()), url, encrypted: true }
     }
-    if (!plain) throw new Error('The walk ended without decrypting.')
+    if (!prepared) throw new Error('The walk ended without decrypting.')
     if (existing) await rm(output, { force: true })
     await rename(tmp, output)
     return {
@@ -559,18 +581,22 @@ export async function downloadDag(
   } catch (error) {
     await walk.abort(error)
     stop.abort()
-    if (plain) await rm(tmp, { recursive: true, force: true })
-    // Wait for the decryption to remove what it wrote. When it failed
-    // first, the walk's error is only the download it stopped.
-    const failure = await walk.decrypting?.then(
-      () => undefined,
+    if (prepared) await rm(tmp, { recursive: true, force: true })
+    // Wait for the decryption to settle, and remove a staged output: the
+    // download failed after the decryption checked every byte it got. When
+    // the decryption failed first, the walk's error is only the download it
+    // stopped.
+    const settled = await walk.decrypting?.then(
+      (staged) => ({ staged }),
       (reason: unknown) => ({ reason })
     )
+    if (settled && 'staged' in settled) await settled.staged.discard()
     if (
-      failure &&
+      settled &&
+      'reason' in settled &&
       (walk.decryptFailedFirst || error instanceof DecryptionClosed)
     ) {
-      throw failure.reason
+      throw settled.reason
     }
     throw error
   }
@@ -599,7 +625,7 @@ class DagWalk {
   /** Bytes of the files written so far, copies of repeats included. */
   bytes = 0
   /** The decryption of the root, once the root is an envelope. */
-  decrypting: Promise<Decrypted> | undefined
+  decrypting: Promise<StagedDecryption> | undefined
   /** Whether the decryption failed before the walk did. */
   decryptFailedFirst = false
   readonly #target: string
@@ -911,13 +937,14 @@ class DagWalk {
 
   /** Close a finished file and check its size. */
   async #close(sink: Sink): Promise<void> {
-    this.#open.delete(sink)
-    await sink.out.close()
+    // Checked before the close, which ends a decryption's stream.
     if (sink.written !== sink.expected) {
       throw invalid(
         `${sink.path} has ${sink.written} bytes, but its UnixFS size is ${sink.expected}.`
       )
     }
+    this.#open.delete(sink)
+    await sink.out.close()
     this.bytes += sink.written
     if (
       this.#reuse &&

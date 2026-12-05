@@ -1,10 +1,12 @@
 import {
   type FileHandle,
   mkdir,
+  mkdtemp,
   open,
   rename,
   rm,
   stat,
+  statfs,
 } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import type { UnpackSink, UnpackTree } from '@filecoin-project/encryption/car'
@@ -20,16 +22,16 @@ import {
 } from '@filecoin-project/encryption/errors'
 import { CliError } from 'clipact'
 import { type GetGrants, grantRefused, grantRequired } from '../auth/grants.ts'
-import { ErrorCodes } from '../errors.ts'
+import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
-import type { Decrypted } from './dag.ts'
+import type { StagedDecryption } from './dag.ts'
 import { outputExists } from './get.ts'
 
 /**
  * Decryption for `filecoin get`: the outer DAG's walk streams the bytes of
  * `encrypted.fee` here, and the encryption package decrypts them and unpacks
- * the inner CAR into `<output>.filecoin-partial`, which is renamed into place
- * only once every check has passed.
+ * the inner CAR into a staging directory of this run, which is renamed into
+ * place only once every check, the download's included, has passed.
  *
  * @see ../../../../docs/filecoin/encryption.md#how-get-decrypts
  * @module
@@ -53,12 +55,15 @@ export type DecryptToOptions = {
 }
 
 /**
- * Decrypt an envelope into its output: a file, or a folder with its tree.
- * Nothing reaches the output path until FEE has checked the last chunk and
- * the inner CAR has delivered every block its nodes name. On any failure the
- * partial output is removed.
+ * Decrypt an envelope into a staged output: a file, or a folder with its
+ * tree. It resolves once FEE has checked the last chunk and the inner CAR
+ * has delivered every block its nodes name; the caller publishes the output
+ * once the download has ended cleanly too. On any failure the staged output
+ * is removed.
  */
-export async function decryptTo(options: DecryptToOptions): Promise<Decrypted> {
+export async function decryptTo(
+  options: DecryptToOptions
+): Promise<StagedDecryption> {
   const { signal } = options
   // The resolver's own error, before the encryption package flattens it
   // into a DecryptError with the same code.
@@ -78,12 +83,15 @@ export async function decryptTo(options: DecryptToOptions): Promise<Decrypted> {
       signal,
       windows: process.platform === 'win32',
     })
-    const output = await sink.publish()
+    await sink.finish()
     return {
-      kind: result.kind === 'directory' ? 'folder' : 'file',
-      output,
-      size: result.bytes,
-      files: result.files,
+      publish: async () => ({
+        kind: result.kind === 'directory' ? 'folder' : 'file',
+        output: await sink.publish(),
+        size: result.bytes,
+        files: result.files,
+      }),
+      discard: () => sink.discard(),
     }
   } catch (error) {
     await sink.discard()
@@ -93,17 +101,21 @@ export async function decryptTo(options: DecryptToOptions): Promise<Decrypted> {
 }
 
 /**
- * An {@link UnpackSink} over the file system: the tree goes into
- * `<output>.filecoin-partial`, created whole in `begin`, and {@link publish}
- * renames it into place.
+ * An {@link UnpackSink} over the file system. `begin` checks the output and
+ * the free space, then creates the tree, empty, in a new staging directory
+ * beside the output, which only this run uses. Plaintext stays owner-only:
+ * directories get mode 0700 and files 0600, and the rename keeps them.
+ * {@link publish} renames the tree into place.
  */
 class PartialOutput implements UnpackSink {
   readonly #given: string | undefined
   readonly #overwrite: boolean
   #tree: UnpackTree | undefined
   #output = ''
-  #tmp = ''
-  #replace = false
+  /** The staging directory, from `mkdtemp`. */
+  #staging = ''
+  /** The tree inside it. */
+  #root = ''
   /** The file the last write went to, kept open for the next one. */
   #open: { path: string; handle: FileHandle } | undefined
 
@@ -112,30 +124,46 @@ class PartialOutput implements UnpackSink {
     this.#overwrite = overwrite
   }
 
-  /** Check the output, then create the tree, empty, under the partial path. */
+  /** Check the output and the free space, then create the tree, empty. */
   async begin(tree: UnpackTree): Promise<void> {
     const output = resolve(this.#given ?? tree.name)
-    const existing = await stat(output).catch(() => undefined)
-    if (existing) {
-      if (!(tree.kind === 'file' && this.#overwrite && existing.isFile())) {
-        throw outputExists(this.#given ?? output)
-      }
-      this.#replace = true
-    }
+    await this.#claim(output, tree.kind)
     this.#tree = tree
     this.#output = output
-    this.#tmp = `${output}.filecoin-partial`
-    await rm(this.#tmp, { recursive: true, force: true })
     await mkdir(dirname(output), { recursive: true })
+    const disk = await statfs(dirname(output))
+    const free = Number(disk.bavail) * Number(disk.bsize)
+    if (free < tree.bytes) {
+      throw invalidInput(
+        `Not enough free disk space for the decrypted upload: it needs ${tree.bytes} bytes, and ${free} are free. Free some space, or pass --output on another disk.`,
+        'output'
+      )
+    }
+    // Beside the output, so the rename stays on one file system.
+    this.#staging = await mkdtemp(join(dirname(output), '.filecoin-partial-'))
+    this.#root = join(this.#staging, 'entry')
     if (tree.kind === 'directory') {
-      await mkdir(this.#tmp)
+      await mkdir(this.#root, { mode: 0o700 })
       for (const dir of tree.dirs) {
-        await mkdir(this.#path(dir), { recursive: true })
+        await mkdir(this.#path(dir), { recursive: true, mode: 0o700 })
       }
     }
     for (const file of tree.files) {
-      await (await open(this.#path(file.path), 'wx')).close()
+      await (await open(this.#path(file.path), 'wx', 0o600)).close()
     }
+  }
+
+  /**
+   * Whether `output` can take a tree of `kind`: free, or an existing file a
+   * file replaces with `--force`. Returns whether it replaces one.
+   */
+  async #claim(output: string, kind: UnpackTree['kind']): Promise<boolean> {
+    const existing = await stat(output).catch(() => undefined)
+    if (!existing) return false
+    if (!(kind === 'file' && this.#overwrite && existing.isFile())) {
+      throw outputExists(this.#given ?? output)
+    }
+    return true
   }
 
   /** Write one checked leaf at its offset. */
@@ -158,18 +186,36 @@ class PartialOutput implements UnpackSink {
     }
   }
 
-  /** Rename the finished tree into place, and return where it went. */
-  async publish(): Promise<string> {
+  /** Close the last file written: the tree is complete. */
+  async finish(): Promise<void> {
     await this.#close()
-    if (this.#replace) await rm(this.#output, { force: true })
-    await rename(this.#tmp, this.#output)
-    return this.#output
   }
 
-  /** Remove the partial tree, if `begin` made one. */
+  /**
+   * Rename the finished tree into place, and return where it went. The
+   * output is checked again, since the download may have taken a while.
+   */
+  async publish(): Promise<string> {
+    try {
+      const kind = this.#tree?.kind ?? 'file'
+      if (await this.#claim(this.#output, kind)) {
+        await rm(this.#output, { force: true })
+      }
+      await rename(this.#root, this.#output)
+      await rm(this.#staging, { recursive: true, force: true })
+      return this.#output
+    } catch (error) {
+      await this.discard()
+      throw error
+    }
+  }
+
+  /** Remove the staging directory, if `begin` made one. */
   async discard(): Promise<void> {
     await this.#close().catch(() => undefined)
-    if (this.#tmp) await rm(this.#tmp, { recursive: true, force: true })
+    if (this.#staging) {
+      await rm(this.#staging, { recursive: true, force: true })
+    }
   }
 
   async #close(): Promise<void> {
@@ -179,15 +225,15 @@ class PartialOutput implements UnpackSink {
   }
 
   /**
-   * The partial path of a tree path: the entry itself, or a path inside it.
+   * The staged path of a tree path: the entry itself, or a path inside it.
    * The encryption package refuses unsafe names before `begin`; this checks
-   * again that no path leaves the partial tree.
+   * again that no path leaves the staged tree.
    */
   #path(path: string): string {
     const name = this.#tree?.name ?? ''
-    if (path === name) return this.#tmp
-    const inside = join(this.#tmp, path.slice(name.length + 1))
-    if (!path.startsWith(`${name}/`) || !inside.startsWith(this.#tmp + sep)) {
+    if (path === name) return this.#root
+    const inside = join(this.#root, path.slice(name.length + 1))
+    if (!path.startsWith(`${name}/`) || !inside.startsWith(this.#root + sep)) {
       throw new CliError({
         code: ErrorCodes.unsafePath,
         message: 'Refusing an entry outside the decrypted output.',

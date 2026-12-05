@@ -929,7 +929,7 @@ export type GetGrants = {
 /**
  * The session key and Grants that `get` decrypts with. Throws
  * `auth_required` without a session key, and `grant_required` when the
- * session holds no Grant, or only expired `FILECOIN_GRANT` Grants. Whether a
+ * session holds no Grant, or only expired ones. Whether a
  * Grant opens the upload is known only from the envelope's labels, when the
  * decryption asks for its key.
  */
@@ -975,6 +975,20 @@ export async function grantsForGet(app: App): Promise<GetGrants> {
       'no-grant',
       'This is an encrypted upload, and this session key holds no group key Grant to decrypt it with.',
       { source, command: 'get' }
+    )
+  }
+  // Saved Grants record their expiry, so expired ones fail before the
+  // download, as expired FILECOIN_GRANT Grants do.
+  const saved = app.config.get(`sessions.${app.network}`)?.grants ?? []
+  if (
+    held.source === 'config' &&
+    !saved.some((grant) => Date.parse(grant.expiresAt) > Date.now())
+  ) {
+    throw grantRequired(
+      app.network,
+      'expired',
+      "This session key's group key Grants have expired.",
+      { command: 'get' }
     )
   }
   return {

@@ -9,11 +9,13 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -28,6 +30,8 @@ import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import { CID } from 'multiformats/cid'
+import * as Raw from 'multiformats/codecs/raw'
+import { sha256 } from 'multiformats/hashes/sha2'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { cli } from '../src/cli.ts'
@@ -39,8 +43,8 @@ import {
   planEncrypted,
   stageEncrypted,
 } from '../src/storage/encrypt.ts'
-import { carStream, dfsBlocks } from './dfs-car.ts'
-import { packFile } from './helpers.ts'
+import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
+import { openConfig, POSIX_ONLY, packFile } from './helpers.ts'
 import { OWNER, OWNER_KEY } from './registry.ts'
 
 const API = 'http://api.test'
@@ -350,6 +354,81 @@ describe('get decrypts', () => {
   })
 })
 
+describe('get stages decrypted output', () => {
+  test('beside the output, and leaves a sibling .filecoin-partial alone', async () => {
+    server.use(...provider([memo]))
+    const sibling = join(cwd, 'memo.txt.filecoin-partial')
+    await writeFile(sibling, 'not ours')
+    const result = await run(['get', memo.rootCid], envWith(grant))
+    assert.ok(result.data, JSON.stringify(result))
+    assert.equal(await readFile(sibling, 'utf8'), 'not ours')
+    assert.deepEqual(await entries(cwd), [
+      'memo.txt',
+      'memo.txt.filecoin-partial',
+    ])
+  })
+
+  test('owner-only: files 0600 and folders 0700', POSIX_ONLY, async () => {
+    server.use(...provider([plans]))
+    const result = await run(['get', 'res_plans'], envWith(grant))
+    assert.ok(result.data, JSON.stringify(result))
+    const mode = async (path: string) =>
+      (await stat(join(cwd, 'secret-plans', path))).mode & 0o777
+    assert.equal(await mode(''), 0o700)
+    assert.equal(await mode('nested'), 0o700)
+    assert.equal(await mode('alpha.txt'), 0o600)
+    assert.equal(await mode('nested/beta.bin'), 0o600)
+  })
+
+  test('until the download ends cleanly: a failure after the envelope publishes nothing', async () => {
+    const bytes = randomBytes(64)
+    const extra: Block = {
+      cid: CID.create(1, Raw.code, await sha256.digest(bytes)),
+      bytes,
+    }
+    // The whole envelope, then a block the DAG doesn't have.
+    async function* blocks() {
+      yield* dfsBlocks(memo.car)
+      yield extra
+    }
+    server.use(
+      http.get(`${SP}/ipfs/:cid`, async () => {
+        const chunks: Uint8Array[] = []
+        for await (const chunk of carStream(
+          CID.parse(memo.rootCid),
+          blocks()
+        )) {
+          chunks.push(chunk)
+        }
+        return new HttpResponse(new Blob(chunks as BlobPart[]), {
+          headers: { 'content-type': DFS_CAR_ACCEPT },
+        })
+      }),
+      ...provider([memo])
+    )
+    await writeFile(join(cwd, 'memo.txt'), 'old')
+    await chmod(join(cwd, 'memo.txt'), 0o600)
+    const result = await run(['get', memo.rootCid, '--force'], envWith(grant))
+    const error = result.error as { code: string }
+    assert.equal(error.code, 'verification_failed', JSON.stringify(result))
+    assert.equal(await readFile(join(cwd, 'memo.txt'), 'utf8'), 'old')
+    assert.deepEqual(await entries(cwd), ['memo.txt'])
+  })
+
+  test('a failed decryption leaves a sibling .filecoin-partial alone', async () => {
+    const fake = await outer(randomBytes(1000), 'fake-sibling')
+    saveEncrypted('res_fake_sibling', 'file', fake)
+    server.use(...provider([fake]))
+    await writeFile(join(cwd, 'x.filecoin-partial'), 'not ours')
+    const result = await run(
+      ['get', 'res_fake_sibling', '--output', join(cwd, 'x')],
+      envWith(grant)
+    )
+    assert.equal((result.error as { code: string }).code, 'decrypt_failed')
+    assert.deepEqual(await entries(cwd), ['x.filecoin-partial'])
+  })
+})
+
 describe('get refuses to decrypt', () => {
   test('a modified envelope, early or late, and leaves nothing behind', async () => {
     const stored = await readFile(join(work, 'outer', 'plans', 'encrypted.fee'))
@@ -404,6 +483,47 @@ describe('get refuses to decrypt', () => {
     const next = result.next as { by: string; description: string }[]
     assert.equal(next[0]?.by, 'user')
     assert.match(next[0]?.description ?? '', /FILECOIN_GRANT/)
+  })
+
+  test('with only expired saved Grants, before downloading', async () => {
+    const seen: string[] = []
+    server.use(...provider([plans], seen))
+    const expired = await makeGrant({ expires: NOW - 60 })
+    const config = openConfig(join(work, 'filecoin'))
+    config.set('sessions.calibration', {
+      privateKey: SESSION_KEY,
+      address: privateKeyToAccount(SESSION_KEY).address,
+      rootAddress: OWNER,
+      scopes: [],
+      fromBlock: '0',
+      groupKeyId: GROUP_KEY,
+      grants: [
+        {
+          text: expired,
+          node: 'groupKey',
+          expiresAt: new Date((NOW - 60) * 1000).toISOString(),
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    })
+    try {
+      const { FILECOIN_SESSION_KEY, FILECOIN_ROOT_ADDRESS, ...env } = envWith()
+      const result = await run(['get', 'res_plans'], env)
+      const error = result.error as {
+        code: string
+        details: { reason: string }
+      }
+      assert.equal(error.code, 'grant_required', JSON.stringify(result))
+      assert.equal(error.details.reason, 'expired')
+      assert.deepEqual(seen, [])
+      const next = result.next as { command?: string }[]
+      assert.equal(
+        next[0]?.command,
+        'filecoin login --network calibration --encrypt'
+      )
+    } finally {
+      config.delete('sessions.calibration')
+    }
   })
 
   test('with only an expired Grant', async () => {
