@@ -109,7 +109,7 @@ describe('GET /get/{cid}', () => {
     const { request, fake } = testApp(() => [providerRow])
     const res = await request(`/get/${cid}`)
     expect(res.status).toBe(302)
-    expect(res.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+    expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
     expect(res.headers.get('x-cache')).toBe('miss')
     expect(res.headers.get('cache-control')).toBe(
       PROVIDER_REDIRECT_CACHE_CONTROL
@@ -120,7 +120,7 @@ describe('GET /get/{cid}', () => {
     expect(fake.closed).toBe(1)
 
     const again = await request(`/get/${cid}`)
-    expect(again.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+    expect(again.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
     expect(again.headers.get('x-cache')).toBe('hit')
     expect(fake.queries).toHaveLength(1)
   })
@@ -138,7 +138,7 @@ describe('GET /get/{cid}', () => {
     const cid = await uniquePieceCid()
     const { request } = testApp(() => [providerRow])
     const res = await request(`/get/${cid}?browser=true`)
-    expect(res.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+    expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
   })
 
   it('opens PieceCIDs with an IPFS root in inbrowser.link with browser=true', async () => {
@@ -163,7 +163,7 @@ describe('GET /get/{cid}', () => {
     )
     expect(cached.headers.get('x-cache')).toBe('hit')
     const raw = await request(`/get/${cid}`)
-    expect(raw.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+    expect(raw.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
     expect(fake.queries).toHaveLength(1)
   })
 
@@ -175,7 +175,7 @@ describe('GET /get/{cid}', () => {
         { ...providerRow, ipfs_root_cid: root },
       ])
       const res = await request(`/get/${cid}?browser=true`)
-      expect(res.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+      expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
     }
   )
 
@@ -228,7 +228,7 @@ describe('GET /get/{cid}', () => {
     ])
     const res = await request(`/get/${cid}`)
     expect(res.headers.get('location')).toBe(
-      `https://sp.example/curio/piece/${cid}`
+      `https://sp.example/curio/public/${cid}`
     )
   })
 
@@ -261,7 +261,7 @@ describe('GET /get/{cid}', () => {
       )
       expect(res.status).toBe(302)
       expect(res.headers.get('location')).toBe(
-        `${HINT_URL}/piece/${cid}?filename=a.bin`
+        `${HINT_URL}/public/${cid}?filename=a.bin`
       )
       expect(res.headers.get('x-source')).toBe('hint')
       expect(res.headers.get('cache-control')).toBe(
@@ -281,7 +281,7 @@ describe('GET /get/{cid}', () => {
       const ipni = fakeIpni()
       const { request, fake } = testApp(() => [providerRow], {}, ipni)
       const res = await request(`/get/${cid}?provider=9`)
-      expect(res.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+      expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
       expect(res.headers.get('x-source')).toBe('index')
       expect(fake.queries).toHaveLength(1)
       expect(ipni.calls).toHaveLength(0)
@@ -418,6 +418,30 @@ describe('GET /get/{cid}', () => {
       )
     })
 
+    it('keeps /piece for IPNI PieceCID answers that match a registry host', async () => {
+      const cid = await uniquePieceCid()
+      const ipni = fakeIpni([
+        peer(
+          'p1',
+          ['/dns/calib2.ezpdpz.net/tcp/443/https'],
+          ['transport-filecoin-piece-http']
+        ),
+      ])
+      const { request } = testApp(
+        (text) =>
+          isProviderList(text)
+            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+            : [],
+        {},
+        ipni
+      )
+      const res = await request(`/get/${cid}`)
+      expect(res.headers.get('location')).toBe(
+        `https://calib2.ezpdpz.net/curio/piece/${cid}`
+      )
+      expect(res.headers.get('x-source')).toBe('ipni')
+    })
+
     it(`reads at most ${IPNI_MAX_PROVIDERS} records`, async () => {
       const cid = uniqueIpfsCid()
       const ipni = fakeIpni([
@@ -446,7 +470,7 @@ describe('GET /get/{cid}', () => {
         )
       const { request, fake } = testApp(slowDb, {}, ipni)
       const res = await request(`/get/${cid}`)
-      expect(res.headers.get('location')).toBe(`${SERVICE_URL}/piece/${cid}`)
+      expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
       expect(res.headers.get('x-source')).toBe('index')
       expect(ipni.calls[0]?.signal?.aborted).toBe(true)
       expect(fake.queries).toHaveLength(1)

@@ -23,7 +23,7 @@
     "hono": "4.13.19",
     "multiformats": "14.0.5",
     "postgres": "4.1.1",
-    "viem": "2.57.20",
+    "viem": "2.58.8",
     "zod": "catalog:"
   },
   "devDependencies": {
