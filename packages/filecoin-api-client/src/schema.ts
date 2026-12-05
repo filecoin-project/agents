@@ -243,7 +243,7 @@ export interface paths {
         };
         /**
          * Redirect to where content can be retrieved
-         * @description Redirects a PieceCID to `/piece/{cid}` on a storage provider serving it, or with `browser=true` to inbrowser.link when the piece has `ipfsRootCID` metadata in an IPFS-indexed data set. Redirects any other CID to `/ipfs/{cid}` on a provider with a piece whose `ipfsRootCID` metadata matches, or to inbrowser.link with `browser=true`. When the indexer has no copy, `provider` names the provider to redirect to instead. Without a usable hint, the route looks the CID up in IPNI (cid.contact) and redirects to a provider that serves it over https, including providers outside Filecoin Warm Storage. Other query parameters are forwarded.
+         * @description Redirects a PieceCID to `/public/{cid}` on a storage provider serving it, or to `/piece/{cid}` when found through IPNI. With `browser=true`, a PieceCID with `ipfsRootCID` metadata in an IPFS-indexed data set redirects to inbrowser.link. Redirects any other CID to `/ipfs/{cid}` on a provider with a piece whose `ipfsRootCID` metadata matches, or to inbrowser.link with `browser=true`. When the indexer has no copy, `provider` names the provider to redirect to instead. Without a usable hint, the route looks the CID up in IPNI (cid.contact) and redirects to a provider that serves it over https, including providers outside Filecoin Warm Storage. Other query parameters are forwarded.
          */
         get: operations["retrieve"];
         put?: never;
