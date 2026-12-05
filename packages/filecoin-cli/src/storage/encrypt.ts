@@ -1,0 +1,309 @@
+import { createReadStream } from 'node:fs'
+import { lstat, mkdir, open, rm, statfs } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
+import {
+  type InnerCarInput,
+  type InnerCarPlan,
+  type InputSource,
+  planInnerCar,
+} from '@filecoin-project/encryption/car'
+import {
+  ENCRYPTED_FILE_NAME,
+  type SessionCredentials as EncryptionSession,
+  encryptPlan,
+  wrapOverhead,
+} from '@filecoin-project/encryption/envelope'
+import {
+  EncryptionError,
+  GrantError,
+  InputError,
+} from '@filecoin-project/encryption/errors'
+import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
+import { CliError } from 'clipact'
+import { grantRefused, grantRequired } from '../auth/grants.ts'
+import { ErrorCodes, invalidInput } from '../errors.ts'
+import type { Network } from '../network.ts'
+import { listEntries } from './pack.ts'
+
+/**
+ * `put --encrypt`: walk the input with the same rules as a plain put, plan
+ * the inner CAR with `planInnerCar`, and stage `encrypted.fee` with
+ * `encryptPlan`. No error, progress event, or saved record names anything
+ * inside the input: entries are counted, and the encryption package names
+ * them by position only.
+ *
+ * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
+ * @module
+ */
+
+/**
+ * The largest encrypted upload, in bytes, as filecoin-pin caps it: the
+ * outer CAR of `encrypted.fee`, budgeted with `wrapOverhead`. `put --encrypt`
+ * stages the whole envelope on disk.
+ */
+export const MAX_ENCRYPTED_BYTES = 1024 * 1024 * 1024
+
+/** A file or folder checked for `put --encrypt`. */
+export type EncryptedSource = {
+  /** Absolute path of the input. Kept in memory only, never saved. */
+  root: string
+  kind: 'file' | 'folder'
+  /** What `planInnerCar` packs, under the input's own name. */
+  input: InnerCarInput
+  /** Files in the input; 1 for a file. */
+  files: number
+}
+
+/**
+ * Check the input of `put --encrypt`. The wrapper's one entry is named
+ * `basename(resolve(path))`, so `.` and `..` work, and `--name` never
+ * reaches the ciphertext. A folder is walked with `listEntries`, as a plain
+ * put walks it, but its errors count entries instead of naming them.
+ */
+export async function inspectEncrypted(
+  path: string,
+  options: { includeHidden?: boolean | undefined } = {}
+): Promise<EncryptedSource> {
+  const root = resolve(path)
+  const stats = await lstat(root).catch(() => undefined)
+  if (stats?.isSymbolicLink()) {
+    throw invalidInput(
+      "Can't encrypt: the input is a symlink; pass the path it points to.",
+      'path'
+    )
+  }
+  if (!stats || !(stats.isFile() || stats.isDirectory())) {
+    throw invalidInput(
+      "Can't encrypt: the input is not a file or folder.",
+      'path'
+    )
+  }
+  const name = basename(root)
+  const what = stats.isDirectory() ? 'folder' : 'file'
+  if (name.includes('\\')) {
+    throw invalidInput(
+      `Can't encrypt: the ${what} name you passed contains "\\"; rename it.`,
+      'path'
+    )
+  }
+  if (name === '') {
+    throw invalidInput(
+      "Can't encrypt the root folder: pass a folder inside it.",
+      'path'
+    )
+  }
+  if (stats.isFile()) {
+    return {
+      root,
+      kind: 'file',
+      input: { type: 'file', name, size: stats.size },
+      files: 1,
+    }
+  }
+  const { files, directories } = await listEntries(root, {
+    includeHidden: options.includeHidden,
+    hideNames: true,
+  })
+  return {
+    root,
+    kind: 'folder',
+    input: {
+      type: 'directory',
+      name,
+      entries: [
+        ...directories.map((dir) => ({
+          type: 'directory' as const,
+          path: dir,
+        })),
+        ...files.map((file) => ({
+          type: 'file' as const,
+          path: file.path,
+          size: file.size,
+        })),
+      ],
+    },
+    files: files.length,
+  }
+}
+
+/**
+ * Read an input's bytes for `planInnerCar` and `emitInnerCar`. Paths are
+ * the walk's, relative to the folder, or `''` for a single file.
+ */
+function sourceOf(source: EncryptedSource): InputSource {
+  const at = (path: string): string =>
+    source.kind === 'file' ? source.root : join(source.root, ...path.split('/'))
+  return {
+    stream: (path, { signal }) => createReadStream(at(path), { signal }),
+    async read(path, offset, length) {
+      const handle = await open(at(path), 'r')
+      try {
+        const buffer = new Uint8Array(length)
+        const { bytesRead } = await handle.read(buffer, 0, length, offset)
+        return buffer.subarray(0, bytesRead)
+      } finally {
+        await handle.close()
+      }
+    },
+  }
+}
+
+/**
+ * A `source_changed` error for an input that changed while it was read. No
+ * operation is saved yet, so the step runs the put again.
+ */
+function changedInput(message: string): CliError {
+  return new CliError({
+    code: ErrorCodes.sourceChanged,
+    message,
+    next: [
+      {
+        by: 'agent',
+        description:
+          'Run the same filecoin put --encrypt again once the input stops changing',
+      },
+    ],
+  })
+}
+
+/**
+ * An error from planning, encrypting, or staging, as one that names nothing
+ * inside the input. The encryption package's own messages name entries by
+ * position only. Any other error, such as a file that went away, becomes its
+ * code, because Node.js puts the path in the message.
+ */
+function encryptionFailure(error: unknown, network: Network): unknown {
+  if (error instanceof CliError) return error
+  if (error instanceof GrantError) {
+    if (
+      error.code === 'no-grant-for-group' ||
+      error.code === 'ambiguous-group' ||
+      error.code === 'no-grant' ||
+      error.code === 'expired'
+    ) {
+      return grantRequired(network, error.code, error.message)
+    }
+    return grantRefused(error, network)
+  }
+  if (error instanceof InputError) {
+    if (error.code === 'changed') return changedInput(`${error.message}.`)
+    return invalidInput(`Can't encrypt: ${error.message}.`, 'path')
+  }
+  if (error instanceof EncryptionError) {
+    return invalidInput(`Can't encrypt: ${error.message}.`)
+  }
+  if (error instanceof Error && error.name === 'AbortError') return error
+  const code =
+    error instanceof Error && 'code' in error ? String(error.code) : 'unknown'
+  return changedInput(
+    `Can't encrypt: the input can't be read (${code}). Names are hidden for encrypted uploads.`
+  )
+}
+
+/**
+ * Pass 1: plan the inner CAR. Input whose encrypted upload could pass
+ * {@link MAX_ENCRYPTED_BYTES} is refused before any hashing when the files
+ * alone pass it, and otherwise once the plan is measured.
+ */
+export async function planEncrypted(
+  source: EncryptedSource,
+  group: string | undefined,
+  network: Network
+): Promise<InnerCarPlan> {
+  try {
+    return await planInnerCar(source.input, sourceOf(source), {
+      maxBytes: MAX_ENCRYPTED_BYTES,
+      overhead: (carBytes) => wrapOverhead(carBytes, group),
+    })
+  } catch (error) {
+    throw encryptionFailure(error, network)
+  }
+}
+
+/**
+ * The most bytes the staged `encrypted.fee` and its outer CAR take for a
+ * plan: the inner CAR and `wrapOverhead`.
+ */
+export function encryptedSize(
+  plan: InnerCarPlan,
+  group: string | undefined
+): number {
+  return plan.contentLength + wrapOverhead(plan.contentLength, group)
+}
+
+/** Options for {@link stageEncrypted}. */
+export type StageOptions = {
+  source: EncryptedSource
+  plan: InnerCarPlan
+  /** The operation's staging directory, created here with mode 0700. */
+  dir: string
+  /** The session key and its Grants. */
+  credentials: EncryptionSession
+  /** The payer's data sets, which the Grant's group key must agree with. */
+  dataSets: readonly DataSetInfo[]
+  /** The group to write under; undefined for the Grant's own. */
+  group: string | undefined
+  network: Network
+  signal?: AbortSignal | undefined
+}
+
+/** A staged `encrypted.fee`. */
+export type StagedEnvelope = {
+  /** Path of `encrypted.fee`, mode 0600. */
+  path: string
+  /** The group the envelope is written under (`foc/group`). */
+  group: string | undefined
+  /** `foc/enc`, `foc/gkid`, and `foc/kc` for both copies' data sets. */
+  dataSetMetadata: Record<string, string>
+}
+
+/**
+ * Pass 2: encrypt the planned inner CAR under a fresh piece key and write
+ * `encrypted.fee` to `dir`, after checking with `statfs` that the disk has
+ * room for it. Encryption draws a fresh salt each time, so the staged file
+ * is what a resume uploads. On any failure the directory is removed.
+ *
+ * @see https://nodejs.org/api/fs.html#fspromisesstatfspath-options
+ */
+export async function stageEncrypted(
+  options: StageOptions
+): Promise<StagedEnvelope> {
+  const { dir, plan, group, network, signal } = options
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  try {
+    const needed = encryptedSize(plan, group)
+    const disk = await statfs(dir)
+    const free = Number(disk.bavail) * Number(disk.bsize)
+    if (free < needed) {
+      throw invalidInput(
+        `Not enough free disk space to stage the encrypted upload: it needs up to ${needed} bytes, and ${free} are free. Free some space and run put again.`,
+        'path'
+      )
+    }
+    const path = join(dir, ENCRYPTED_FILE_NAME)
+    const encryption = await encryptPlan(plan, sourceOf(options.source), {
+      credentials: { session: options.credentials },
+      dataSets: options.dataSets,
+      group,
+    })
+    // `wx`: a staging directory is new, so an existing file is not ours.
+    const handle = await open(path, 'wx', 0o600)
+    try {
+      for await (const chunk of encryption.envelope) {
+        signal?.throwIfAborted()
+        await handle.write(chunk)
+      }
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    return {
+      path,
+      group: encryption.labels['foc/group'],
+      dataSetMetadata: encryption.dataSetMetadata,
+    }
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    throw encryptionFailure(error, network)
+  }
+}

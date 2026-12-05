@@ -1,3 +1,4 @@
+import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
 import type { Commit } from '@filoz/synapse-core/sp'
 import type { MetadataObject } from '@filoz/synapse-core/utils'
 import type { Address, Hex } from 'viem'
@@ -53,6 +54,12 @@ export interface StorageBackend extends SecondaryCopyBackend {
     metadata: MetadataObject
     providerId?: bigint | undefined
   }): Promise<Placement>
+  /**
+   * The payer's data sets with their metadata, for the encryption package's
+   * check that a Grant's group key agrees with the chain. A data set that is
+   * not live, or whose PDP service ended, is marked `isLive: false`.
+   */
+  listDataSets(): Promise<DataSetInfo[]>
   /**
    * Price an upload of `size` bytes to each placement together and check
    * the payer's readiness for all of them.

@@ -30,6 +30,11 @@ export type WalkOptions = {
    * `.DS_Store`. The name of the walked folder never turns this on.
    */
   includeHidden?: boolean | undefined
+  /**
+   * Name no entry in an error: report rejected entries by kind and count,
+   * and a file system error by its code, as an encrypted put must.
+   */
+  hideNames?: boolean | undefined
 }
 
 /** Why an entry cannot be packed, worded to follow its path. */
@@ -82,6 +87,63 @@ function unsupportedEntries(entries: UnsupportedEntry[]): CliError {
   })
 }
 
+/** How an encrypted put names each kind of rejected entry, and the fix. */
+const HIDDEN = {
+  symlink: [
+    'symlink',
+    'symlinks',
+    'replace each with the file or folder it points to',
+  ],
+  fifo: ['FIFO', 'FIFOs', 'remove it or move it out of the folder'],
+  socket: ['socket', 'sockets', 'remove it or move it out of the folder'],
+  device: ['device', 'devices', 'remove it or move it out of the folder'],
+  backslash: ['name containing "\\"', 'names containing "\\"', 'rename it'],
+} as const satisfies Record<UnsupportedEntry['kind'], readonly string[]>
+
+/**
+ * {@link unsupportedEntries} for an encrypted put: the entries by kind and
+ * count, never by name. A plain `--dry-run` lists them by name.
+ *
+ * @see https://github.com/filecoin-project/agents/issues/169
+ */
+function hiddenEntries(entries: UnsupportedEntry[]): CliError {
+  const counts = new Map<UnsupportedEntry['kind'], number>()
+  for (const { kind } of entries) counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  const kinds = (Object.keys(HIDDEN) as UnsupportedEntry['kind'][]).filter(
+    (kind) => counts.has(kind)
+  )
+  const problems = kinds.map((kind) => {
+    const count = counts.get(kind) ?? 0
+    const [one, many, fix] = HIDDEN[kind]
+    return `${count} ${count === 1 ? one : many} (${fix})`
+  })
+  const count = entries.length === 1 ? '1 entry' : `${entries.length} entries`
+  return new CliError({
+    code: 'invalid_input',
+    message: [
+      `Can't encrypt this folder. ${count} can't be uploaded:`,
+      ...problems.map((problem) => `  ${problem}`),
+      'Names are hidden for encrypted uploads. To list them, run:',
+      '  filecoin put <your folder> --dry-run    (without encryption)',
+      'Nothing was uploaded.',
+    ].join('\n'),
+    details: problems.map((message) => ({ path: 'path', message })),
+  })
+}
+
+/**
+ * A file system error of an encrypted put's walk, by its code only: Node.js
+ * puts the path in the message.
+ */
+function hiddenWalkError(error: unknown): CliError {
+  const code =
+    error instanceof Error && 'code' in error ? String(error.code) : 'unknown'
+  return invalidInput(
+    `Can't encrypt this folder: an entry can't be read (${code}). Names are hidden for encrypted uploads. Nothing was uploaded.`,
+    'path'
+  )
+}
+
 /**
  * List the files and directories to pack, sorted for a deterministic DAG.
  * Dot-named entries are skipped unless `options.includeHidden` is set.
@@ -89,7 +151,7 @@ function unsupportedEntries(entries: UnsupportedEntry[]): CliError {
  * outside the chosen directory. FIFOs, sockets, devices, and names with a
  * backslash are rejected too. The walk finishes before it fails, so the error
  * lists every rejected entry. A `root` whose own name ends in a backslash is
- * rejected before the walk.
+ * rejected before the walk. With `options.hideNames`, errors name no entry.
  */
 export async function listEntries(
   root: string,
@@ -132,6 +194,13 @@ export async function listEntries(
         files.push({ path: rel, size: stats.size })
       }
     }
+  }
+  if (options.hideNames) {
+    await walk(root).catch((error: unknown) => {
+      throw hiddenWalkError(error)
+    })
+    if (unsupported.length > 0) throw hiddenEntries(unsupported)
+    return { files, directories }
   }
   await walk(root)
   if (unsupported.length > 0) throw unsupportedEntries(unsupported)

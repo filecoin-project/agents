@@ -15,9 +15,10 @@ export type RetrievalUrls = {
   /**
    * Content a browser renders: `/get/<rootCid>?browser=true` redirects a
    * folder to inbrowser.link, and `/get/<pieceCid>?browser=true` redirects a
-   * file to a provider's `/piece/<pieceCid>`.
+   * file to a provider's `/piece/<pieceCid>`. Absent for an encrypted
+   * upload, which a browser would show only as ciphertext.
    */
-  browser: string
+  browser?: string
 }
 
 /** Network of a chain ID saved in local state. */
@@ -53,6 +54,7 @@ export function getUrl(
  * has a copy, so a `/piece` link works as soon as the provider has parked
  * the piece. `put` adds it only to the links it reports before the commit
  * confirms. A folder's browser URL leaves it out: filecoin-api never looks it up.
+ * An encrypted upload gets no browser URL: only a share link opens it.
  *
  * @see ../../../../docs/filecoin/retrieval.md
  */
@@ -62,16 +64,20 @@ export function retrievalUrls(options: {
   pieceCid: string
   rootCid?: string | undefined
   providerId?: string | undefined
+  /** An encrypted upload: no browser link. */
+  encrypted?: boolean | undefined
 }): RetrievalUrls {
   const network = networkOf(options.chainId)
+  const piece = getUrl(
+    options.apiUrl,
+    network,
+    options.pieceCid,
+    false,
+    options.providerId
+  )
+  if (options.encrypted) return { piece }
   return {
-    piece: getUrl(
-      options.apiUrl,
-      network,
-      options.pieceCid,
-      false,
-      options.providerId
-    ),
+    piece,
     browser: getUrl(
       options.apiUrl,
       network,
@@ -92,6 +98,7 @@ export function resourceUrls(
     chainId: resource.chainId,
     pieceCid: resource.pieceCid,
     rootCid: resource.rootCid,
+    encrypted: resource.encrypted,
   })
 }
 

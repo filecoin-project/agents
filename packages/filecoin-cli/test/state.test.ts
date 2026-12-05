@@ -53,7 +53,7 @@ test('migrations are idempotent', async () => {
   const row = db.prepare('PRAGMA user_version').get() as {
     user_version: number
   }
-  assert.equal(row.user_version, 4)
+  assert.equal(row.user_version, 5)
   db.close()
 })
 

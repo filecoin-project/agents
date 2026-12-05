@@ -14,6 +14,7 @@ export const ErrorCodes = {
   permissionDenied: 'permission_denied',
   sessionConflict: 'session_conflict',
   grantRefused: 'grant_refused',
+  grantRequired: 'grant_required',
   insufficientFunds: 'insufficient_funds',
   notFound: 'not_found',
   outputExists: 'output_exists',
@@ -96,6 +97,19 @@ export const errors = {
         ),
     }),
   },
+  [ErrorCodes.grantRequired]: {
+    description:
+      'put --encrypt found no Grant that writes to the group: the session holds none, they expired, none covers --group, or they cover several groups and --group is missing.',
+    details: z.strictObject({
+      reason: z
+        .enum(['no-grant', 'expired', 'no-grant-for-group', 'ambiguous-group'])
+        .describe('Why no Grant applies'),
+      groups: z
+        .array(z.string())
+        .optional()
+        .describe('Groups the held Grants cover, for ambiguous-group'),
+    }),
+  },
   [ErrorCodes.insufficientFunds]: {
     description: 'The payer cannot cover the upload.',
     details: z.strictObject({
@@ -136,7 +150,8 @@ export const errors = {
     details: z.strictObject(operation),
   },
   [ErrorCodes.stagingMissing]: {
-    description: 'A resumed put lost its staged CAR.',
+    description:
+      'A resumed encrypted put lost its staged encrypted.fee, or a put saved by filecoin 0.7.0 or earlier lost its staged CAR.',
     details: z.strictObject(operation),
   },
   [ErrorCodes.commitRejected]: {

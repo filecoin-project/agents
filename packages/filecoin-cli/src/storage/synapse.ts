@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs'
+import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
 import {
   DataSetNotFoundError,
   NoEndorsedProviderError,
@@ -100,6 +101,26 @@ export function createSynapseBackend(
           ? {}
           : { dataSetId, clientDataSetId }),
       }
+    },
+
+    async listDataSets() {
+      const dataSets: DataSetInfo[] = []
+      let cursor: bigint | undefined
+      do {
+        const page = await WarmStorage.getPdpDataSets(client, {
+          address: payer,
+          ...(cursor == null ? {} : { cursor }),
+        })
+        for (const dataSet of page.items) {
+          dataSets.push({
+            dataSetId: dataSet.dataSetId,
+            metadata: dataSet.metadata,
+            isLive: dataSet.live && dataSet.pdpEndEpoch === 0n,
+          })
+        }
+        cursor = page.nextCursor
+      } while (cursor != null)
+      return dataSets
     },
 
     async quote({ size, placements }) {

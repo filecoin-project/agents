@@ -39,7 +39,7 @@ For CI, set `FILECOIN_SESSION_KEY` and `FILECOIN_ROOT_ADDRESS` instead of runnin
 
 ### Get a Grant for encrypted uploads
 
-Encrypted uploads need a group key Grant from the wallet owner. `put --encrypt` doesn't exist yet ([#168](https://github.com/filecoin-project/agents/issues/168)), but `filecoin login` can already ask for the Grant and save it:
+Encrypted uploads (`put --encrypt`) need a group key Grant from the wallet owner. `filecoin login` asks for the Grant and saves it:
 
 ```sh
 filecoin login --encrypt
@@ -54,6 +54,22 @@ filecoin login --grant fgr1_…
 `--grant` confirms the saved key and checks that the Grant is for this key, its owner, this network, and the group key of any Grant already saved, and that it hasn't expired. A Grant that fails a check returns `grant_refused`. `filecoin` saves the Grant text next to the session key, one per group, and never the key it opens. For CI, set `FILECOIN_GRANT` to one or more comma-separated Grants. `filecoin status` lists the Grants under `session.encryption`.
 
 The production console doesn't issue these Grants yet. Until it does, set `FILECOIN_CONSOLE_URL` to the staging console.
+
+### Store an encrypted file or folder
+
+```sh
+filecoin put ./notes --encrypt               # writes with the Grant of the whole group key
+filecoin put ./notes --group team/notes      # writes under a group, implies --encrypt
+filecoin put ./notes --encrypt --dry-run     # upper bound of the size, and the cost; encrypts nothing
+```
+
+`put --encrypt` encrypts the file or folder on the machine, in the format filecoin-pin writes, then stores the encrypted file, `encrypted.fee`, like any other put. The content, the file and folder names, and the plaintext root CID stay private. The owner, the group key, the group, and the rough size are public, and anyone can fetch the ciphertext. Downloading and decrypting with `filecoin get` comes in a later release.
+
+- The session needs a Grant that covers the group. A Grant for the whole group key covers every group, and a group's Grant covers the groups beneath it. Without `--group`, `put` writes with the Grant of the whole group key, or under the one group the session's Grants cover. When no Grant applies, `put` fails at once with `grant_required` and a step for the user to run `filecoin login --encrypt`, or `--group <path>`. It never starts a login itself.
+- `--name` sets the public piece name, which is `encrypted.fee` by default. The real name stays inside the ciphertext.
+- An encrypted upload holds at most 1 GiB. `put` writes `encrypted.fee` to the state folder before it uploads, and checks that the disk has room first. `filecoin operations resume` uploads that same file again, so the PieceCID doesn't change.
+- The folder rules are the same as for a plain put, `--include-hidden` included. An error counts the entries that can't be stored by kind, such as `2 symlinks`, and never names them. Run `filecoin put <folder> --dry-run` without encryption to list them.
+- The result has no `urls.browser` and no `resource.url`, because a browser would show only ciphertext. `urls.piece` returns the stored bytes, and `resource.encrypted` is `true`.
 
 ## Check the account
 
@@ -179,6 +195,7 @@ Ctrl+C, SIGTERM, or SIGHUP stops the work at the next step. `filecoin` returns a
 | `auth_required`, `login_pending`, `session_expired`, `permission_denied`                                            | The agent runs `filecoin login`. The user approves the key, or first agrees to replace a key that still holds scopes                                      |
 | `session_conflict`                                                                                                  | `filecoin login --scopes` would replace a pending or valid key. Keep it with `filecoin login --check`, or replace it with `--fresh` after the user agrees |
 | `grant_refused`                                                                                                     | A Grant failed a check, named in `details.reason`. Copy it again, or ask for a new one with `filecoin login --encrypt`                                    |
+| `grant_required`                                                                                                    | `put --encrypt` has no Grant for the group, as `details.reason` says. The user runs `filecoin login --encrypt`, or the agent passes `--group`             |
 | `insufficient_funds`                                                                                                | The user must fund the account or approve Warm Storage at the console link                                                                                |
 | `not_found`                                                                                                         | No resource, operation, provider, or piece has that name                                                                                                  |
 | `output_exists`                                                                                                     | The `filecoin get` output path exists. Pass `--force` to overwrite it                                                                                     |

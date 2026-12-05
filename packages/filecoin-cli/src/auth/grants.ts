@@ -10,7 +10,10 @@ import {
   precheckGrant,
   splitGrants,
 } from '@filecoin-project/encryption/grant'
-import { checkGroup } from '@filecoin-project/encryption/group-key'
+import {
+  checkGroup,
+  encryptedDataSetMetadata,
+} from '@filecoin-project/encryption/group-key'
 import { CliError, type Next } from 'clipact'
 import { getAddress, type Hex } from 'viem'
 import type { App } from '../app.ts'
@@ -724,5 +727,162 @@ function unverified(text: string): Pick<GrantStatus, 'group' | 'expiresAt'> {
   return {
     ...(group == null ? {} : { group }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
+  }
+}
+
+/** Why `put --encrypt` has no Grant to write with. */
+export type GrantRequiredReason =
+  | 'no-grant'
+  | 'expired'
+  | 'no-grant-for-group'
+  | 'ambiguous-group'
+
+/** Options for {@link grantRequired}. */
+export type GrantRequiredOptions = {
+  /** The group `--group` named. */
+  group?: string | undefined
+  /** Where the Grants came from; `env` gets a step to set `FILECOIN_GRANT`. */
+  source?: 'env' | 'config' | undefined
+  /** The groups the held Grants cover, for `ambiguous-group`. */
+  groups?: readonly string[] | undefined
+}
+
+/**
+ * `grant_required`: no Grant the session holds writes where `put --encrypt`
+ * asked to. `put` never starts a login itself, so the step to get a Grant is
+ * the user's. Several groups and no `--group` get a step to name one.
+ */
+export function grantRequired(
+  network: Network,
+  reason: GrantRequiredReason,
+  message: string,
+  options: GrantRequiredOptions = {}
+): CliError {
+  const { group, groups } = options
+  const next: Next[] =
+    reason === 'ambiguous-group'
+      ? [
+          {
+            by: 'agent',
+            description: `Run the same filecoin put again with --group set to one of: ${(groups ?? []).join(', ')}`,
+          },
+        ]
+      : options.source === 'env'
+        ? [
+            {
+              by: 'user',
+              description: `Have the wallet owner issue a Grant for this session key${group == null ? '' : ` that covers group ${group}`} in the Filecoin Pay console, and set FILECOIN_GRANT to it`,
+            },
+          ]
+        : [
+            {
+              by: 'user',
+              command: encryptCommand(network, group),
+              description:
+                'Get a Grant from the wallet owner: the login prints a console link to approve, then asks for the Grant the console shows. Then run the same filecoin put again',
+            },
+          ]
+  return new CliError({
+    code: ErrorCodes.grantRequired,
+    message,
+    details: {
+      reason,
+      ...(reason === 'ambiguous-group' ? { groups: [...(groups ?? [])] } : {}),
+    },
+    next,
+  })
+}
+
+/** What an encrypted put writes with, from {@link grantForPut}. */
+export type PutGrant = {
+  /** The Grants, as the encryption package's credentials take them. */
+  held: HeldGrants
+  /** The group the upload is written under; undefined for the group key's root. */
+  group: string | undefined
+  /** `foc/enc`, `foc/gkid`, and `foc/kc` for the data sets of both copies. */
+  dataSetMetadata: Record<string, string>
+}
+
+/**
+ * Find the Grant `put --encrypt` writes with, before it reads any input, and
+ * fail fast with `grant_required` when there is none. A Grant covers `group`
+ * when it is for the whole group key, that group, or a group above it.
+ * Without `group`, the session must hold a Grant for the whole group key, or
+ * Grants for one group only, as the encryption package picks them. Grants
+ * that no longer open count as missing, as `expired` when one has expired.
+ * The Grants are opened again when the put encrypts.
+ */
+export async function grantForPut(
+  app: App,
+  credentials: SessionCredentials,
+  group: string | undefined
+): Promise<PutGrant> {
+  const held = await resolveGrants(app, credentials)
+  const options = { group, source: held?.source }
+  if (!held) {
+    throw grantRequired(
+      app.network,
+      'no-grant',
+      'This session key holds no group key Grant, which put --encrypt needs.',
+      options
+    )
+  }
+  const results = await Promise.all(
+    held.grants.map((text) =>
+      openEnvGrant(app, credentials, text, held.groupKeyId)
+    )
+  )
+  const opened = results.flatMap((result) =>
+    'info' in result ? [result.info] : []
+  )
+  if (opened.length === 0) {
+    const errors = results.flatMap((result) =>
+      'error' in result ? [result.error] : []
+    )
+    const [first] = errors
+    if (first && !errors.some((error) => error.code === 'expired')) {
+      throw grantRefused(first, app.network, {
+        group,
+        source: held.source === 'env' ? 'env' : 'login',
+      })
+    }
+    throw grantRequired(
+      app.network,
+      'expired',
+      "This session key's group key Grants have expired.",
+      options
+    )
+  }
+  let written: string | undefined = group
+  if (group == null) {
+    const groups = [...new Set(opened.map((info) => info.group))]
+    if (!groups.includes(undefined) && groups.length > 1) {
+      const named = groups.filter((g): g is string => g != null).sort()
+      throw grantRequired(
+        app.network,
+        'ambiguous-group',
+        `This session key holds Grants for several groups (${named.join(', ')}); pass --group to choose one.`,
+        { ...options, groups: named }
+      )
+    }
+    written = groups.includes(undefined) ? undefined : groups[0]
+  } else if (
+    !opened.some((info) => covers(nodeOf(info.group), nodeOf(group)))
+  ) {
+    throw grantRequired(
+      app.network,
+      'no-grant-for-group',
+      `None of this session key's Grants covers group ${group}.`,
+      options
+    )
+  }
+  const [info] = opened as [GrantInfo, ...GrantInfo[]]
+  return {
+    held,
+    group: written,
+    dataSetMetadata: encryptedDataSetMetadata(
+      { owner: info.owner, groupKeyId: info.groupKeyId },
+      info.commitment
+    ),
   }
 }

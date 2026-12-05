@@ -1,7 +1,11 @@
 import { createReadStream } from 'node:fs'
 import { lstat, rm, stat } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import {
+  ENCRYPTED_FILE_NAME,
+  type SessionCredentials as EncryptionSession,
+} from '@filecoin-project/encryption/envelope'
 import * as Piece from '@filoz/synapse-core/piece'
 import type { Commit } from '@filoz/synapse-core/sp'
 import { type MetadataObject, SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
@@ -14,6 +18,7 @@ import {
   operationError,
   sourceChanged,
 } from '../errors.ts'
+import type { Network } from '../network.ts'
 import { APPLICATION_SOURCE } from '../source.ts'
 import { transaction } from '../state/db.ts'
 import { createId } from '../state/ids.ts'
@@ -36,6 +41,12 @@ import {
   saveResource,
 } from '../state/resources.ts'
 import { type DfsCar, planDirectory, planFile } from './dfs-car.ts'
+import {
+  encryptedSize,
+  inspectEncrypted,
+  planEncrypted,
+  stageEncrypted,
+} from './encrypt.ts'
 import { listEntries } from './pack.ts'
 import {
   type CopyFailure,
@@ -73,6 +84,7 @@ const MAX_METADATA_VALUE = 96
  * the retrieval link as soon as it works, before the commit confirms.
  */
 export type JobPhase =
+  | 'encrypting'
   | 'packing'
   | 'hashing'
   | 'placing'
@@ -251,6 +263,79 @@ export async function startPut(
   return result
 }
 
+/** Options for {@link startEncryptedPut}. */
+export type StartEncryptedPutOptions = {
+  path: string
+  /** Public piece name; default `encrypted.fee`. */
+  name?: string | undefined
+  providerId?: bigint | undefined
+  includeHidden?: boolean | undefined
+  /** The group to write under; undefined for the Grant's own. */
+  group?: string | undefined
+  /** The session key and its Grants, for the encryption package. */
+  credentials: EncryptionSession
+  /** For `grant_required` and `grant_refused` steps. */
+  network: Network
+}
+
+/**
+ * Encrypt a file or folder and store it like a plain put. The input is
+ * walked, planned, encrypted, and staged as `encrypted.fee` before the
+ * operation is saved, so nothing paid runs until the staged file exists, and
+ * the saved operation never records where the input was. The rest is a put
+ * of the staged file, which a resume uploads as it is.
+ *
+ * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
+ */
+export async function startEncryptedPut(
+  ctx: JobContext,
+  options: StartEncryptedPutOptions
+): Promise<PutResult> {
+  const source = await inspectEncrypted(options.path, options)
+  ctx.progress?.({ phase: 'encrypting', message: 'Planning the encryption' })
+  const plan = await planEncrypted(source, options.group, options.network)
+  ctx.signal?.throwIfAborted()
+  const id = createId('op')
+  const dataSets = await ctx.backend.listDataSets()
+  ctx.progress?.({
+    phase: 'encrypting',
+    message: `Encrypting ${source.kind === 'folder' ? `${source.files} file(s)` : 'the file'}`,
+  })
+  const staged = await stageEncrypted({
+    source,
+    plan,
+    dir: ctx.stagingDir(id),
+    credentials: options.credentials,
+    dataSets,
+    group: options.group,
+    network: options.network,
+    signal: ctx.signal,
+  })
+  const op = createOperation(ctx.db, {
+    id,
+    action: 'put',
+    resourceRef: createId('res'),
+    chainId: ctx.chainId,
+    payer: ctx.payer,
+    input: {
+      name: options.name ?? ENCRYPTED_FILE_NAME,
+      kind: source.kind,
+      format: 'car',
+      encrypted: true,
+      ...(staged.group == null ? {} : { group: staged.group }),
+      dataSetMetadata: staged.dataSetMetadata,
+      providerId: options.providerId?.toString(),
+      // secondary-copy: remove to go back to one copy.
+      copies: REQUESTED_COPIES,
+    },
+  })
+  const result = await runOperation(ctx, op.id)
+  if (result.state !== 'ready') {
+    throw new Error(`Operation ${op.id} is not a put.`)
+  }
+  return result
+}
+
 /** What a put would do, from {@link estimatePut}. */
 export type PutEstimate = {
   kind: 'file' | 'folder'
@@ -309,24 +394,87 @@ export async function estimatePut(
     }
   }
   if (!options.backend) return estimate
-  const metadata = metadataFor(source.format)
-  const placement = await options.backend.selectPlacement({
+  return {
+    ...estimate,
+    ...(await priceOn(options.backend, {
+      metadata: metadataFor(source.format),
+      providerId: options.providerId,
+      size: estimate.size,
+    })),
+  }
+}
+
+/** Options for {@link estimateEncryptedPut}. */
+export type EstimateEncryptedPutOptions = {
+  path: string
+  name?: string | undefined
+  providerId?: bigint | undefined
+  includeHidden?: boolean | undefined
+  group?: string | undefined
+  network: Network
+  /**
+   * The data set metadata of the Grant the put would write with. Without
+   * it, or without a backend, nothing is priced.
+   */
+  dataSetMetadata?: Record<string, string> | undefined
+  backend?: StorageBackend | undefined
+}
+
+/**
+ * Describe an encrypted put without encrypting or staging anything: the
+ * inner CAR is planned to measure it, and the size is the most the outer
+ * CAR takes, from `wrapOverhead`. The estimate names nothing inside the
+ * input and has no root CID: the plaintext root stays private, and the
+ * encrypted root exists only once the put encrypts.
+ */
+export async function estimateEncryptedPut(
+  options: EstimateEncryptedPutOptions
+): Promise<PutEstimate> {
+  const source = await inspectEncrypted(options.path, options)
+  const plan = await planEncrypted(source, options.group, options.network)
+  const estimate: PutEstimate = {
+    kind: source.kind,
+    name: options.name ?? ENCRYPTED_FILE_NAME,
+    size: encryptedSize(plan, options.group),
+    files: source.files,
+  }
+  if (!(options.backend && options.dataSetMetadata)) return estimate
+  return {
+    ...estimate,
+    ...(await priceOn(options.backend, {
+      metadata: { ...CAR_DATA_SET_METADATA, ...options.dataSetMetadata },
+      providerId: options.providerId,
+      size: estimate.size,
+    })),
+  }
+}
+
+/** Choose the providers of both copies and price `size` bytes on them. */
+async function priceOn(
+  backend: StorageBackend,
+  options: {
+    metadata: MetadataObject
+    providerId?: bigint | undefined
+    size: number
+  }
+): Promise<Pick<PutEstimate, 'placement' | 'secondaryPlacement' | 'quote'>> {
+  const { metadata } = options
+  const placement = await backend.selectPlacement({
     metadata,
     providerId: options.providerId,
   })
   // secondary-copy: remove to go back to one copy.
-  const secondaryPlacement = await selectSecondary(options.backend, {
+  const secondaryPlacement = await selectSecondary(backend, {
     metadata,
     primary: placement,
   })
-  const quote = await options.backend.quote({
-    size: estimate.size,
+  const quote = await backend.quote({
+    size: options.size,
     placements: secondaryPlacement
       ? [placement, secondaryPlacement]
       : [placement],
   })
   return {
-    ...estimate,
     placement,
     ...(secondaryPlacement ? { secondaryPlacement } : {}),
     quote,
@@ -455,6 +603,18 @@ function metadataFor(format: StorageFormat) {
   return format === 'car' ? CAR_DATA_SET_METADATA : RAW_DATA_SET_METADATA
 }
 
+/**
+ * Data-set metadata of a saved put. An encrypted put adds `foc/enc`,
+ * `foc/gkid`, and `foc/kc`, so its copies never share a data set with plain
+ * uploads, whose metadata must match exactly.
+ */
+function metadataOf(input: Operation['input']): MetadataObject {
+  const metadata = metadataFor(formatOf(input))
+  return input.encrypted
+    ? { ...metadata, ...input.dataSetMetadata }
+    : { ...metadata }
+}
+
 /** Piece metadata of a put: its display name and any IPFS root CID. */
 function pieceMetadataFor(op: Operation, name: string): MetadataObject {
   return {
@@ -496,9 +656,16 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
   const format = formatOf(input)
   const name = input.name ?? 'upload'
   const signal = ctx.signal
-  if (!input.sourcePath) throw new Error(`Operation ${op.id} has no source.`)
+  // An encrypted put uploads the `encrypted.fee` it staged before it saved
+  // the operation, and never saved where its input was.
+  const encrypted = input.encrypted === true
+  const sourcePath = encrypted
+    ? join(ctx.stagingDir(op.id), ENCRYPTED_FILE_NAME)
+    : input.sourcePath
+  if (!sourcePath) throw new Error(`Operation ${op.id} has no source.`)
+  const label = encrypted ? ENCRYPTED_FILE_NAME : sourcePath
   // A resume takes no path, so only the saved one can change.
-  const symlinked = `${input.sourcePath} is a symlink. Replace it with the file or folder itself, then resume operation ${op.id}.`
+  const symlinked = `${label} is a symlink. Replace it with the file or folder itself, then resume operation ${op.id}.`
 
   const stored = Boolean(op.checkpoint.commit || op.checkpoint.stored)
   let placement: Placement
@@ -507,22 +674,22 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     let car: DfsCar | undefined
     if (!stored) {
       op = save(ctx, op, {}, 'packing')
-      ctx.progress?.({
-        phase: 'packing',
-        message: `Packing ${input.sourcePath}`,
-      })
-      await lstatSource(input.sourcePath, symlinked)
-      const plan = kind === 'folder' ? planDirectory : planFile
-      car = await plan(input.sourcePath, {
+      ctx.progress?.({ phase: 'packing', message: `Packing ${label}` })
+      if (encrypted) await assertStaged(op, sourcePath)
+      await lstatSource(sourcePath, symlinked)
+      const plan = kind === 'folder' && !encrypted ? planDirectory : planFile
+      car = await plan(sourcePath, {
         ...PACK_OPTIONS,
         includeHidden: input.includeHidden,
       })
       const rootCid = car.rootCid.toString()
       if (op.checkpoint.rootCid && op.checkpoint.rootCid !== rootCid) {
-        throw sourceChanged(
-          `${input.sourcePath} changed since operation ${op.id} started.`,
-          input.sourcePath
-        )
+        throw encrypted
+          ? stagingChanged(op)
+          : sourceChanged(
+              `${sourcePath} changed since operation ${op.id} started.`,
+              sourcePath
+            )
       }
       // A PieceCID saved without `stored` is from a staged CAR of an older
       // version. The DFS CAR has other bytes, so the upload replaces it.
@@ -551,15 +718,15 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     }
   } else {
     signal?.throwIfAborted()
-    if (!stored) await lstatSource(input.sourcePath, symlinked)
-    const size = (await stat(input.sourcePath)).size
+    if (!stored) await lstatSource(sourcePath, symlinked)
+    const size = (await stat(sourcePath)).size
     assertPieceSize(size)
     ctx.progress?.({ phase: 'hashing', message: 'Computing PieceCID' })
-    const pieceCid = await pieceCidOf(input.sourcePath, signal)
+    const pieceCid = await pieceCidOf(sourcePath, signal)
     if (op.checkpoint.pieceCid && op.checkpoint.pieceCid !== pieceCid) {
       throw sourceChanged(
-        `${input.sourcePath} changed since operation ${op.id} started.`,
-        input.sourcePath
+        `${sourcePath} changed since operation ${op.id} started.`,
+        sourcePath
       )
     }
     op = save(ctx, op, { pieceCid, size }, 'storing')
@@ -578,7 +745,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
         })
         await ctx.backend.upload({
           serviceURL: placement.serviceURL,
-          path: input.sourcePath,
+          path: sourcePath,
           size,
           pieceCid,
         })
@@ -601,11 +768,12 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     pieceCid,
     rootCid: op.checkpoint.rootCid,
     providerId: placement.providerId.toString(),
+    encrypted,
   })
   const reportLink = () =>
     ctx.progress?.({
       phase: 'link',
-      message: early.browser,
+      message: early.browser ?? early.piece,
       data: { pieceCid, urls: early },
     })
   if (format === 'raw') reportLink()
@@ -623,7 +791,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
   const secondary = await storeSecondaryCopy(ctx, op, {
     primary: placement,
     pieceCid,
-    metadata: metadataFor(format),
+    metadata: metadataOf(input),
     pieceMetadata: pieceMetadataFor(op, name),
   })
   op = secondary.op
@@ -634,6 +802,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     chainId: op.chainId,
     pieceCid,
     rootCid: op.checkpoint.rootCid,
+    encrypted,
   })
 
   if (!op.resourceRef) throw new Error(`Put ${op.id} has no resource ref.`)
@@ -655,7 +824,9 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       },
       ...(secondary.copy ? [secondary.copy] : []),
     ],
-    url: urls.browser,
+    ...(urls.browser ? { url: urls.browser } : {}),
+    ...(encrypted ? { encrypted: true } : {}),
+    ...(input.group == null ? {} : { group: input.group }),
     status: 'active',
     createdAt: new Date().toISOString(),
   }
@@ -678,6 +849,40 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
 }
 
 /**
+ * Check that an encrypted put's staged `encrypted.fee` is still there.
+ * Encryption draws a fresh salt each time, so a lost file can't be made
+ * again: only a new put can encrypt the input.
+ */
+async function assertStaged(op: Operation, path: string): Promise<void> {
+  const stats = await stat(path).catch(() => undefined)
+  if (stats?.isFile()) return
+  throw new CliError({
+    code: ErrorCodes.stagingMissing,
+    message: `The encrypted.fee that operation ${op.id} staged is gone, and an encryption can't be repeated. Nothing was committed for it.`,
+    next: [
+      {
+        by: 'agent',
+        description: 'Run filecoin put --encrypt again on the same input',
+      },
+    ],
+  })
+}
+
+/** `source_changed` for a staged `encrypted.fee` that no longer matches. */
+function stagingChanged(op: Operation): CliError {
+  return new CliError({
+    code: ErrorCodes.sourceChanged,
+    message: `The encrypted.fee that operation ${op.id} staged changed since it started.`,
+    next: [
+      {
+        by: 'agent',
+        description: 'Run filecoin put --encrypt again on the same input',
+      },
+    ],
+  })
+}
+
+/**
  * Choose a provider for `size` bytes once and check the payer can afford
  * it. A resume reuses the saved placement.
  */
@@ -692,7 +897,7 @@ async function place(
     phase: 'placing',
     message: 'Selecting a storage provider',
   })
-  const metadata = metadataFor(formatOf(op.input))
+  const metadata = metadataOf(op.input)
   const placement = await ctx.backend.selectPlacement({
     metadata,
     providerId: op.input.providerId ? BigInt(op.input.providerId) : undefined,
@@ -768,7 +973,7 @@ async function commit(
   piece: { pieceCid: string; name: string },
   onSent?: () => void
 ): Promise<CommittedPiece> {
-  const metadata = metadataFor(formatOf(op.input))
+  const metadata = metadataOf(op.input)
   const pieceMetadata = pieceMetadataFor(op, piece.name)
   let signed: Commit | undefined
   if (op.checkpoint.commit) {

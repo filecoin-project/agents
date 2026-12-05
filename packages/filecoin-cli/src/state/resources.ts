@@ -18,7 +18,11 @@ export type ResourceStatus = 'active' | 'removal_pending'
 
 /**
  * A file or folder managed by this CLI. A file stores original bytes; a
- * folder stores a UnixFS CAR and adds an IPFS root CID.
+ * folder stores a UnixFS CAR and adds an IPFS root CID. An encrypted upload
+ * (`put --encrypt`) stores the CAR of its `encrypted.fee`: its `name` is
+ * `--name` or `encrypted.fee`, its `rootCid` the encrypted root CID, and it
+ * has no `url`, because a browser would show only ciphertext. Its `kind` is
+ * the kind of what was encrypted.
  *
  * @see ../../../../docs/filecoin/architecture.md#local-state
  */
@@ -33,6 +37,10 @@ export type Resource = {
   size: number
   copies: Copy[]
   url?: string
+  /** Set for an upload encrypted by `put --encrypt`. */
+  encrypted?: boolean
+  /** The group an encrypted upload is written under; absent for the root. */
+  group?: string
   status: ResourceStatus
   createdAt: string
 }
@@ -49,6 +57,8 @@ type ResourceRow = {
   size: number
   copies: string
   url: string | null
+  encrypted: number
+  encryption_group: string | null
   status: ResourceStatus
   created_at: string
 }
@@ -66,6 +76,8 @@ function fromRow(row: ResourceRow): Resource {
     size: row.size,
     copies: JSON.parse(row.copies) as Copy[],
     ...(row.url ? { url: row.url } : {}),
+    ...(row.encrypted ? { encrypted: true } : {}),
+    ...(row.encryption_group == null ? {} : { group: row.encryption_group }),
     status: row.status,
     createdAt: row.created_at,
   }
@@ -75,8 +87,9 @@ function fromRow(row: ResourceRow): Resource {
 export function saveResource(db: DatabaseSync, resource: Resource): void {
   db.prepare(
     `INSERT OR REPLACE INTO resources
-      (ref, kind, name, chain_id, payer, piece_cid, root_cid, size, copies, url, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      (ref, kind, name, chain_id, payer, piece_cid, root_cid, size, copies, url,
+       encrypted, encryption_group, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     resource.ref,
     resource.kind,
@@ -88,6 +101,8 @@ export function saveResource(db: DatabaseSync, resource: Resource): void {
     resource.size,
     JSON.stringify(resource.copies),
     resource.url ?? null,
+    resource.encrypted ? 1 : 0,
+    resource.group ?? null,
     resource.status,
     resource.createdAt
   )
