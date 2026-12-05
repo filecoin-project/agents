@@ -4,11 +4,13 @@ import * as Piece from '@filoz/synapse-core/piece'
 import { CliError, defineHandler } from 'clipact'
 import { CID } from 'multiformats/cid'
 import type { App } from '../app.ts'
+import { type GetGrants, grantsForGet } from '../auth/grants.ts'
 import { resolveCredentials } from '../auth/session.ts'
 import { get } from '../commands/get.ts'
 import { ErrorCodes, notFound } from '../errors.ts'
 import { findResourcesByCid, type Resource } from '../state/resources.ts'
-import { downloadDag } from '../storage/dag.ts'
+import { type DecryptRoot, downloadDag } from '../storage/dag.ts'
+import { decryptTo } from '../storage/decrypt.ts'
 import { downloadPiece, outputExists } from '../storage/get.ts'
 import { getUrl, providerIpfsUrl, providerPieceUrl } from '../storage/urls.ts'
 import { accountScope, appFor, findResource } from './context.ts'
@@ -56,13 +58,57 @@ function notIndexed(resource: Resource, target: string): CliError {
 }
 
 /**
+ * How `get` decrypts a root that is an encrypted upload: into `--output`, or
+ * into `./<name>` with the name the decryption reveals. `grants` is called
+ * once the walk finds an envelope; with `require`, the caller has already
+ * checked that the session holds Grants.
+ */
+function decryptRoot(
+  mode: DecryptRoot['mode'],
+  grants: () => Promise<GetGrants>,
+  options: {
+    app: App
+    output: string | undefined
+    force: boolean
+    signal: AbortSignal | undefined
+  }
+): DecryptRoot {
+  return {
+    mode,
+    open: async (envelope) =>
+      decryptTo({
+        envelope,
+        grants: await grants(),
+        network: options.app.network,
+        output: options.output,
+        overwrite: options.force,
+        signal: options.signal,
+      }),
+  }
+}
+
+/** What `get` reports for a download that was decrypted. */
+function decryptedFields(dag: {
+  kind: 'file' | 'folder'
+  files: number
+  encrypted?: true
+}) {
+  return {
+    ...(dag.kind === 'folder' ? { files: dag.files } : {}),
+    ...(dag.encrypted ? { encrypted: true as const } : {}),
+  }
+}
+
+/**
  * Retrieve and verify a target. What the target names decides what `get`
  * returns:
  *
  * - A PieceCID gets the exact stored bytes, checked against the PieceCID,
  *   from Curio `/piece`. For a file or folder stored as a CAR, that is the CAR.
  * - A root CID, or the ref of a resource with one, gets the extracted file or
- *   folder from Curio `/ipfs`, checked block by block as it streams.
+ *   folder from Curio `/ipfs`, checked block by block as it streams. When
+ *   the root is an encrypted upload, `get` decrypts it as it streams, with
+ *   the session's Grants, into the file or folder that was encrypted.
  * - A ref of a raw file gets its bytes from `/piece`.
  *
  * Managed resources come from local state and their first copy's provider.
@@ -102,47 +148,60 @@ export default defineHandler(get, async (ctx) => {
         description: "List the wallet's stored pieces and their refs",
       })
     }
-    const output = resolve(input.output ?? target)
     const dag = await downloadDag({
       url,
       rootCid,
-      output,
+      output: resolve(input.output ?? target),
       overwrite: input.force,
       notFound: () => notFound(`No provider serves ${rootCid}.`),
+      decrypt: decryptRoot('detect', () => grantsForGet(app), {
+        app,
+        output: input.output,
+        force: input.force,
+        signal: ctx.signal,
+      }),
       signal: ctx.signal,
     })
     return ctx.ok({
       kind: dag.kind,
       rootCid,
-      output,
+      output: dag.output,
       size: dag.size,
-      ...(dag.kind === 'folder' ? { files: dag.files } : {}),
+      ...decryptedFields(dag),
       url: dag.url,
     })
   }
 
   const wantsPiece = target === resource.pieceCid
   if (resource.rootCid && !wantsPiece) {
-    const output = resolve(input.output ?? resource.name)
-    // An encrypted upload's DAG is one file, the ciphertext, whatever the
-    // input was; the resource keeps the input's kind.
-    const kind = resource.encrypted ? 'file' : resource.kind
+    // Checked before the download, so a missing Grant fails fast.
+    const grants = resource.encrypted ? await grantsForGet(app) : undefined
     const dag = await downloadDag({
       url: providerIpfsUrl(resource),
       rootCid: resource.rootCid,
-      output,
-      overwrite: kind === 'file' && input.force,
+      output: resolve(input.output ?? resource.name),
+      overwrite: resource.kind === 'file' && input.force,
       notFound: () => notIndexed(resource, target),
+      ...(grants
+        ? {
+            decrypt: decryptRoot('require', async () => grants, {
+              app,
+              output: input.output,
+              force: input.force,
+              signal: ctx.signal,
+            }),
+          }
+        : {}),
       signal: ctx.signal,
     })
     return ctx.ok({
-      kind,
+      kind: dag.kind,
       ref: resource.ref,
       pieceCid: resource.pieceCid,
       rootCid: resource.rootCid,
-      output,
+      output: dag.output,
       size: dag.size,
-      ...(kind === 'folder' ? { files: dag.files } : {}),
+      ...decryptedFields(dag),
       url: dag.url,
     })
   }

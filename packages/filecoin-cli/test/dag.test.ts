@@ -796,3 +796,78 @@ test('downloadDag names a linked CID too long to print by its size', async () =>
     /^Block a 1048582-byte CID with codec 0x55 does not match its CID\.$/
   )
 })
+
+test('downloadDag with decrypt writes a plain root file as it is, rebuilding repeats', async () => {
+  const root = await tempDir()
+  const file = join(root, 'zeros.bin')
+  // Every 1 MiB leaf is the same block, so a dups=n CAR sends it once.
+  await writeFile(file, Buffer.alloc(3 * 1024 * 1024 + 7))
+  const car = join(root, 'zeros.car')
+  const { rootCid } = await packFile(file, car)
+  const output = join(root, 'out.bin')
+  const result = await downloadDag({
+    url: SP_URL,
+    rootCid: rootCid.toString(),
+    output,
+    decrypt: {
+      mode: 'detect',
+      open: () => assert.fail('A plain file is not decrypted.'),
+    },
+    fetch: carFetch(() => carStream(rootCid, dfsBlocks(car, { dups: false })), {
+      contentType: 'application/vnd.ipld.car;version=1;order=dfs;dups=n',
+    }),
+  })
+  assert.equal(result.encrypted, undefined)
+  assert.equal(result.output, output)
+  assert.deepEqual(await readFile(output), await readFile(file))
+})
+
+test('downloadDag with decrypt required refuses a folder root', async () => {
+  const root = await tempDir()
+  const { rootCid, fetch } = await served(root, await site(root))
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: rootCid.toString(),
+      output: join(root, 'out'),
+      decrypt: {
+        mode: 'require',
+        open: () => assert.fail('A folder is not an envelope.'),
+      },
+      fetch,
+    }),
+    'verification_failed',
+    /a folder, not one encrypted file/
+  )
+  assert.deepEqual(await readdir(root), ['site', 'site.car'])
+})
+
+test('downloadDag reports the decryption error when the decryption fails first', async () => {
+  const root = await tempDir()
+  const file = join(root, 'big.bin')
+  await writeFile(file, randomBytes(3_000_000))
+  const car = join(root, 'big.car')
+  const { rootCid } = await packFile(file, car)
+  const refused = new CliError({ code: 'grant_required', message: 'no Grant' })
+  let read = 0
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: rootCid.toString(),
+      output: join(root, 'out'),
+      decrypt: {
+        mode: 'require',
+        open: async (envelope) => {
+          // Read one chunk, then fail while the download goes on.
+          const reader = envelope.getReader()
+          read += (await reader.read()).value?.length ?? 0
+          throw refused
+        },
+      },
+      fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
+    }),
+    'grant_required'
+  )
+  assert.ok(read > 0)
+  assert.deepEqual((await readdir(root)).sort(), ['big.bin', 'big.car'])
+})

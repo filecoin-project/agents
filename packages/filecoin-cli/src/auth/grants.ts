@@ -1,3 +1,4 @@
+import type { SessionCredentials as GrantSession } from '@filecoin-project/encryption/envelope'
 import {
   EncryptionError,
   GrantError,
@@ -21,7 +22,11 @@ import type { GrantRequest, StoredGrant, StoredSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
 import { isScopeId, type ScopeId } from './scopes.ts'
-import type { SessionCredentials } from './session.ts'
+import {
+  loginCommand,
+  resolveCredentials,
+  type SessionCredentials,
+} from './session.ts'
 
 /**
  * Group key Grants (`fgr1_…`): how `filecoin login` asks the Filecoin Pay
@@ -733,7 +738,7 @@ function unverified(text: string): Pick<GrantStatus, 'group' | 'expiresAt'> {
   }
 }
 
-/** Why `put --encrypt` has no Grant to write with. */
+/** Why `put --encrypt` has no Grant to write with, or `get` none to read with. */
 export type GrantRequiredReason =
   | 'no-grant'
   | 'expired'
@@ -748,12 +753,15 @@ export type GrantRequiredOptions = {
   source?: 'env' | 'config' | undefined
   /** The groups the held Grants cover, for `ambiguous-group`. */
   groups?: readonly string[] | undefined
+  /** The command to run again once the user has a Grant; default `put`. */
+  command?: 'put' | 'get' | undefined
 }
 
 /**
  * `grant_required`: no Grant the session holds writes where `put --encrypt`
- * asked to. `put` never starts a login itself, so the step to get a Grant is
- * the user's. Several groups and no `--group` get a step to name one.
+ * asked to, or opens what `get` downloads. Neither command starts a login
+ * itself, so the step to get a Grant is the user's. Several groups and no
+ * `--group` get a step to name one.
  */
 export function grantRequired(
   network: Network,
@@ -761,7 +769,7 @@ export function grantRequired(
   message: string,
   options: GrantRequiredOptions = {}
 ): CliError {
-  const { group, groups } = options
+  const { group, groups, command = 'put' } = options
   const next: Next[] =
     reason === 'ambiguous-group'
       ? [
@@ -781,8 +789,7 @@ export function grantRequired(
             {
               by: 'user',
               command: encryptCommand(network, group),
-              description:
-                'Get a Grant from the wallet owner: the login prints a console link to approve, then asks for the Grant the console shows. Then run the same filecoin put again',
+              description: `Get a Grant from the wallet owner: the login prints a console link to approve, then asks for the Grant the console shows. Then run the same filecoin ${command} again`,
             },
           ]
   return new CliError({
@@ -908,5 +915,76 @@ export async function grantForPut(
       { owner: info.owner, groupKeyId: info.groupKeyId },
       info.commitment
     ),
+  }
+}
+
+/** What `get` decrypts with, from {@link grantsForGet}. */
+export type GetGrants = {
+  /** The session key and its Grants, as the encryption package takes them. */
+  session: GrantSession
+  /** Where the Grants came from. */
+  source: 'env' | 'config'
+}
+
+/**
+ * The session key and Grants that `get` decrypts with. Throws
+ * `auth_required` without a session key, and `grant_required` when the
+ * session holds no Grant, or only expired `FILECOIN_GRANT` Grants. Whether a
+ * Grant opens the upload is known only from the envelope's labels, when the
+ * decryption asks for its key.
+ */
+export async function grantsForGet(app: App): Promise<GetGrants> {
+  const credentials = resolveCredentials(app)
+  if (!credentials) {
+    throw new CliError({
+      code: ErrorCodes.authRequired,
+      message:
+        'This is an encrypted upload. Decrypting it needs a session key with a group key Grant.',
+      next: [
+        {
+          by: 'agent',
+          command: loginCommand({ network: app.network, node: 'groupKey' }),
+          description:
+            'Start a login that asks for a Grant, then relay the approval link it returns to the user',
+        },
+      ],
+    })
+  }
+  const source = credentials.source === 'env' ? 'env' : undefined
+  let held: HeldGrants | undefined
+  try {
+    held = await resolveGrants(app, credentials)
+  } catch (error) {
+    if (
+      isCliError(error) &&
+      error.code === ErrorCodes.grantRefused &&
+      (error.details as { reason?: string } | undefined)?.reason === 'expired'
+    ) {
+      throw grantRequired(
+        app.network,
+        'expired',
+        "FILECOIN_GRANT's group key Grants have expired.",
+        { source: 'env', command: 'get' }
+      )
+    }
+    throw error
+  }
+  if (!held) {
+    throw grantRequired(
+      app.network,
+      'no-grant',
+      'This is an encrypted upload, and this session key holds no group key Grant to decrypt it with.',
+      { source, command: 'get' }
+    )
+  }
+  return {
+    session: {
+      sessionKey: credentials.privateKey,
+      walletAddress: credentials.rootAddress,
+      chainId: app.chain.id,
+      groupKeyId: held.groupKeyId,
+      grants: held.grants,
+    },
+    source: held.source,
   }
 }
