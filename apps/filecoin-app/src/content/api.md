@@ -28,12 +28,12 @@ New routes, new optional parameters, and new response fields land in v1 without 
 
 `GET /get/{cid}?network=mainnet&browser=false` redirects to where the content can be fetched. It never proxies the bytes. `network` defaults to `mainnet`.
 
-| CID                       | `browser`         | Redirect                                                                                                 |
-| ------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| PieceCID v2 (`bafkzcib…`) | `false` or absent | The provider's `/piece/{cid}`                                                                            |
-| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the piece is a folder, otherwise the provider's `/piece/{cid}` |
-| Other CID (IPFS content)  | `false` or absent | The provider's `/ipfs/{cid}`, for a folder root or for any file or block inside it                       |
-| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`                                                                      |
+| CID                       | `browser`         | Redirect                                                                                                                               |
+| ------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| PieceCID v2 (`bafkzcib…`) | `false` or absent | The provider's `/public/{cid}`, or `/piece/{cid}` for a provider found through IPNI                                                    |
+| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the piece is a folder, otherwise the provider's `/public/{cid}` or, for IPNI, `/piece/{cid}` |
+| Other CID (IPFS content)  | `false` or absent | The provider's `/ipfs/{cid}`, for a folder root or for any file or block inside it                                                     |
+| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`                                                                                                    |
 
 `provider={id}` names a provider to redirect to when the indexer has no copy yet. It covers the time between a provider receiving a piece and the indexer seeing the commit. An indexed copy always wins over it. `filecoin put` adds it to the early links it prints before the commit confirms.
 
