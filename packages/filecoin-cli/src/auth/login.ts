@@ -10,6 +10,7 @@ import type { Address, Client, Transport } from 'viem'
 import type { Network } from '../network.ts'
 import { APPLICATION_SOURCE } from '../source.ts'
 import { formatUsdfc } from '../usdfc.ts'
+import { SCOPE_IDS } from './scope-ids.ts'
 import { type ScopeId, toPermissions } from './scopes.ts'
 
 /** Read client for the target chain. */
@@ -87,13 +88,19 @@ export type AuthorizeUrlOptions = {
   name?: string | undefined
   /** Days until the authorization expires; the console defaults to 30. */
   days?: number | undefined
+  /**
+   * The Grant parameters (`pubkey`, `pubkeysig`, `node`, `maxdepth`) of a
+   * login that asks for a group key Grant, from `grantLinkParams`.
+   */
+  grant?: Readonly<Record<string, string>> | undefined
   /** Analytics tags; leave out for an untagged link. */
   tags?: LinkTags | undefined
 }
 
 /**
  * Build the Filecoin Pay console setup link that asks the wallet owner to
- * authorize a session key. The owner reviews the prefilled key, then the Warm
+ * authorize a session key. With `grant`, the console then asks the owner to
+ * issue a group key Grant to the key and shows it as `fgr1_…` text. The owner reviews the prefilled key, then the Warm
  * Storage approval and funding steps, and signs each with their wallet. The
  * address is lowercased because the console rejects an invalid mixed-case
  * checksum and accepts all-lowercase input.
@@ -106,6 +113,9 @@ export function buildAuthorizeUrl(options: AuthorizeUrlOptions): string {
   url.searchParams.set('scopes', options.scopes.join(','))
   if (options.name) url.searchParams.set('name', options.name)
   if (options.days != null) url.searchParams.set('days', String(options.days))
+  for (const [name, value] of Object.entries(options.grant ?? {})) {
+    url.searchParams.set(name, value)
+  }
   return tagged(url, options.tags, 'login')
 }
 
@@ -242,6 +252,20 @@ export type ReadScopesOptions = {
   root: Address
   signer: Address
   scopes: readonly ScopeId[]
+}
+
+/**
+ * Read the expiry of every scope for a session key in one call, for a caller
+ * that classifies several scope lists with {@link classifyScopes}.
+ */
+export async function readExpirations(
+  options: Omit<ReadScopesOptions, 'scopes'>
+): Promise<Partial<Expirations>> {
+  return await getExpirations(options.client, {
+    address: options.root,
+    sessionKeyAddress: options.signer,
+    permissions: toPermissions(SCOPE_IDS),
+  })
 }
 
 /** Read the requested scopes' expiries for a session key. */

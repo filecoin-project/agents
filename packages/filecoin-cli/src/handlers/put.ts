@@ -1,9 +1,21 @@
 import { defineHandler, isCliError } from 'clipact'
+import type { App } from '../app.ts'
+import { checkGroupInput, grantForPut, type PutGrant } from '../auth/grants.ts'
 import { PUT_SCOPES } from '../auth/scopes.ts'
-import { missingScopes, openSession } from '../auth/session.ts'
+import {
+  missingScopes,
+  openSession,
+  resolveCredentials,
+} from '../auth/session.ts'
 import { put } from '../commands/put.ts'
-import { ErrorCodes } from '../errors.ts'
-import { estimatePut, startPut } from '../storage/jobs.ts'
+import { ErrorCodes, invalidInput } from '../errors.ts'
+import {
+  estimateEncryptedPut,
+  estimatePut,
+  type PutEstimate,
+  startEncryptedPut,
+  startPut,
+} from '../storage/jobs.ts'
 import { createSynapseBackend } from '../storage/synapse.ts'
 import type { StorageBackend } from '../storage/types.ts'
 import { formatUsdfc } from '../usdfc.ts'
@@ -15,15 +27,46 @@ type Authorization =
   | 'login_required'
   | 'login_pending'
   | 'scopes_missing'
+  | 'grant_required'
+
+/**
+ * The Grant an encrypted put writes with, or undefined when the session
+ * holds none that applies. Any other refusal is thrown.
+ */
+async function grantOrNone(
+  app: App,
+  group: string | undefined
+): Promise<PutGrant | undefined> {
+  const credentials = resolveCredentials(app)
+  if (!credentials) return undefined
+  try {
+    return await grantForPut(app, credentials, group)
+  } catch (error) {
+    if (isCliError(error) && error.code === ErrorCodes.grantRequired) {
+      return undefined
+    }
+    throw error
+  }
+}
 
 /**
  * Store a file or directory as a UnixFS CAR, or with `--raw` a file as a raw
- * piece, with two copies on two providers. With `--dry-run`, report what
- * would be stored, where, and at what cost, without signing, uploading, or
- * creating anything.
+ * piece, with two copies on two providers. With `--encrypt` or `--group`,
+ * encrypt it first with a Grant the session holds, and fail fast with
+ * `grant_required` when none applies: `put` never starts a login. With
+ * `--dry-run`, report what would be stored, where, and at what cost, without
+ * signing, encrypting, uploading, or creating anything.
  */
 export default defineHandler(put, async (ctx) => {
   const { input } = ctx
+  const encrypt = input.encrypt || input.group != null
+  if (encrypt && input.raw) {
+    throw invalidInput(
+      '--encrypt and --group store an encrypted CAR, so they cannot be combined with --raw.',
+      'raw'
+    )
+  }
+  const group = input.group == null ? undefined : checkGroupInput(input.group)
   const app = await appFor(ctx)
   const options = {
     path: input.path,
@@ -50,7 +93,25 @@ export default defineHandler(put, async (ctx) => {
         authorization = 'login_pending'
       else throw error
     }
-    const estimate = await estimatePut({ ...options, backend })
+    let estimate: PutEstimate
+    let written = group
+    if (encrypt) {
+      const grant = backend ? await grantOrNone(app, group) : undefined
+      if (backend && !grant && authorization === 'ready') {
+        authorization = 'grant_required'
+      }
+      written = grant?.group ?? group
+      estimate = await estimateEncryptedPut({
+        ...options,
+        group: written,
+        network: app.network,
+        dataSetMetadata: grant?.dataSetMetadata,
+        backend,
+        signal: ctx.signal,
+      })
+    } else {
+      estimate = await estimatePut({ ...options, backend })
+    }
     const { placement, secondaryPlacement, quote } = estimate
     return ctx.ok({
       dryRun: true,
@@ -60,6 +121,8 @@ export default defineHandler(put, async (ctx) => {
         size: estimate.size,
         files: estimate.files,
         ...(estimate.rootCid ? { rootCid: estimate.rootCid } : {}),
+        ...(encrypt ? { encrypted: true } : {}),
+        ...(encrypt && written != null ? { group: written } : {}),
         network: app.network,
         authorization,
         ...(missing?.length ? { missingScopes: missing } : {}),
@@ -105,7 +168,29 @@ export default defineHandler(put, async (ctx) => {
   }
 
   const job = await jobContext(app, PUT_SCOPES, ctx)
-  const result = await startPut(job, options)
+  let result: Awaited<ReturnType<typeof startPut>>
+  if (encrypt) {
+    const credentials = resolveCredentials(app)
+    if (!credentials) throw new Error('jobContext returned without a session.')
+    const grant = await grantForPut(app, credentials, group)
+    result = await startEncryptedPut(job, {
+      path: options.path,
+      name: options.name,
+      providerId: options.providerId,
+      includeHidden: options.includeHidden,
+      group: grant.group,
+      network: app.network,
+      credentials: {
+        sessionKey: credentials.privateKey,
+        walletAddress: credentials.rootAddress,
+        chainId: app.chain.id,
+        groupKeyId: grant.held.groupKeyId,
+        grants: grant.held.grants,
+      },
+    })
+  } else {
+    result = await startPut(job, options)
+  }
   return ctx.ok(
     { dryRun: false, ...result, state: 'ready' },
     {
@@ -113,7 +198,9 @@ export default defineHandler(put, async (ctx) => {
         {
           by: 'agent',
           command: `filecoin get ${result.resource.ref}`,
-          description: 'Download and verify the stored content',
+          description: result.resource.encrypted
+            ? `Download and verify the stored ciphertext as ${result.resource.name}; it stays encrypted`
+            : 'Download and verify the stored content',
         },
         {
           by: 'agent',

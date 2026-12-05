@@ -10,6 +10,14 @@ import { account, accountEnv } from './shared.ts'
  * `login_pending` error and runs `filecoin login --check` once the user approves.
  * Flags left out keep the saved key's request, and only `--fresh` replaces a
  * key that is pending or still valid.
+ *
+ * `--encrypt` (or `--group`) also asks the console for a group key Grant,
+ * which `put --encrypt` needs. The owner copies the Grant the console shows
+ * (`fgr1_…`): a human pastes it at a prompt, and an agent passes it back with
+ * `filecoin login --grant`. An approved key asks for a Grant without
+ * `--fresh`.
+ *
+ * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
  */
 export const login = defineCommand({
   name: 'login',
@@ -20,6 +28,9 @@ export const login = defineCommand({
     'filecoin login --check',
     'filecoin login --name "filecoin on laptop" --days 7',
     'filecoin login --network mainnet --fresh',
+    'filecoin login --encrypt',
+    'filecoin login --group photos/2026',
+    'filecoin login --grant fgr1_…',
   ],
   input: z.strictObject({
     network: account.network,
@@ -71,6 +82,28 @@ export const login = defineCommand({
       .min(1)
       .default(600)
       .describe('Seconds to wait for approval'),
+    encrypt: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Also ask the console for a group key Grant, which put --encrypt needs'
+      ),
+    group: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'Ask for a Grant of this group path only, not the whole group key; implies --encrypt'
+      ),
+    grant: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'Import the Grant (fgr1_…) the console showed, and confirm the saved key'
+      ),
   }),
   env: { network: accountEnv.network, sessionKey: accountEnv.sessionKey },
   secrets: ['sessionKey'],
@@ -80,17 +113,42 @@ export const login = defineCommand({
     rootAddress: z.string().describe('Wallet that authorized it'),
     scopes: z.array(z.enum(SCOPE_IDS)).describe('Granted scopes'),
     expiresAt: z.string().optional().describe('Earliest scope expiry'),
+    encryption: z
+      .object({
+        groupKeyId: z.string().describe('Group key id (foc/gkid)'),
+        grants: z.array(
+          z.object({
+            group: z
+              .string()
+              .optional()
+              .describe('Group it opens; absent for the whole group key'),
+            expiresAt: z.string(),
+          })
+        ),
+      })
+      .optional()
+      .describe('Group key Grants saved with the key'),
   }),
   errors: [
     ...STORAGE_ERRORS,
     ErrorCodes.authRequired,
+    ErrorCodes.grantRefused,
     ErrorCodes.loginPending,
     ErrorCodes.permissionDenied,
     ErrorCodes.sessionConflict,
     ErrorCodes.sessionExpired,
   ],
   idempotent: true,
-  human: (data) =>
-    `Logged in on ${data.network} as ${data.rootAddress} with ${data.scopes.join(', ')}${data.expiresAt ? ` until ${data.expiresAt}` : ''}.`,
+  human: (data) => {
+    const lines = [
+      `Logged in on ${data.network} as ${data.rootAddress} with ${data.scopes.join(', ')}${data.expiresAt ? ` until ${data.expiresAt}` : ''}.`,
+    ]
+    for (const grant of data.encryption?.grants ?? []) {
+      lines.push(
+        `Grant for ${grant.group ? `group ${grant.group}` : 'the whole group key'} until ${grant.expiresAt}.`
+      )
+    }
+    return lines.join('\n')
+  },
   handler: () => import('../handlers/login.ts'),
 })

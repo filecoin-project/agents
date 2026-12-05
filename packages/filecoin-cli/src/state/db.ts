@@ -125,6 +125,13 @@ const MIGRATIONS = [
   CREATE INDEX operations_scope ON operations (chain_id, payer, updated_at);
   CREATE INDEX operations_status ON operations (execution_status, updated_at);
   `,
+  // Mark encrypted uploads (`put --encrypt`) and the group their envelope is
+  // written under. Their `name` and `root_cid` are the public ones: `--name`
+  // or `encrypted.fee`, and the encrypted root CID.
+  `
+  ALTER TABLE resources ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE resources ADD COLUMN encryption_group TEXT;
+  `,
 ]
 
 /**

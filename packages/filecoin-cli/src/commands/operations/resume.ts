@@ -33,7 +33,7 @@ export const resume = defineCommand({
   idempotent: true,
   human: (data) =>
     data.state === 'ready'
-      ? `Stored ${data.resource.name} (${data.resource.ref})\n${data.urls.browser}`
+      ? `Stored ${data.resource.name} (${data.resource.ref})\n${data.urls.browser ?? data.urls.piece}`
       : [
           `Removal of ${data.target} scheduled:`,
           ...formatRemovals(data.removals),

@@ -4,6 +4,7 @@ import { type Address, getAddress, type Hex, isAddress } from 'viem'
 import type { App } from '../app.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
+import { grantCommand, grantFlag, grantSteps } from './grants.ts'
 import { buildAuthorizeUrl } from './login.ts'
 import { SCOPE_IDS } from './scope-ids.ts'
 import {
@@ -64,8 +65,10 @@ export function resolveCredentials(app: App): SessionCredentials | undefined {
         network: app.network,
         name: session.name,
         days: session.days,
+        grant: session.grantRequest,
         tags: app.linkTags,
-      })
+      }),
+      { grant: session.grantRequest != null }
     )
   }
   return {
@@ -75,8 +78,45 @@ export function resolveCredentials(app: App): SessionCredentials | undefined {
   }
 }
 
-/** Error returned while the wallet owner has not approved the session key. */
-export function loginPending(network: Network, url: string): CliError {
+/** Options for {@link loginPending}. */
+export type LoginPendingOptions = {
+  /** The login asked the console for a group key Grant. */
+  grant?: boolean | undefined
+  /** The owner already approved the key; only the Grant is missing. */
+  approved?: boolean | undefined
+  /** A message in place of the default one, for a Grant login. */
+  message?: string | undefined
+  /**
+   * `--grant` brought a Grant for a key that waits for approval without
+   * asking for one: the link issues no Grant, so the agent runs the same
+   * `--grant` again once the user approves.
+   */
+  regrant?: boolean | undefined
+}
+
+/**
+ * Error returned while the wallet owner has not approved the session key, or
+ * has not yet issued the group key Grant a login asked for. When the login
+ * asked for a Grant, the agent imports it with `filecoin login --grant`,
+ * which also confirms the approval.
+ */
+export function loginPending(
+  network: Network,
+  url: string,
+  options: LoginPendingOptions = {}
+): CliError {
+  if (options.grant) {
+    return new CliError({
+      code: ErrorCodes.loginPending,
+      message:
+        options.message ??
+        (options.approved
+          ? 'The session key is waiting for a group key Grant from the Filecoin Pay console.'
+          : 'The session key is waiting for approval and a group key Grant in the Filecoin Pay console.'),
+      details: { url },
+      next: grantSteps(network, url),
+    })
+  }
   return new CliError({
     code: ErrorCodes.loginPending,
     message:
@@ -87,11 +127,18 @@ export function loginPending(network: Network, url: string): CliError {
         by: 'user',
         description: `Open ${url} and approve the session key with your wallet`,
       },
-      {
-        by: 'agent',
-        command: loginCommand({ network, check: true }),
-        description: 'Confirm the saved key after the user approves',
-      },
+      options.regrant
+        ? {
+            by: 'agent',
+            command: grantCommand(network),
+            description:
+              'Import the same Grant again after the user approves; this also confirms the approval',
+          }
+        : {
+            by: 'agent',
+            command: loginCommand({ network, check: true }),
+            description: 'Confirm the saved key after the user approves',
+          },
     ],
   })
 }
@@ -106,6 +153,8 @@ export type LoginCommandOptions = {
   fresh?: boolean
   /** Scopes to pass as repeated `--scopes` flags. */
   scopes?: readonly ScopeId[] | undefined
+  /** The Grant node to ask for, as `--encrypt` or `--group`. */
+  node?: string | undefined
 }
 
 /**
@@ -119,6 +168,7 @@ export function loginCommand(options: LoginCommandOptions): string {
   if (options.check) parts.push('--check')
   if (options.fresh) parts.push('--fresh')
   for (const scope of options.scopes ?? []) parts.push(`--scopes ${scope}`)
+  if (options.node !== undefined) parts.push(grantFlag(options.node))
   return parts.join(' ')
 }
 

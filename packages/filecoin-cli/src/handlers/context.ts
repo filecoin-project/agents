@@ -24,6 +24,8 @@ export type AccountInput = {
   network?: Network | undefined
   sessionKey?: string | undefined
   rootAddress?: string | undefined
+  /** `FILECOIN_GRANT`, on commands that spread `encryptionAccount`. */
+  grant?: string | undefined
 }
 
 /** The parts of a clipact handler context that jobs report through. */
@@ -61,7 +63,7 @@ export async function appFor(
   ctx: Context<any, any> & { input: AccountInput },
   { create = true }: { create?: boolean } = {}
 ): Promise<App> {
-  const { network, sessionKey, rootAddress } = ctx.input
+  const { network, sessionKey, rootAddress, grant } = ctx.input
   const [dir, config, telemetry] = await Promise.all([
     ctx.dir({ create }),
     store.get(ctx),
@@ -75,6 +77,7 @@ export async function appFor(
     network,
     sessionKey,
     rootAddress,
+    grant,
     signal: ctx.signal,
   })
 }

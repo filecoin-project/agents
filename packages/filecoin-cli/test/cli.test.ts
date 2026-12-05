@@ -81,7 +81,7 @@ test('schemas cover every command', async () => {
   ])
   const { data } = await run(['schema', 'put'])
   assert.equal(data.command, 'put')
-  assert.deepEqual(data.secrets, ['sessionKey'])
+  assert.deepEqual(data.secrets, ['sessionKey', 'grant'])
 })
 
 test('root help and schema list the globals', async () => {

@@ -394,6 +394,9 @@ importers:
       '@filecoin-project/api-client':
         specifier: workspace:*
         version: link:../filecoin-api-client
+      '@filecoin-project/encryption':
+        specifier: workspace:*
+        version: link:../encryption
       '@filoz/synapse-core':
         specifier: 'catalog:'
         version: 0.11.0(typescript@7.0.2)(viem@2.57.20(typescript@7.0.2)(zod@4.6.7))
