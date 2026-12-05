@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fsPromises, {
   mkdir,
+  open,
   readdir,
   readFile,
   rm,
@@ -31,7 +32,11 @@ import { grantForPut } from '../src/auth/grants.ts'
 import { DEFAULT_SCOPES } from '../src/auth/scopes.ts'
 import { cli } from '../src/cli.ts'
 import { listOperations } from '../src/state/operations.ts'
-import { inspectEncrypted, planEncrypted } from '../src/storage/encrypt.ts'
+import {
+  inspectEncrypted,
+  planEncrypted,
+  writeAll,
+} from '../src/storage/encrypt.ts'
 import {
   CAR_DATA_SET_METADATA,
   type JobContext,
@@ -514,18 +519,23 @@ describe('the Grant put --encrypt writes with', () => {
     })
   }
 
-  const credentials = (privateKey: Hex) => ({
+  const credentials = (privateKey: Hex, source: 'env' | 'config' = 'env') => ({
     privateKey,
     rootAddress: OWNER,
-    source: 'env' as const,
+    source,
   })
 
   /** The `grant_required` refusal of `grantForPut`. */
-  async function refusal(sessionKey: Hex, grant?: string, group?: string) {
+  async function refusal(
+    sessionKey: Hex,
+    grant?: string,
+    group?: string,
+    source: 'env' | 'config' = 'env'
+  ) {
     try {
       await grantForPut(
         await app(sessionKey, grant),
-        credentials(sessionKey),
+        credentials(sessionKey, source),
         group
       )
     } catch (error) {
@@ -537,13 +547,35 @@ describe('the Grant put --encrypt writes with', () => {
 
   test('fails fast without a Grant, with a user step to log in for one', async () => {
     const sessionKey = generatePrivateKey()
-    const error = await refusal(sessionKey)
+    const error = await refusal(sessionKey, undefined, undefined, 'config')
     assert.equal(error.code, 'grant_required')
     assert.deepEqual(error.details, { reason: 'no-grant' })
     assert.deepEqual(
       error.next?.map((step) => [step.by, step.command]),
       [['user', 'filecoin login --network calibration --encrypt']]
     )
+  })
+
+  test('a FILECOIN_SESSION_KEY without a Grant gets a step to set FILECOIN_GRANT, not to log in', async () => {
+    const sessionKey = generatePrivateKey()
+    const error = await refusal(sessionKey, undefined, 'team')
+    assert.equal(error.code, 'grant_required')
+    assert.deepEqual(error.details, { reason: 'no-grant' })
+    assert.equal(error.next?.length, 1)
+    assert.equal(error.next?.[0]?.by, 'user')
+    assert.equal(error.next?.[0]?.command, undefined)
+    assert.match(error.next?.[0]?.description ?? '', /FILECOIN_GRANT/)
+    assert.match(error.next?.[0]?.description ?? '', /group team/)
+  })
+
+  test('an expired FILECOIN_GRANT is grant_required, also next to a refused one', async () => {
+    const sessionKey = generatePrivateKey()
+    const expired = await makeGrant(sessionKey, { expires: NOW - 60 })
+    const other = await makeGrant(generatePrivateKey())
+    const error = await refusal(sessionKey, `${other},${expired}`)
+    assert.equal(error.code, 'grant_required')
+    assert.deepEqual(error.details, { reason: 'expired' })
+    assert.match(error.next?.[0]?.description ?? '', /FILECOIN_GRANT/)
   })
 
   test('reports expired Grants, a group no Grant covers, and several groups without --group', async () => {
@@ -643,9 +675,10 @@ describe('filecoin put --encrypt', () => {
       'grant_required',
       JSON.stringify(result.error)
     )
+    // FILECOIN_SESSION_KEY can't log in, so the step is to set FILECOIN_GRANT.
     assert.deepEqual(
       result.next?.map((step) => [step.by, step.command]),
-      [['user', 'filecoin login --network calibration --group team']]
+      [['user', undefined]]
     )
 
     const dry = await put([root, '--encrypt', '--dry-run'], {
@@ -653,5 +686,46 @@ describe('filecoin put --encrypt', () => {
       FILECOIN_ROOT_ADDRESS: OWNER,
     })
     assert.equal(dry.result.data?.estimate?.authorization, 'grant_required')
+  })
+
+  test('an expired FILECOIN_GRANT fails with grant_required, and --dry-run still estimates', async () => {
+    const sessionKey = generatePrivateKey()
+    approve(privateKeyToAccount(sessionKey).address, DEFAULT_SCOPES)
+    const expired = await makeGrant(sessionKey, { expires: NOW - 60 })
+    const { root } = await secretFolder()
+    const extra = {
+      FILECOIN_SESSION_KEY: sessionKey,
+      FILECOIN_ROOT_ADDRESS: OWNER,
+      FILECOIN_GRANT: expired,
+    }
+    const { result } = await put([root, '--encrypt'], extra)
+    assert.equal(result.error?.code, 'grant_required')
+    assert.deepEqual(result.error?.details, { reason: 'expired' })
+    const dry = await put([root, '--encrypt', '--dry-run'], extra)
+    assert.equal(dry.result.data?.estimate?.authorization, 'grant_required')
+  })
+})
+
+describe('staging an encrypted put', () => {
+  test('writes every byte of a chunk the file takes in short writes', async () => {
+    const dir = await tempDir()
+    const path = join(dir, 'short.bin')
+    const handle = await open(path, 'wx')
+    const write = handle.write.bind(handle)
+    // Write at most 3 bytes per call, as a short write would.
+    const short = (async (buffer: Uint8Array, offset = 0) =>
+      write(
+        buffer,
+        offset,
+        Math.min(3, buffer.byteLength - offset)
+      )) as typeof handle.write
+    handle.write = short
+    const chunk = new Uint8Array(10).map((_, i) => i + 1)
+    try {
+      await writeAll(handle, chunk)
+    } finally {
+      await handle.close()
+    }
+    assert.deepEqual(new Uint8Array(await readFile(path)), chunk)
   })
 })

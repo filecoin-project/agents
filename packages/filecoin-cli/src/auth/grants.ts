@@ -14,7 +14,7 @@ import {
   checkGroup,
   encryptedDataSetMetadata,
 } from '@filecoin-project/encryption/group-key'
-import { CliError, type Next } from 'clipact'
+import { CliError, isCliError, type Next } from 'clipact'
 import { getAddress, type Hex } from 'viem'
 import type { App } from '../app.ts'
 import type { GrantRequest, StoredGrant, StoredSession } from '../config.ts'
@@ -571,7 +571,10 @@ export async function resolveGrants(
       texts.map((text) => openEnvGrant(app, credentials, text))
     )
     const opened = results.filter((r) => 'info' in r)
-    const [first] = results
+    // An expired Grant is the one to report: a new Grant fixes it.
+    const first =
+      results.find((r) => 'error' in r && r.error.code === 'expired') ??
+      results[0]
     const fromEnv = { source: 'env' } as const
     if (opened.length === 0) {
       throw first && 'error' in first
@@ -817,8 +820,29 @@ export async function grantForPut(
   credentials: SessionCredentials,
   group: string | undefined
 ): Promise<PutGrant> {
-  const held = await resolveGrants(app, credentials)
-  const options = { group, source: held?.source }
+  // A session key from FILECOIN_SESSION_KEY can't log in, so its steps say
+  // to set FILECOIN_GRANT, with or without a Grant held.
+  const source = credentials.source === 'env' ? 'env' : undefined
+  let held: HeldGrants | undefined
+  try {
+    held = await resolveGrants(app, credentials)
+  } catch (error) {
+    // Expired FILECOIN_GRANT Grants are missing, as expired saved ones are.
+    if (
+      isCliError(error) &&
+      error.code === ErrorCodes.grantRefused &&
+      (error.details as { reason?: string } | undefined)?.reason === 'expired'
+    ) {
+      throw grantRequired(
+        app.network,
+        'expired',
+        "FILECOIN_GRANT's group key Grants have expired.",
+        { group, source: 'env' }
+      )
+    }
+    throw error
+  }
+  const options = { group, source: held?.source ?? source }
   if (!held) {
     throw grantRequired(
       app.network,

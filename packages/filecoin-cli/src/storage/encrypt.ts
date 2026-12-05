@@ -1,5 +1,12 @@
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, open, rm, statfs } from 'node:fs/promises'
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  rm,
+  statfs,
+} from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import {
   type InnerCarInput,
@@ -258,6 +265,24 @@ export type StagedEnvelope = {
 }
 
 /**
+ * Write all of `chunk`: `FileHandle.write` may write fewer bytes than given,
+ * and a short write would stage an envelope that fails to decrypt.
+ */
+export async function writeAll(
+  handle: FileHandle,
+  chunk: Uint8Array
+): Promise<void> {
+  let offset = 0
+  while (offset < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(chunk, offset)
+    if (bytesWritten === 0) {
+      throw new Error('Writing the encrypted file wrote no bytes.')
+    }
+    offset += bytesWritten
+  }
+}
+
+/**
  * Pass 2: encrypt the planned inner CAR under a fresh piece key and write
  * `encrypted.fee` to `dir`, after checking with `statfs` that the disk has
  * room for it. Encryption draws a fresh salt each time, so the staged file
@@ -291,7 +316,7 @@ export async function stageEncrypted(
     try {
       for await (const chunk of encryption.envelope) {
         signal?.throwIfAborted()
-        await handle.write(chunk)
+        await writeAll(handle, chunk)
       }
       await handle.sync()
     } finally {
