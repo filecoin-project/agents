@@ -350,32 +350,42 @@ export function pinnedGroupKey(
   return live ? session.groupKeyId : undefined
 }
 
+/** The decoded chain of a Grant, read without checking its signatures. */
+type GrantChain = ReturnType<typeof decodeGrantText>['delivery']['chain']
+
 /**
- * The node a Grant claims, read without checking its signatures. Undefined
- * when it doesn't decode.
+ * The node a decoded Grant claims, when it is one `filecoin login` asks for:
+ * `groupKey` or `group:<path>`, never a `piece:` node.
  */
-function claimedNode(text: string): string | undefined {
+function claimedNode(chain: GrantChain): string | undefined {
+  const node = chain.links.at(-1)?.node
+  return node === 'groupKey' || node?.startsWith('group:') ? node : undefined
+}
+
+/** The chain of a Grant, or undefined when it doesn't decode. */
+function decodeChain(text: string): GrantChain | undefined {
   try {
-    return decodeGrantText(text).delivery.chain.links.at(-1)?.node
+    return decodeGrantText(text).delivery.chain
   } catch {
     return undefined
   }
 }
 
 /**
- * The group a refused Grant's next step asks for again: the session's open
- * request, else the node the Grant claims, else the widest node the session
- * holds. Undefined for the whole group key.
+ * The node a Grant login asks for again after `text` is refused: the
+ * session's open request, else the group key or group the Grant claims, else
+ * the widest node the session holds.
  */
-export function askedGroup(
+export function askedNode(
   session: Pick<StoredSession, 'grantRequest' | 'grants'>,
   text: string
 ): string | undefined {
-  const node =
+  const chain = decodeChain(text)
+  return (
     session.grantRequest?.node ??
-    claimedNode(text) ??
+    (chain && claimedNode(chain)) ??
     widestNode(session.grants)
-  return node == null ? undefined : groupOf(node)
+  )
 }
 
 /** A pasted Grant that opened, with its saved form. */
@@ -637,16 +647,13 @@ export async function describeGrants(
  * signatures, for a Grant that no longer opens. Empty when it doesn't decode.
  */
 function unverified(text: string): Pick<GrantStatus, 'group' | 'expiresAt'> {
-  try {
-    const { chain } = decodeGrantText(text).delivery
-    const node = claimedNode(text)
-    const group = node == null ? undefined : groupOf(node)
-    const expiresAt = isoDate(chain.expires)
-    return {
-      ...(group == null ? {} : { group }),
-      ...(expiresAt === undefined ? {} : { expiresAt }),
-    }
-  } catch {
-    return {}
+  const chain = decodeChain(text)
+  if (!chain) return {}
+  const node = claimedNode(chain)
+  const group = node == null ? undefined : groupOf(node)
+  const expiresAt = isoDate(chain.expires)
+  return {
+    ...(group == null ? {} : { group }),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   }
 }

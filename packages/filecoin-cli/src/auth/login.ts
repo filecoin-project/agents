@@ -10,6 +10,7 @@ import type { Address, Client, Transport } from 'viem'
 import type { Network } from '../network.ts'
 import { APPLICATION_SOURCE } from '../source.ts'
 import { formatUsdfc } from '../usdfc.ts'
+import { SCOPE_IDS } from './scope-ids.ts'
 import { type ScopeId, toPermissions } from './scopes.ts'
 
 /** Read client for the target chain. */
@@ -251,6 +252,20 @@ export type ReadScopesOptions = {
   root: Address
   signer: Address
   scopes: readonly ScopeId[]
+}
+
+/**
+ * Read the expiry of every scope for a session key in one call, for a caller
+ * that classifies several scope lists with {@link classifyScopes}.
+ */
+export async function readExpirations(
+  options: Omit<ReadScopesOptions, 'scopes'>
+): Promise<Partial<Expirations>> {
+  return await getExpirations(options.client, {
+    address: options.root,
+    sessionKeyAddress: options.signer,
+    permissions: toPermissions(SCOPE_IDS),
+  })
 }
 
 /** Read the requested scopes' expiries for a session key. */

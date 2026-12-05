@@ -4,7 +4,7 @@ import { type Address, getAddress, type Hex, isAddress } from 'viem'
 import type { App } from '../app.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
-import { grantFlag, grantSteps } from './grants.ts'
+import { grantCommand, grantFlag, grantSteps } from './grants.ts'
 import { buildAuthorizeUrl } from './login.ts'
 import { SCOPE_IDS } from './scope-ids.ts'
 import {
@@ -86,6 +86,12 @@ export type LoginPendingOptions = {
   approved?: boolean | undefined
   /** A message in place of the default one, for a Grant login. */
   message?: string | undefined
+  /**
+   * `--grant` brought a Grant for a key that waits for approval without
+   * asking for one: the link issues no Grant, so the agent runs the same
+   * `--grant` again once the user approves.
+   */
+  regrant?: boolean | undefined
 }
 
 /**
@@ -121,11 +127,18 @@ export function loginPending(
         by: 'user',
         description: `Open ${url} and approve the session key with your wallet`,
       },
-      {
-        by: 'agent',
-        command: loginCommand({ network, check: true }),
-        description: 'Confirm the saved key after the user approves',
-      },
+      options.regrant
+        ? {
+            by: 'agent',
+            command: grantCommand(network),
+            description:
+              'Import the same Grant again after the user approves; this also confirms the approval',
+          }
+        : {
+            by: 'agent',
+            command: loginCommand({ network, check: true }),
+            description: 'Confirm the saved key after the user approves',
+          },
     ],
   })
 }

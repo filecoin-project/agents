@@ -47,6 +47,16 @@ type Approval = {
 /** The fake chain: its height and the approvals the owner signed. */
 export const chain = { block: 100n, approvals: [] as Approval[] }
 
+/**
+ * Test hooks. `beforeCall` runs once, before the next `eth_call` is
+ * answered, so a test can run something while a login waits for the chain.
+ */
+export const hooks: {
+  beforeCall?: (() => Promise<void>) | undefined
+  /** `eth_call` requests answered since the test started. */
+  calls: number
+} = { calls: 0 }
+
 /** Approve `signer` for `scopes`, as the Filecoin Pay console would. */
 export function approve(
   signer: string,
@@ -155,11 +165,17 @@ const server = createServer((req, res) => {
   req.on('data', (chunk) => {
     body += chunk
   })
-  req.on('end', () => {
+  req.on('end', async () => {
     const request = JSON.parse(body) as {
       id: number
       method: string
       params: unknown[]
+    }
+    if (request.method === 'eth_call') hooks.calls += 1
+    const hook = request.method === 'eth_call' ? hooks.beforeCall : undefined
+    if (hook) {
+      hooks.beforeCall = undefined
+      await hook()
     }
     let reply: Record<string, unknown>
     try {
@@ -191,6 +207,8 @@ export function useRegistry(): Record<string, string> {
     openConfig(env.FILECOIN_CONFIG_DIR as string).delete('sessions.calibration')
     chain.block = 100n
     chain.approvals = []
+    hooks.beforeCall = undefined
+    hooks.calls = 0
   })
   return env
 }

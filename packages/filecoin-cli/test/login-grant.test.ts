@@ -29,7 +29,7 @@ import { cli } from '../src/cli.ts'
 import { status } from '../src/commands/status.ts'
 import type { StoredSession } from '../src/config.ts'
 import { openConfig, tempDir } from './helpers.ts'
-import { approve, OWNER, OWNER_KEY, useRegistry } from './registry.ts'
+import { approve, hooks, OWNER, OWNER_KEY, useRegistry } from './registry.ts'
 
 const env = useRegistry()
 
@@ -790,6 +790,115 @@ describe('review round 2', () => {
     })
     assert.match(text, /^ {2}grant: refused \(not-a-grant\)$/m)
     assert.match(text, /^ {2}group key: valid until 2027/m)
+  })
+})
+
+describe('review round 3', () => {
+  test('a human waiting to paste a Grant gets no status line under the prompt', async () => {
+    await login(['--encrypt'])
+    const key = saved()
+    approve(key.address, DEFAULT_SCOPES)
+    const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
+    prompts.grant = () => Promise.resolve(grant)
+    const done = await invoke(cli, ['login', '--no-open'], { env, tty: true })
+    assert.equal(done.exitCode, 0, done.stderr)
+    assert.match(done.stderr, /Waiting for approval on chain…/)
+    assert.ok(!done.stderr.includes('\x1b[2K'), 'no status line to clear')
+  })
+
+  test('a --check that ran beside an import keeps the imported Grant', async () => {
+    const key = await approvedAsking(['--group', 'photos'])
+    const grant = await makeGrant({
+      sessionKey: key.privateKey as Hex,
+      group: 'photos',
+    })
+    assert.equal((await login(['--check'])).error, undefined)
+    let imported: Result | undefined
+    // The import runs while --check waits for its scope read.
+    hooks.beforeCall = async () => {
+      imported = await login(['--grant', grant])
+    }
+    const checked = await login(['--check'])
+    assert.equal(checked.error, undefined, String(checked.error?.message))
+    assert.equal(imported?.error, undefined, String(imported?.error?.message))
+    assert.equal(saved().grants?.[0]?.node, 'group:photos')
+    assert.equal(saved().grantRequest, undefined)
+  })
+
+  test('a paste answers the request its prompt showed', async () => {
+    const key = await approvedAsking(['--group', 'photos'])
+    const docs = await makeGrant({
+      sessionKey: key.privateKey as Hex,
+      group: 'docs',
+    })
+    const result = await (async () => {
+      prompts.grant = async () => {
+        // Another login asks for docs while this prompt waits.
+        await login(['--group', 'docs'])
+        return docs
+      }
+      const done = await invoke(cli, ['login', '--no-open', '--json'], {
+        env,
+        tty: true,
+      })
+      return assertContract(done) as Result
+    })()
+    assert.equal(result.error?.code, 'login_pending')
+    assert.match(result.error?.message ?? '', /asked for group photos/)
+  })
+
+  test('a conflict step asks for no Grant without addPieces', async () => {
+    await login(['--encrypt'])
+    const result = await login(['--scopes', 'terminateService'])
+    assert.equal(result.error?.code, 'session_conflict')
+    assert.equal(
+      steps(result)?.at(-1)?.[1],
+      'filecoin login --network calibration --fresh --scopes terminateService'
+    )
+  })
+
+  test('permission_denied keeps the group in its --fresh step', async () => {
+    await login()
+    approve(saved().address, ['addPieces'])
+    assert.equal((await login(['--check'])).error?.code, 'permission_denied')
+    hooks.calls = 0
+    const result = await login(['--group', 'photos', '--scopes', 'addPieces'])
+    assert.equal(result.error?.code, 'permission_denied')
+    assert.equal(hooks.calls, 1, 'one read of every scope')
+    assert.equal(
+      steps(result)?.at(-1)?.[1],
+      'filecoin login --network calibration --fresh --group photos'
+    )
+  })
+
+  test('--grant on a pending key that holds no scope steps to --fresh', async () => {
+    await login(['--encrypt'])
+    const key = saved()
+    approve(key.address, ['terminateService'])
+    const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
+    const result = await login(['--grant', grant])
+    assert.equal(result.error?.code, 'session_expired')
+    assert.equal(
+      steps(result)?.at(-1)?.[1],
+      'filecoin login --network calibration --fresh --encrypt'
+    )
+  })
+
+  test('--grant on a pending key that asked for no Grant runs again after approval', async () => {
+    await login()
+    const key = saved()
+    const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
+    const result = await login(['--grant', grant])
+    assert.equal(result.error?.code, 'login_pending')
+    assert.doesNotMatch(result.error?.message ?? '', /Grant/)
+    const url = new URL(String(result.error?.details?.url))
+    assert.equal(url.searchParams.get('node'), null)
+    assert.deepEqual(steps(result), [
+      ['user', undefined],
+      ['agent', IMPORT],
+    ])
+    approve(key.address, DEFAULT_SCOPES)
+    assert.equal((await login(['--grant', grant])).error, undefined)
   })
 })
 
