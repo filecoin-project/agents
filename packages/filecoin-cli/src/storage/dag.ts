@@ -1,14 +1,10 @@
 import { constants } from 'node:fs'
-import {
-  copyFile,
-  type FileHandle,
-  mkdir,
-  open,
-  rename,
-  rm,
-  stat,
-} from 'node:fs/promises'
+import { copyFile, mkdir, open, rename, rm, stat } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
+import {
+  ENVELOPE_PROBE_BYTES,
+  isEnvelope,
+} from '@filecoin-project/encryption/envelope'
 import { readBlockHead, readHeader } from '@ipld/car/decoder'
 import * as DagPb from '@ipld/dag-pb'
 import { CliError } from 'clipact'
@@ -48,24 +44,86 @@ export type DownloadDagOptions = {
   overwrite?: boolean
   /** Error for a 404, such as content the provider has not indexed yet. */
   notFound?: () => CliError
+  /** Decrypt a root file that is an encrypted upload, instead of writing it. */
+  decrypt?: DecryptRoot
   fetch?: typeof globalThis.fetch
   signal?: AbortSignal
+}
+
+/** What {@link DecryptRoot.open} wrote. */
+export type Decrypted = {
+  kind: 'file' | 'folder'
+  /** The written file or directory. */
+  output: string
+  size: number
+  files: number
+}
+
+/**
+ * A decryption that has checked every byte and holds its output staged,
+ * until {@link downloadDag} knows the download is complete too.
+ */
+export type StagedDecryption = {
+  /** Move the output into place. */
+  publish(): Promise<Decrypted>
+  /** Remove the staged output. */
+  discard(): Promise<void>
+}
+
+/**
+ * How {@link downloadDag} treats a root file that is an FEE envelope. With
+ * `require`, the root must be one file and every byte of it goes to `open`,
+ * for a resource that local state records as encrypted. With `detect`, the
+ * walk holds the first {@link ENVELOPE_PROBE_BYTES} of a root file, or all of
+ * a smaller one, and streams the file to `open` only when they parse as an
+ * envelope; anything else is written as a plain download.
+ */
+export type DecryptRoot = {
+  mode: 'require' | 'detect'
+  /**
+   * Decrypt the envelope bytes as they arrive into a staged output, which
+   * `downloadDag` publishes only once the CAR has ended and the walk has
+   * checked every block. The stream errors when the download fails, and
+   * `open` must then remove anything it wrote. Rejecting cancels the
+   * download.
+   */
+  open(envelope: ReadableStream<Uint8Array>): Promise<StagedDecryption>
 }
 
 /** Result of {@link downloadDag}. */
 export type DownloadDagResult = {
   /** `folder` when the root is a UnixFS directory, else `file`. */
   kind: 'file' | 'folder'
+  /** The written file or directory. */
+  output: string
   /** Bytes written to `output`: the sum of the extracted files' sizes. */
   size: number
   files: number
   /** URL the CAR came from, after redirects. */
   url: string
+  /** Set when the root was an encrypted upload that `decrypt` opened. */
+  encrypted?: true
+}
+
+/** Where the bytes of a file go: a file on disk, or a decryption. */
+type Out = {
+  write(bytes: Uint8Array): Promise<void>
+  /** The file is complete. */
+  close(): Promise<void>
+  /** The walk failed: release the file, and fail a decryption with `reason`. */
+  abort(reason: unknown): Promise<void>
+  /**
+   * Read back bytes written at `offset`, for a repeat the CAR left out.
+   * Undefined when they can't be read back, as for bytes already decrypted.
+   */
+  read(offset: number, length: number): Promise<Uint8Array | undefined>
+  /** Whether `path` holds the bytes, so a repeat of the whole file is a copy. */
+  readonly onDisk: boolean
 }
 
 /** A file being written, fed by its blocks in order. */
 type Sink = {
-  handle: FileHandle
+  out: Out
   path: string
   written: number
   expected: number
@@ -74,7 +132,7 @@ type Sink = {
 }
 
 /** Where the bytes of a raw block were written. */
-type Span = { path: string; offset: number; length: number }
+type Span = { out: Out; offset: number; length: number }
 
 /** What a block is to the walk: a named entry, a file's chunk, or a HAMT shard. */
 type Role =
@@ -101,26 +159,146 @@ function keyOf(cid: CID): string {
   return CID.createV1(cid.code, cid.multihash).toString()
 }
 
-/** Read `span.length` bytes at `span.offset` from a file already written. */
-async function readSpan(span: Span): Promise<Uint8Array> {
-  const handle = await open(span.path, 'r')
+/** Read `length` bytes at `offset` from a file already written. */
+async function readAt(
+  path: string,
+  offset: number,
+  length: number
+): Promise<Uint8Array> {
+  const handle = await open(path, 'r')
   try {
-    const bytes = new Uint8Array(span.length)
+    const bytes = new Uint8Array(length)
     let read = 0
-    while (read < span.length) {
+    while (read < length) {
       const { bytesRead } = await handle.read(
         bytes,
         read,
-        span.length - read,
-        span.offset + read
+        length - read,
+        offset + read
       )
-      if (bytesRead === 0)
-        throw new Error(`${span.path} is shorter than written.`)
+      if (bytesRead === 0) throw new Error(`${path} is shorter than written.`)
       read += bytesRead
     }
     return bytes
   } finally {
     await handle.close()
+  }
+}
+
+/** An {@link Out} that writes a new file at `path`, which must be absent. */
+async function fileOut(path: string): Promise<Out> {
+  const handle = await open(path, 'wx')
+  return {
+    onDisk: true,
+    async write(bytes) {
+      let offset = 0
+      while (offset < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, offset)
+        if (bytesWritten === 0) throw new Error(`Can't write ${path}.`)
+        offset += bytesWritten
+      }
+    },
+    close: () => handle.close(),
+    abort: () => handle.close(),
+    read: (offset, length) => readAt(path, offset, length),
+  }
+}
+
+/**
+ * The decryption's side of the stream closed while the walk was writing to
+ * it: the decryption failed, and its error is the one to report.
+ */
+class DecryptionClosed extends Error {
+  override name = 'DecryptionClosed'
+}
+
+/**
+ * An {@link Out} that streams a root file's bytes to `decrypt`. A write waits
+ * until the decryption takes the bytes, so a slow disk slows the download
+ * instead of filling memory. `decrypting` settles with the decryption.
+ */
+function decryptOut(decrypt: DecryptRoot): {
+  out: Out
+  decrypting: Promise<StagedDecryption>
+} {
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
+  const writer = writable.getWriter()
+  const decrypting = decrypt.open(readable)
+  // A decryption that fails, even before it reads, fails the next write.
+  decrypting.catch((reason: unknown) =>
+    writer.abort(reason).catch(() => undefined)
+  )
+  const closed = () => {
+    throw new DecryptionClosed('The decryption stopped reading.')
+  }
+  return {
+    decrypting,
+    out: {
+      onDisk: false,
+      write: (bytes) => writer.write(bytes).catch(closed),
+      close: () => writer.close().catch(closed),
+      abort: (reason) => writer.abort(reason).catch(() => undefined),
+      read: () => Promise.resolve(undefined),
+    },
+  }
+}
+
+/** One buffer holding `chunks`, in order. */
+function concat(chunks: readonly Uint8Array[]): Uint8Array {
+  if (chunks.length === 1) return chunks[0] as Uint8Array
+  const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  return bytes
+}
+
+/**
+ * The {@link Out} of a root file when `get` may decrypt it: it holds the
+ * first `probe` bytes, or the whole file when it is smaller, then lets
+ * `choose` pick where the file goes from those bytes, and passes them on.
+ */
+function probeOut(
+  probe: number,
+  choose: (head: Uint8Array) => Promise<Out>
+): Out {
+  let head: Uint8Array[] = []
+  let held = 0
+  let target: Out | undefined
+  const decide = async (): Promise<Out> => {
+    const bytes = concat(head)
+    head = []
+    target = await choose(bytes)
+    if (bytes.length) await target.write(bytes)
+    return target
+  }
+  return {
+    get onDisk() {
+      return target?.onDisk ?? false
+    },
+    async write(bytes) {
+      if (target) return target.write(bytes)
+      head.push(bytes)
+      held += bytes.length
+      if (held >= probe) await decide()
+    },
+    async close() {
+      await (target ?? (await decide())).close()
+    },
+    async abort(reason) {
+      await target?.abort(reason)
+    },
+    read(offset, length) {
+      if (target) return target.read(offset, length)
+      const bytes = concat(head)
+      return Promise.resolve(
+        offset + length <= bytes.length
+          ? bytes.slice(offset, offset + length)
+          : undefined
+      )
+    },
   }
 }
 
@@ -315,11 +493,30 @@ function unsafe(message: string): CliError {
 export async function downloadDag(
   options: DownloadDagOptions
 ): Promise<DownloadDagResult> {
+  const { decrypt } = options
   const output = resolve(options.output)
-  const existing = await stat(output).catch(() => undefined)
-  if (existing && !(options.overwrite && existing.isFile())) {
-    throw outputExists(options.output)
+  let existing = await stat(output).catch(() => undefined)
+  // `output` takes the download only when it is not decrypted: with
+  // `decrypt`, it is checked once the walk knows.
+  const tmp = `${output}.filecoin-partial`
+  // The plain download's partial path, cleared only once the download is
+  // known to be plain: a decryption stages elsewhere.
+  let prepared = false
+  const prepare = async () => {
+    prepared = true
+    await rm(tmp, { recursive: true, force: true })
+    await mkdir(dirname(output), { recursive: true })
   }
+  const claim = async (kind: 'file' | 'folder') => {
+    if (decrypt) existing = await stat(output).catch(() => undefined)
+    if (
+      existing &&
+      !(kind === 'file' && options.overwrite && existing.isFile())
+    )
+      throw outputExists(options.output)
+    if (decrypt) await prepare()
+  }
+  if (!decrypt) await claim('file')
   const root = CID.parse(options.rootCid)
   // Aborted when the walk fails, so the provider stops sending: leaving the
   // block loop does not cancel the body under the CAR reader.
@@ -344,12 +541,14 @@ export async function downloadDag(
   }
   // With `dups=y` every repeat arrives again, so there is nothing to keep.
   const reuse = !/dups=y/.test(type)
+  // Only a response that passed those checks clears the partial path.
+  if (!decrypt) await prepare()
 
-  const tmp = `${output}.filecoin-partial`
-  await rm(tmp, { recursive: true, force: true })
-  await mkdir(dirname(output), { recursive: true })
-  const walk = new DagWalk(root, tmp, reuse, (kind) => {
-    if (kind === 'folder' && existing) throw outputExists(options.output)
+  const walk = new DagWalk(root, tmp, reuse, {
+    claim,
+    decrypt,
+    // Stop the download as soon as the decryption fails.
+    stop: () => stop.abort(),
   })
   try {
     const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
@@ -362,15 +561,53 @@ export async function downloadDag(
       await walk.next(block.cid, block.bytes)
     }
     await walk.end()
+    if (walk.decrypting) {
+      // The CAR has ended and every block checked out: only now does the
+      // decrypted output move into place.
+      const staged = await walk.decrypting
+      return { ...(await staged.publish()), url, encrypted: true }
+    }
+    if (!prepared) throw new Error('The walk ended without decrypting.')
     if (existing) await rm(output, { force: true })
     await rename(tmp, output)
-    return { kind: walk.kind, size: walk.bytes, files: walk.files, url }
+    return {
+      kind: walk.kind,
+      output,
+      size: walk.bytes,
+      files: walk.files,
+      url,
+    }
   } catch (error) {
-    await walk.abort()
+    await walk.abort(error)
     stop.abort()
-    await rm(tmp, { recursive: true, force: true })
+    if (prepared) await rm(tmp, { recursive: true, force: true })
+    // Wait for the decryption to settle, and remove a staged output: the
+    // download failed after the decryption checked every byte it got. When
+    // the decryption failed first, the walk's error is only the download it
+    // stopped.
+    const settled = await walk.decrypting?.then(
+      (staged) => ({ staged }),
+      (reason: unknown) => ({ reason })
+    )
+    if (settled && 'staged' in settled) await settled.staged.discard()
+    if (
+      settled &&
+      'reason' in settled &&
+      (walk.decryptFailedFirst || error instanceof DecryptionClosed)
+    ) {
+      throw settled.reason
+    }
     throw error
   }
+}
+
+/** What {@link DagWalk} calls out to. */
+type WalkHooks = {
+  /** Check that the output can take a plain root of this kind. */
+  claim(kind: 'file' | 'folder'): Promise<void>
+  decrypt?: DecryptRoot | undefined
+  /** Called when the decryption fails before the walk does. */
+  stop(): void
 }
 
 /**
@@ -386,10 +623,15 @@ class DagWalk {
   files = 0
   /** Bytes of the files written so far, copies of repeats included. */
   bytes = 0
+  /** The decryption of the root, once the root is an envelope. */
+  decrypting: Promise<StagedDecryption> | undefined
+  /** Whether the decryption failed before the walk did. */
+  decryptFailedFirst = false
   readonly #target: string
   readonly #stack: Frame[]
   readonly #open = new Set<Sink>()
-  readonly #onRoot: (kind: 'file' | 'folder') => void
+  readonly #hooks: WalkHooks
+  #failed = false
   readonly #reuse: boolean
   /** Raw blocks by key: where their bytes were written. */
   readonly #spans = new Map<string, Span>()
@@ -399,15 +641,10 @@ class DagWalk {
   readonly #files = new Map<string, { path: string; size: number }>()
 
   /** Start a walk that extracts `root` to `target`. */
-  constructor(
-    root: CID,
-    target: string,
-    reuse: boolean,
-    onRoot: (kind: 'file' | 'folder') => void
-  ) {
+  constructor(root: CID, target: string, reuse: boolean, hooks: WalkHooks) {
     this.#target = target
     this.#reuse = reuse
-    this.#onRoot = onRoot
+    this.#hooks = hooks
     this.#stack = [
       { cid: root, role: { kind: 'entry', path: target, root: true } },
     ]
@@ -468,16 +705,19 @@ class DagWalk {
       return true
     }
     const span = this.#spans.get(key)
-    const node = span ? await readSpan(span) : this.#nodes.get(key)
+    const node = span
+      ? await span.out.read(span.offset, span.length)
+      : this.#nodes.get(key)
     if (!node) return false
     this.#stack.pop()
     await this.#visit(role, frame.cid, node)
     return true
   }
 
-  /** Close any file left open by a failed walk. */
-  async abort(): Promise<void> {
-    await Promise.all([...this.#open].map((sink) => sink.handle.close()))
+  /** Close any file left open by a failed walk, and fail a decryption. */
+  async abort(reason: unknown): Promise<void> {
+    this.#failed = true
+    await Promise.all([...this.#open].map((sink) => sink.out.abort(reason)))
     this.#open.clear()
   }
 
@@ -509,12 +749,12 @@ class DagWalk {
       if (role.kind === 'chunk') {
         sink = role.sink
       } else {
-        this.#found(role, 'file')
-        sink = await this.#create(role.path, bytes.length, key)
+        await this.#found(role, 'file')
+        sink = await this.#create(role, bytes.length, key)
       }
       if (this.#reuse && !this.#spans.has(key)) {
         this.#spans.set(key, {
-          path: sink.path,
+          out: sink.out,
           offset: sink.written,
           length: bytes.length,
         })
@@ -544,8 +784,8 @@ class DagWalk {
       if (role.kind === 'chunk') {
         sink = role.sink
       } else {
-        this.#found(role, 'file')
-        sink = await this.#create(role.path, Number(unixfs.fileSize()), key)
+        await this.#found(role, 'file')
+        sink = await this.#create(role, Number(unixfs.fileSize()), key)
         this.#stack.push({ close: sink })
       }
       if (unixfs.data?.length) await this.#write(sink, unixfs.data)
@@ -561,7 +801,7 @@ class DagWalk {
     if (unixfs.type === 'directory') {
       if (role.kind === 'shard')
         throw invalid(`Shard ${describe(cid)} is a directory.`)
-      this.#found(role, 'folder')
+      await this.#found(role, 'folder')
       await mkdir(role.path, { recursive: true })
       for (const link of links) {
         this.#stack.push({
@@ -573,7 +813,7 @@ class DagWalk {
     }
     if (unixfs.type === 'hamt-sharded-directory') {
       if (role.kind === 'entry') {
-        this.#found(role, 'folder')
+        await this.#found(role, 'folder')
         await mkdir(role.path, { recursive: true })
       }
       // Each link name starts with its bucket index in hex; a name of only
@@ -601,12 +841,20 @@ class DagWalk {
     )
   }
 
-  /** Record the root's kind, the first time an entry is the root. */
-  #found(role: Role, kind: 'file' | 'folder'): void {
-    if (role.kind === 'entry' && role.root) {
-      this.kind = kind
-      this.#onRoot(kind)
+  /**
+   * Record the root's kind, the first time an entry is the root. A plain
+   * folder claims the output here, and a plain file once its first bytes
+   * show it is not an envelope.
+   */
+  async #found(role: Role, kind: 'file' | 'folder'): Promise<void> {
+    if (!(role.kind === 'entry' && role.root)) return
+    this.kind = kind
+    const { decrypt } = this.#hooks
+    if (kind === 'file' && decrypt) return
+    if (decrypt?.mode === 'require') {
+      throw invalid('The encrypted upload is a folder, not one encrypted file.')
     }
+    await this.#hooks.claim(kind)
   }
 
   /**
@@ -631,13 +879,50 @@ class DagWalk {
     return path
   }
 
-  /** Open a new file of the tree for writing; `key` names its root block. */
-  async #create(path: string, expected: number, key: string): Promise<Sink> {
-    const handle = await open(path, 'wx')
-    const sink = { handle, path, written: 0, expected, key }
+  /**
+   * Open a new file of the tree for writing; `key` names its root block. A
+   * root file goes to the decryption when it is an envelope.
+   */
+  async #create(
+    role: { path: string; root?: boolean },
+    expected: number,
+    key: string
+  ): Promise<Sink> {
+    const { path } = role
+    const { decrypt } = this.#hooks
+    const out =
+      role.root && decrypt
+        ? probeOut(
+            decrypt.mode === 'require'
+              ? 0
+              : Math.min(ENVELOPE_PROBE_BYTES, expected),
+            (head) => this.#choose(decrypt, head, path)
+          )
+        : await fileOut(path)
+    const sink = { out, path, written: 0, expected, key }
     this.#open.add(sink)
     this.files++
     return sink
+  }
+
+  /** Where a root file goes, from its first bytes: a decryption or `path`. */
+  async #choose(
+    decrypt: DecryptRoot,
+    head: Uint8Array,
+    path: string
+  ): Promise<Out> {
+    if (decrypt.mode === 'require' || (await isEnvelope(head))) {
+      const { out, decrypting } = decryptOut(decrypt)
+      this.decrypting = decrypting
+      decrypting.catch(() => {
+        if (this.#failed) return
+        this.decryptFailedFirst = true
+        this.#hooks.stop()
+      })
+      return out
+    }
+    await this.#hooks.claim('file')
+    return await fileOut(path)
   }
 
   /** Append bytes to a file, refusing more than its UnixFS size. */
@@ -646,24 +931,26 @@ class DagWalk {
     if (sink.written > sink.expected) {
       throw invalid(`${sink.path} is larger than its UnixFS size.`)
     }
-    let offset = 0
-    while (offset < bytes.length) {
-      const { bytesWritten } = await sink.handle.write(bytes, offset)
-      offset += bytesWritten
-    }
+    await sink.out.write(bytes)
   }
 
   /** Close a finished file and check its size. */
   async #close(sink: Sink): Promise<void> {
-    this.#open.delete(sink)
-    await sink.handle.close()
+    // Checked before the close, which ends a decryption's stream.
     if (sink.written !== sink.expected) {
       throw invalid(
         `${sink.path} has ${sink.written} bytes, but its UnixFS size is ${sink.expected}.`
       )
     }
+    this.#open.delete(sink)
+    await sink.out.close()
     this.bytes += sink.written
-    if (this.#reuse && sink.key && !this.#files.has(sink.key)) {
+    if (
+      this.#reuse &&
+      sink.out.onDisk &&
+      sink.key &&
+      !this.#files.has(sink.key)
+    ) {
       this.#files.set(sink.key, { path: sink.path, size: sink.written })
     }
   }

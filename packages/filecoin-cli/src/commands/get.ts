@@ -1,13 +1,20 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
 import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
-import { account, accountEnv, formatBytes } from './shared.ts'
+import {
+  account,
+  accountEnv,
+  encryptionAccount,
+  encryptionAccountEnv,
+  formatBytes,
+} from './shared.ts'
 
 /**
  * `filecoin get <target>`: download and verify a resource, a PieceCID, or an
  * IPFS CID. A PieceCID gets the exact stored bytes, checked against it. A
  * root CID, or the ref of a file or folder stored as a CAR, gets the
- * extracted file or folder, checked block by block.
+ * extracted file or folder, checked block by block. An encrypted upload is
+ * decrypted with the session's Grants as it streams.
  *
  * @see ../../../../docs/filecoin/architecture.md#the-get-flow
  */
@@ -28,14 +35,15 @@ export const get = defineCommand({
       .string()
       .optional()
       .describe(
-        'Output path (default: the resource name, with .car for the PieceCID of a CAR; else the CID)'
+        'Output path (default: the resource name, with .car for the PieceCID of a CAR; the original name of an encrypted upload; else the CID)'
       ),
     force: z.boolean().default(false).describe('Overwrite an existing file'),
     ...account,
+    ...encryptionAccount,
   }),
   positionals: ['target'],
-  env: accountEnv,
-  secrets: ['sessionKey'],
+  env: { ...accountEnv, ...encryptionAccountEnv },
+  secrets: ['sessionKey', 'grant'],
   output: z.object({
     kind: z.enum(['file', 'folder']),
     ref: z.string().optional(),
@@ -59,12 +67,21 @@ export const get = defineCommand({
         'Bytes written to output: the extracted files, or the piece as stored'
       ),
     files: z.number().int().optional().describe('Files extracted'),
+    encrypted: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Set when the root was an encrypted upload, decrypted with the session Grants; rootCid is the encrypted root CID'
+      ),
     url: z.string().describe('URL the bytes came from, after redirects'),
   }),
   errors: [
     ...STORAGE_ERRORS,
     ErrorCodes.authRequired,
     ErrorCodes.loginPending,
+    ErrorCodes.grantRequired,
+    ErrorCodes.grantRefused,
+    ErrorCodes.decryptFailed,
     ErrorCodes.notFound,
     ErrorCodes.outputExists,
     ErrorCodes.verificationFailed,
@@ -72,6 +89,6 @@ export const get = defineCommand({
   ],
   idempotent: true,
   human: (data) =>
-    `Wrote ${data.output} (${formatBytes(data.size)}${data.files == null ? '' : `, ${data.files} files`}), verified against ${data.rootCid ?? data.pieceCid}`,
+    `Wrote ${data.output} (${formatBytes(data.size)}${data.files == null ? '' : `, ${data.files} files`}), ${data.encrypted ? 'decrypted and ' : ''}verified against ${data.rootCid ?? data.pieceCid}`,
   handler: () => import('../handlers/get.ts'),
 })
