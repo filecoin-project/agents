@@ -6,21 +6,21 @@ This document explains how the app works and why. The [decision log](#decision-l
 
 ## What a visitor sees
 
-| Address                                | Result                                                        |
-| -------------------------------------- | ------------------------------------------------------------- |
-| A folder that has an `index.html`      | The folder as a web page, in the tab, with no frame around it |
-| A folder without an `index.html`       | A file tree, with the folder's README open beside it          |
-| An HTML file                           | The page                                                      |
-| An image                               | A viewer with zoom and pan                                    |
-| A video or audio file                  | The browser's player, with seeking                            |
-| A source file                          | Highlighted code                                              |
-| A Markdown file                        | The rendered document, with a switch to its source            |
-| A PDF                                  | The pages, drawn as they scroll into view                     |
-| Any other file                         | Its size and a download button                                |
-| A PieceCID v2 of a CAR                 | The CAR's root, as any of the rows above                      |
-| A PieceCID v2 of any other bytes       | The bytes as one file, in the viewer its first bytes pick     |
-| A share link (`#v1/{cid}&d=…`)         | The decrypted upload in the same file tree and viewers        |
-| An encrypted root CID without its link | A prompt for the share link                                   |
+| Address                                | Result                                                           |
+| -------------------------------------- | ---------------------------------------------------------------- |
+| A folder that has an `index.html`      | The folder as a web page, in the tab, with no frame around it    |
+| A folder without an `index.html`       | A file tree, with the folder's README open beside it             |
+| An HTML file                           | The page                                                         |
+| An image                               | A viewer with zoom and pan                                       |
+| A video or audio file                  | The browser's player, with seeking                               |
+| A source file                          | Highlighted code                                                 |
+| A Markdown file                        | The rendered document, with a switch to its source               |
+| A PDF                                  | The pages, drawn as they scroll into view                        |
+| Any other file                         | Its size and a download button                                   |
+| A PieceCID v2 of a CAR                 | The CAR's root, as any of the rows above                         |
+| A PieceCID v2 of any other bytes       | The bytes as one file, in the viewer its first bytes pick        |
+| A share link (`#v1/{cid}&d=…`)         | The decrypted upload in the same file tree and viewers           |
+| An encrypted root CID without its link | A prompt for the share link, and a button for the owner's wallet |
 
 The original request said "folders with index.html should render file tree". A folder with an `index.html` was already assigned to render as a web page, so this document reads that line as "folders without index.html". `/_fp/browse/` shows the file tree for any folder, including one with an `index.html`.
 
@@ -28,17 +28,18 @@ The original request said "folders with index.html should render file tree". A f
 
 Each root gets an origin of its own, so the browser's same-origin policy keeps one site's storage, host-only cookies, and service worker away from every other site. A cookie set with `Domain=filecoin.page` is shared by all of them until the domain is on the Public Suffix List, as [Limits and follow-ups](#limits-and-follow-ups) says.
 
-| Address                                    | Serves                                                                                |
-| ------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `https://{cid}.filecoin.page/{path}`       | A path under a root CID. The label is the CIDv1 in base32                             |
-| `https://{inlined-name}.filecoin.page/`    | What a DNSLink name points at. `docs.ipfs.tech` is `docs-ipfs-tech`                   |
-| `https://filecoin.page/ipfs/{cid}/{path}`  | A redirect to the CID's origin                                                        |
-| `https://filecoin.page/ipns/{name}/{path}` | A redirect to the name's origin                                                       |
-| `https://p{digest}.filecoin.page/{path}`   | A piece, named by its PieceCID v2. [Pieces](#pieces) has the label's format           |
-| `https://filecoin.page/piece/{pieceCid}`   | A redirect to the piece's origin. `/ipfs/{pieceCid}` redirects there too              |
-| `https://filecoin.page/#v1/{cid}&d=…`      | A share link. The page moves it to `/_fp/share` on the CID's origin, fragment and all |
-| `https://filecoin.page/`                   | The home page, with one box that takes any of the above                               |
-| `https://filecoin.page/help`               | The help page: every address above, the viewers, shares, pieces, and the errors       |
+| Address                                    | Serves                                                                                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `https://{cid}.filecoin.page/{path}`       | A path under a root CID. The label is the CIDv1 in base32                                                                                              |
+| `https://{inlined-name}.filecoin.page/`    | What a DNSLink name points at. `docs.ipfs.tech` is `docs-ipfs-tech`                                                                                    |
+| `https://filecoin.page/ipfs/{cid}/{path}`  | A redirect to the CID's origin                                                                                                                         |
+| `https://filecoin.page/ipns/{name}/{path}` | A redirect to the name's origin                                                                                                                        |
+| `https://p{digest}.filecoin.page/{path}`   | A piece, named by its PieceCID v2. [Pieces](#pieces) has the label's format                                                                            |
+| `https://filecoin.page/piece/{pieceCid}`   | A redirect to the piece's origin. `/ipfs/{pieceCid}` redirects there too                                                                               |
+| `https://filecoin.page/#v1/{cid}&d=…`      | A share link. The page moves it to `/_fp/share` on the CID's origin, fragment and all                                                                  |
+| `https://filecoin.page/`                   | The home page, with one box that takes any of the above                                                                                                |
+| `https://filecoin.page/help`               | The help page: every address above, the viewers, shares, pieces, and the errors                                                                        |
+| `https://filecoin.page/unlock/{cid}`       | Opens an encrypted upload with the wallet that uploaded it. See [Opening an upload with the owner's wallet](#opening-an-upload-with-the-owners-wallet) |
 
 The help page is on the apex only. On a content origin `/help` belongs to the stored content, so the header of every app screen and the menu of the Verified badge link to the apex.
 
@@ -220,6 +221,29 @@ Four rules protect the person who opens a share:
 
 `archive.open(path, { offset, length })` is new in the encryption package. It decrypts only the leaves a range overlaps, which is what lets a video in a share seek.
 
+### Opening an upload with the owner's wallet
+
+An owner can open their own upload without a share link. The prompt for the link on a root CID's origin has an **Open with your wallet** button, which goes to `https://filecoin.page/unlock/{cid}`. That page, in `src/app/unlock.tsx` and `src/app/owner.ts`, runs these steps:
+
+1. It fetches the root with a `Gateway` of its own, in the page, and checks every block against its CID. The root must be the envelope alone: the file itself, or a folder that holds only `encrypted.fee`. A folder's listing must end untruncated, because a listing cut at its budget can show one entry and leave out the rest.
+2. It reads the envelope's header and shows the owner that `foc/own` names. It also starts to look up the owner's data sets on mainnet and calibration through the Filecoin API's `/v1/{network}/data-sets?owner=`, for the commitment (`foc/kc`) they record for the envelope's group key id.
+3. It lists the browser's wallets with [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963), or `window.ethereum` when none answers within 400 ms. It keeps listening, so a wallet that loads late still joins the list. The visitor picks one, and the page asks it for its accounts with viem. An account other than the owner gets an error before anything is signed.
+4. `ownerKeyResolver` asks the wallet to sign `GroupKey`. With the commitment it asks once, and Keysmith checks the derived key against the commitment. Without one it asks twice, and Keysmith compares the two signatures to check that the wallet signs deterministically. `openArchive` then decrypts the upload's metadata with the piece key.
+5. `createShare` writes an open share link for `https://{cid}.filecoin.page/_fp/share`, and the page replaces itself with it. From there the share path above takes over.
+
+`createShare` derives the key again, so Keysmith asks for the signatures again. `rememberSignatures` in `src/app/wallet.ts` gives the wallet each message once with a commitment, or twice without, and answers later requests with the first signature. The wallet asks once in all, or twice, and every real signature still reaches Keysmith's check.
+
+The commitment comes from the API, so the page treats it as a hint. A lookup that fails, takes more than 4 seconds, or finds networks that disagree gives none, and the wallet signs twice. A commitment that doesn't match the key fails as Keysmith's `commitment-mismatch`. The page then asks for one more signature and compares the two, so a wrong commitment costs a prompt and no more. A wallet that signs another way each time still fails that comparison.
+
+The `GroupKey` signature is the root of every key under its group key, as [FilOzone/synapse-sdk#1110](https://github.com/FilOzone/synapse-sdk/issues/1110) describes. Anyone who gets it can read every upload under that group key. These rules keep it on the apex:
+
+- **Only the apex asks for it.** A stored site on `{cid}.filecoin.page` can run its own script, and its wallet prompt would also name filecoin.page. The help page tells visitors to sign only on filecoin.page itself.
+- **The apex sends `Cross-Origin-Opener-Policy: same-origin` and `frame-ancestors 'none'`.** A content origin that opens the apex in a popup keeps no handle on it, and no page can frame it to disguise the click that starts a signature.
+- **The link goes only to an envelope stored alone.** The share link carries the piece key to the root's origin. A folder with an `index.html` beside a copy of someone's `encrypted.fee` would run a script on that origin, and the script could read the key. The unlock page refuses such a folder, so no stored script runs where the key lands.
+- **The key has to open the upload before any link is written.** The envelope's header isn't authenticated. A header copied from upload A with upload B's salt would make the wallet derive B's key. `openArchive` checks the chunk tags, which fail for a forged header, so B's key never reaches a link.
+
+A wallet needs a secp256k1 key of its own that signs with RFC 6979, such as MetaMask or a Ledger. Keysmith refuses a smart contract wallet's signature as `invalid-signature`, and a wallet whose two signatures differ as `non-deterministic-signer`. The unlock page says which one happened. The signing domain names no chain, so the wallet's network doesn't matter. An upload inside a piece opens with its share link only, because the piece's root has no origin of its own that the unlock page could check.
+
 ## The viewers
 
 The shell, `src/app/main.ts`, is plain TypeScript that draws nothing. It is the only script a first visit waits for, and it is about 30 kB. A stored website's first visit loads the shell, starts the service worker, and reloads into the site.
@@ -249,7 +273,7 @@ A Cloudflare Worker with [static assets](https://developers.cloudflare.com/worke
 
 - `/ipfs/{cid}` and `/ipns/{name}` on the apex, with a redirect to the content origin.
 - A missing file under `/_fp/`, with a 404. A shell with a 200 in its place could be cached as that file.
-- Every other path on every host, with the shell and its Content Security Policy. A tab that navigates to a root CID's host also gets two `Link` headers that preload the router lookups, so the lookups start before the shell's script has loaded. The service worker's own request for the shell gets none, so a later visit preloads nothing.
+- Every other path on every host, with the shell and its Content Security Policy. The apex's shell also gets `Cross-Origin-Opener-Policy: same-origin`, and `frame-ancestors 'none'` in its policy. A tab that navigates to a root CID's host also gets two `Link` headers that preload the router lookups, so the lookups start before the shell's script has loaded. The service worker's own request for the shell gets none, so a later visit preloads nothing.
 
 `wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. Since then the `filecoin-page` workflow deploys on a push to `main`, with a token for that account in the `fil-page-production` environment.
 
@@ -371,6 +395,10 @@ Two rows don't compare the same work:
 | 42  | The CLI's and the API's piece links stay as they are                                                                                      | Hugo's decision on 2026-12-04                                                                                                                                                                                                                                                           |
 | 43  | `_redirects` follows the IPFS spec as boxo applies it, with no implicit `404.html` and no guessed single-page-app fallback                | Hugo's choice on 2026-12-04. A site behaves the same as on other IPFS gateways, and a missing file never gets HTML with a 200                                                                                                                                                           |
 | 44  | A share applies its folder's `_redirects`, and a rule that leads to another site gets a 404                                               | Following it would tell that site who opened the share                                                                                                                                                                                                                                  |
+| 45  | The owner opens an upload with a wallet on the apex, which writes a share link for the root's origin                                      | Hugo asked for the owner's flow on 2026-12-04. The rest of the share path stays as it is, and the signature that roots the group key is asked for only on an origin that runs no stored script                                                                                          |
+| 46  | Wallets are found with EIP-6963 and asked through viem, without wagmi or WalletConnect                                                    | Extension wallets cover the owners who upload today. WalletConnect needs a project id and sends every request through its relay                                                                                                                                                         |
+| 47  | A wallet opens only an envelope stored alone, and only after the key opens the metadata                                                   | A stored script on the root's origin could read the key from the share link, and a forged header could ask for another upload's key                                                                                                                                                     |
+| 48  | The unlock page reads the owner's `foc/kc` from the Filecoin API, so the wallet signs once                                                | Hugo's choice on 2026-12-05. The commitment only checks a key, so a wrong one from the API costs a second signature and never a wrong key                                                                                                                                               |
 
 ## Limits and follow-ups
 
@@ -386,7 +414,7 @@ Two rows don't compare the same work:
 - **sha2-256 only.** A block with another hash, such as blake3, fails as unsupported, before any provider is asked.
 - **No IPNS keys.** `/ipns/{key}` and DNSLink records that point at a key aren't resolved.
 - **Providers of the root only.** The worker asks routing about the root CID, and assumes its providers hold the whole DAG.
-- **Share links only.** A wallet owner or a session key can't decrypt here yet. The encryption package has the resolvers for both.
+- **Only the owner's wallet opens an upload.** A session key can't decrypt here, and an upload can't be shared to another wallet's address: Keysmith wraps a key to a secp256k1 public key, and a browser wallet can't unwrap it. Each visit asks for the signature again. A "remember this browser" option could keep a Grant for a key in the apex's storage.
 - **No text selection in PDFs**, and no character maps for PDFs that need them.
 - **filecoin.page isn't on the Public Suffix List.** Until it is, browsers treat every content origin as one site for cookies with a `Domain` attribute and for storage quotas.
 - **Browser links elsewhere still go to inbrowser.link.** The CLI's and filecoin-api's browser links for CARs can point at filecoin.page now that it is deployed.
