@@ -18,7 +18,7 @@ import {
   shareKey,
   shareKeyResolver,
 } from '@filecoin-project/encryption'
-import { Download, LockKeyhole } from 'lucide-react'
+import { Download, LockKeyhole, Wallet } from 'lucide-react'
 import type { CID } from 'multiformats/cid'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -63,7 +63,7 @@ import {
 import { sessions } from './main.ts'
 import type { Source } from './source.ts'
 import { AppError, statPath } from './sw-client.ts'
-import { mount, Page } from './ui.tsx'
+import { mount, Page, unlockUrl } from './ui.tsx'
 
 /** Bytes of the envelope read up front: its header and, for a small upload, all of its metadata. */
 const HEAD_BYTES = 256 * 1024
@@ -686,24 +686,41 @@ export async function openShare(cid: CID, link: string): Promise<void> {
  * @param cid - This origin's root CID.
  * @param envelopePath - Where the envelope is: the root, or a file in the root folder.
  */
-export function showUnlock(cid: CID, envelopePath = '/'): void {
+export function showUnlock(
+  cid: CID,
+  envelopePath = '/',
+  options: { wallet?: boolean } = {}
+): void {
   mount(
     <Ask
       description="Paste its share link to read it. Decryption happens in this browser."
       footer={
-        <Button
-          nativeButton={false}
-          render={
-            // No `download` attribute: such a request would go past the service worker.
-            <a
-              href={`${envelopePath}?download=true&filename=${ENCRYPTED_FILE_NAME}`}
-            />
-          }
-          variant="ghost"
-        >
-          <Download data-icon="inline-start" />
-          Download encrypted file
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {options.wallet === true && (
+            <Button
+              data-open-with-wallet
+              nativeButton={false}
+              render={<a href={unlockUrl(cid)} />}
+              variant="outline"
+            >
+              <Wallet data-icon="inline-start" />
+              Open with your wallet
+            </Button>
+          )}
+          <Button
+            nativeButton={false}
+            render={
+              // No `download` attribute: such a request would go past the service worker.
+              <a
+                href={`${envelopePath}?download=true&filename=${ENCRYPTED_FILE_NAME}`}
+              />
+            }
+            variant="ghost"
+          >
+            <Download data-icon="inline-start" />
+            Download encrypted file
+          </Button>
+        </div>
       }
       title="This content is encrypted"
     >

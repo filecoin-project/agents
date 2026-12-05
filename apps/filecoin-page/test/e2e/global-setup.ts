@@ -52,6 +52,10 @@ export interface E2eContext {
   envelope: string
   /** The root CID of a folder that holds that envelope. */
   envelopeFolder: string
+  /** The root CID of a folder that holds the envelope and a web page beside it. */
+  mixedFolder: string
+  /** The private key of the wallet that owns the encrypted uploads. */
+  ownerKey: `0x${string}`
   /** A share link that carries its key. */
   shareLink: string
   /** A share link that needs an Access key. */
@@ -90,6 +94,8 @@ interface PieceFixture {
   tampered: Set<string>
   /** CIDs for which the router lists no gateway. */
   unlisted: Set<string>
+  /** Data set metadata on mainnet, by owner address in lowercase. */
+  dataSets: Map<string, Record<string, string>>
 }
 
 declare module 'vitest' {
@@ -192,6 +198,17 @@ async function startFixture(
           pieces.network.get(cid) === second
             ? [{ cid, removed: false, providerId: '1' }]
             : [],
+      })
+    }
+    if (first === 'v1' && third === 'data-sets') {
+      const owner = url.searchParams.get('owner') ?? ''
+      const metadata = pieces.dataSets.get(owner)
+      return json({
+        data:
+          second === 'mainnet' && metadata != null
+            ? [{ dataSetId: '7', metadata, deleted: false }]
+            : [],
+        nextCursor: null,
       })
     }
     if (first === 'v1' && third === 'providers')
@@ -356,7 +373,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
     'clip.webm': clip,
   })
 
-  const owner = privateKeyToAccount(generatePrivateKey())
+  const ownerKey = generatePrivateKey()
+  const owner = privateKeyToAccount(ownerKey)
   const secret = memoryInput({
     'secret/notes.md': '# Secret notes\n\nOnly for you.\n',
     'secret/index.html':
@@ -378,11 +396,21 @@ export default async function setup(project: TestProject): Promise<() => void> {
     credentials: { owner },
     dataSets: [],
   })
+  const envelopeBytes = await collect(sealed.envelope)
   const envelopeDag = await buildDag(
-    { 'encrypted.fee': await collect(sealed.envelope) },
+    { 'encrypted.fee': envelopeBytes },
     { chunk: 64 * 1024, width: 174 }
   )
   const envelopeRoot = await childOf(envelopeDag, 'encrypted.fee')
+  // The same envelope beside a web page, whose script would run on the origin a wallet's link opens on.
+  const mixedDag = await buildDag(
+    {
+      'encrypted.fee': envelopeBytes,
+      'index.html':
+        '<!doctype html><title>Mixed</title><p id="mixed">Mixed</p>',
+    },
+    { chunk: 64 * 1024, width: 174 }
+  )
 
   // Pieces. The provider holds every one, and the API's index lists all but `unknown`.
   const pieceFolder = await buildDag(
@@ -437,10 +465,17 @@ export default async function setup(project: TestProject): Promise<() => void> {
     tampered: new Set([stored.tampered.cid.toString()]),
     // The encrypted CAR's root stays listed: a share must not offer the root's origin even then.
     unlisted: new Set([pieceFolder.root.toString()]),
+    // The owner's data set records the commitment, so the wallet signs once.
+    dataSets: new Map([
+      [
+        owner.address.toLowerCase(),
+        sealed.dataSetMetadata as Record<string, string>,
+      ],
+    ]),
   }
 
   const fixture = await startFixture(
-    [site, folder, envelopeDag, redirects, brokenRedirects],
+    [site, folder, envelopeDag, mixedDag, redirects, brokenRedirects],
     {
       'site.test': `/ipfs/${site.root}`,
       'spa.test': `/ipfs/${redirects.root}`,
@@ -530,6 +565,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
     brokenRedirects: brokenRedirects.root.toString(),
     envelope: envelopeRoot.toString(),
     envelopeFolder: envelopeDag.root.toString(),
+    mixedFolder: mixedDag.root.toString(),
+    ownerKey,
     shareLink: share.link,
     restrictedLink: restricted.link,
     accessKey: restricted.accessKey as string,

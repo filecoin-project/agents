@@ -197,12 +197,20 @@ export default {
     const headers = new Headers(SHELL_HEADERS)
     // Vite's development client needs inline scripts and a WebSocket, so the policy applies to every
     // build and not to `vite dev`. A build served on localhost gets it too, so the browser tests run under it.
-    if (!import.meta.env.DEV) headers.set('content-security-policy', SHELL_CSP)
+    // The apex, where a wallet signs, can't be framed: a page around it could disguise the click that starts the signature.
+    if (!import.meta.env.DEV)
+      headers.set(
+        'content-security-policy',
+        site == null ? `${SHELL_CSP}; frame-ancestors 'none'` : SHELL_CSP
+      )
     // A tab's first visit to a root looks up its providers at once. The browser starts both lookups
     // when the headers arrive, and the shell's script finds them answered or under way. The service
     // worker's own copy of the shell has another destination, so later visits preload nothing.
     // The preloads depend on this header, so a cache must not give one destination's answer to another.
     headers.append('vary', 'Sec-Fetch-Dest')
+    // The apex is where a wallet signs for a group key. A page on a content origin that opened
+    // it as a popup keeps no handle on it, so a stored site's script can't reach into the apex.
+    if (site == null) headers.set('cross-origin-opener-policy', 'same-origin')
     if (
       site?.kind === 'cid' &&
       request.headers.get('sec-fetch-dest') === 'document'

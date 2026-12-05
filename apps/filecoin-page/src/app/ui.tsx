@@ -7,12 +7,13 @@
  */
 
 import '../styles.css'
+import type { CID } from 'multiformats/cid'
 import type { ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Wordmark } from '@/components/logo'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
-import { HELP_PATH, parseSiteHost } from '../shared/address.ts'
+import { HELP_PATH, parseSiteHost, UNLOCK_PATH } from '../shared/address.ts'
 
 let root: Root | undefined
 
@@ -41,6 +42,16 @@ export function homeUrl(): string {
  */
 export function helpUrl(section?: string): string {
   return `${homeUrl().slice(0, -1)}${HELP_PATH}${section == null ? '' : `#${section}`}`
+}
+
+/**
+ * The apex page that opens an encrypted upload with its owner's wallet:
+ * `https://filecoin.page/unlock/{cid}`.
+ *
+ * @param cid - The upload's root CID.
+ */
+export function unlockUrl(cid: CID): string {
+  return `${homeUrl().slice(0, -1)}${UNLOCK_PATH}/${cid.toV1().toString()}`
 }
 
 /**

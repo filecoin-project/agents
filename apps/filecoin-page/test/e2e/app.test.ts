@@ -18,6 +18,7 @@
 import { readFile } from 'node:fs/promises'
 import { CID } from 'multiformats/cid'
 import { type Browser, chromium, type Page } from 'playwright'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterAll, beforeAll, expect, inject, test } from 'vitest'
 import { dnslinkLabel } from '../../src/shared/address.ts'
 import { pieceLabel } from '../../src/shared/piece.ts'
@@ -615,6 +616,141 @@ scenario(
     await page.waitForSelector('input[name="share-link"]')
   }
 )
+
+/**
+ * Give the page a wallet that announces itself with EIP-6963 and signs in
+ * Node.js with `key`.
+ *
+ * @returns How many signatures the wallet gave.
+ */
+async function withWallet(
+  page: Page,
+  key: `0x${string}`,
+  options: { lateMs?: number } = {}
+): Promise<{ signed: () => number }> {
+  const account = privateKeyToAccount(key)
+  let signed = 0
+  await page.exposeFunction('fpTestSign', async (json: string) => {
+    signed++
+    const { types, ...rest } = JSON.parse(json) as {
+      types: Record<string, unknown>
+      domain: Record<string, unknown>
+      primaryType: string
+      message: Record<string, unknown>
+    }
+    const { EIP712Domain: _, ...own } = types
+    return await account.signTypedData({ ...rest, types: own } as never)
+  })
+  await page.addInitScript(
+    ([address, lateMs]) => {
+      const provider = {
+        request: async ({
+          method,
+          params,
+        }: {
+          method: string
+          params?: unknown[]
+        }) => {
+          if (method === 'eth_requestAccounts' || method === 'eth_accounts')
+            return [address]
+          if (method === 'eth_chainId') return '0x13a'
+          if (method === 'eth_signTypedData_v4')
+            return await (
+              window as unknown as {
+                fpTestSign: (json: string) => Promise<string>
+              }
+            ).fpTestSign(String(params?.[1]))
+          throw Object.assign(new Error(`unsupported ${method}`), {
+            code: 4200,
+          })
+        },
+      }
+      const announce = () =>
+        window.dispatchEvent(
+          new CustomEvent('eip6963:announceProvider', {
+            detail: Object.freeze({
+              info: {
+                uuid: 'test-wallet',
+                name: 'Test Wallet',
+                icon: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=',
+                rdns: 'test.wallet',
+              },
+              provider,
+            }),
+          })
+        )
+      const start = () => {
+        window.addEventListener('eip6963:requestProvider', announce)
+        announce()
+      }
+      // A wallet that loads late announces itself once it is there, as EIP-6963 has it.
+      if (lateMs > 0) setTimeout(start, lateMs)
+      else window.addEventListener('eip6963:requestProvider', announce)
+    },
+    [account.address, options.lateMs ?? 0] as const
+  )
+  return { signed: () => signed }
+}
+
+scenario('the owner opens an upload with a wallet', async (page) => {
+  const wallet = await withWallet(page, content.ownerKey)
+  await page.goto(url(content.envelope))
+  await page.waitForSelector('input[name="share-link"]')
+  await page.click('[data-open-with-wallet]')
+  // The wallet signs only on the apex.
+  await page.waitForSelector('[data-wallet="test.wallet"]')
+  expect(new URL(page.url()).host).toBe(`localhost:${content.port}`)
+  expect(new URL(page.url()).pathname).toBe(`/unlock/${content.envelope}`)
+  await shot(page, 'unlock-wallet')
+  await page.click('[data-wallet="test.wallet"]')
+  await page.waitForSelector('[data-trust="encrypted"]')
+  // One signature, checked against the commitment the owner's data set records, and none for the share link.
+  expect(wallet.signed()).toBe(1)
+  expect(page.url().startsWith(url(content.envelope))).toBeTruthy()
+  expect(new URL(page.url()).pathname).toBe('/_fp/share')
+  expect(!page.url().includes('&k=')).toBeTruthy()
+  await page.frameLocator('.view-html iframe').locator('#secret').waitFor()
+})
+
+scenario('the apex is where a wallet signs', async (page) => {
+  const response = await page.goto(`${apex}/unlock/${content.envelope}`)
+  // A content origin that opened the apex keeps no handle on it.
+  expect(response?.headers()['cross-origin-opener-policy']).toBe('same-origin')
+  // No page can frame it and disguise the click that starts a signature.
+  expect(response?.headers()['content-security-policy']).toContain(
+    "frame-ancestors 'none'"
+  )
+  // Without a wallet the page says what to do.
+  await page.waitForSelector('[data-no-wallet]')
+})
+
+scenario('a wallet that loads late still appears', async (page) => {
+  await withWallet(page, content.ownerKey, { lateMs: 1500 })
+  await page.goto(`${apex}/unlock/${content.envelope}`)
+  await page.waitForSelector('[data-no-wallet]')
+  await page.waitForSelector('[data-wallet="test.wallet"]')
+})
+
+scenario('a wallet opens only an envelope stored alone', async (page) => {
+  const wallet = await withWallet(page, content.ownerKey)
+  await page.goto(`${apex}/unlock/${content.mixedFolder}`)
+  await page.waitForSelector('[data-unlock="failed"]')
+  expect(await page.textContent('[data-slot="field-error"]')).toMatch(
+    /other files/
+  )
+  expect(wallet.signed()).toBe(0)
+})
+
+scenario('another account does not open the upload', async (page) => {
+  const wallet = await withWallet(page, generatePrivateKey())
+  await page.goto(`${apex}/unlock/${content.envelopeFolder}`)
+  await page.click('[data-wallet="test.wallet"]')
+  await page.waitForSelector('[data-slot="field-error"]')
+  expect(await page.textContent('[data-slot="field-error"]')).toMatch(
+    /belongs to/
+  )
+  expect(wallet.signed()).toBe(0)
+})
 
 scenario('the file browser fits a phone', async (page) => {
   await page.setViewportSize({ width: 375, height: 812 })
