@@ -451,6 +451,10 @@ function Help() {
                   text: 'A share link. Everything after # stays in the browser.',
                 },
                 {
+                  name: <C>https://filecoin.page/unlock/{'{cid}'}</C>,
+                  text: 'Opens an encrypted upload with the wallet that uploaded it.',
+                },
+                {
                   name: (
                     <C>
                       https://{'{cid}'}.filecoin.page/_fp/browse/{'{path}'}
@@ -722,6 +726,38 @@ function Help() {
               <B>This content is encrypted</B> and asks for its share link. It
               also offers the encrypted file as a download.
             </P>
+            <P>
+              The owner can open it without a link: <B>Open with your wallet</B>{' '}
+              goes to <C>filecoin.page/unlock/{'{cid}'}</C>. Connect the wallet
+              that uploaded it and sign once, or twice when the page can't find
+              your data sets. The page derives the key from the signature,
+              checks it against the commitment your data sets record on chain
+              and that it opens the upload, and opens it as a share. The key and
+              the signature stay in the browser. Only the wallet address goes
+              out, to the Filecoin API, to find the data sets.
+            </P>
+            <List>
+              <li>
+                <B>Sign only on filecoin.page itself.</B> That signature is the
+                key to every upload under the same group key. filecoin.page
+                never asks for it on an address that holds a CID, where a stored
+                site could ask for it too.
+              </li>
+              <li>
+                <B>The upload has to be stored on its own:</B> the encrypted
+                file as the root, or a folder that holds only{' '}
+                <C>encrypted.fee</C>. A folder with other files could run a
+                script on the address where the key goes.
+              </li>
+              <li>
+                <B>The wallet needs a private key of its own.</B> Extension
+                wallets and hardware wallets work. Smart contract wallets and
+                passkey wallets can't derive the key.
+              </li>
+              <li>
+                <B>An upload inside a piece</B> opens with its share link only.
+              </li>
+            </List>
           </Section>
 
           <Section id="dnslink">
@@ -896,8 +932,8 @@ function Help() {
               </li>
               <li>Text in a PDF can't be selected.</li>
               <li>
-                Shares open with a share link only. A wallet can't decrypt here
-                yet.
+                Only the owner's wallet opens an upload. A share to another
+                wallet, or to a session key, needs its share link.
               </li>
             </List>
           </Section>

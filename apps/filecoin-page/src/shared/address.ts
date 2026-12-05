@@ -26,6 +26,13 @@ export const RESERVED_PREFIX = '/_fp/'
 /** The help page, on the apex only. On a content origin the path belongs to the stored content. */
 export const HELP_PATH = '/help'
 
+/**
+ * Where an owner opens an encrypted upload with a wallet, on the apex only:
+ * `/unlock/{cid}`. A stored site's script can't run on the apex, so only
+ * the app asks the wallet for a signature there.
+ */
+export const UNLOCK_PATH = '/unlock'
+
 /** The most characters of one DNS label. */
 const MAX_LABEL = 63
 

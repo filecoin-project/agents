@@ -18,9 +18,11 @@ import {
   dnslinkUrl,
   HELP_PATH,
   originUrl,
+  parseCid,
   parseSiteHost,
   pathSegments,
   type Site,
+  UNLOCK_PATH,
 } from '../shared/address.ts'
 import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
 import {
@@ -323,7 +325,10 @@ async function openContent(site: Site): Promise<void> {
   }
   if (locked && own != null) {
     const { showUnlock } = await import('./encrypted.tsx')
-    showUnlock(own, root.encrypted === true ? '/' : `/${ENVELOPE_NAME}`)
+    showUnlock(own, root.encrypted === true ? '/' : `/${ENVELOPE_NAME}`, {
+      // A piece's root has no origin of its own to return to, so only a root CID's origin offers the wallet.
+      wallet: site.kind === 'cid',
+    })
     return
   }
   const { openExplorer } = await import('./explorer.tsx')
@@ -388,6 +393,17 @@ async function openApex(): Promise<void> {
     if (refused != null) throw new AppError(...refused)
   }
   void ensureServiceWorker().catch(() => undefined)
+  const unlock = new RegExp(`^${UNLOCK_PATH}/([^/]+)/?$`).exec(
+    location.pathname
+  )
+  if (unlock != null) {
+    const cid = parseCid(unlock[1] ?? '')
+    if (cid == null || parsePiece(cid) != null || isLegacyPiece(cid))
+      throw new AppError('bad-cid-address', BAD_CID_ADDRESS_MESSAGE)
+    const { showUnlockWithWallet } = await import('./unlock.tsx')
+    showUnlockWithWallet(cid)
+    return
+  }
   if (
     location.pathname === HELP_PATH ||
     location.pathname === `${HELP_PATH}/`

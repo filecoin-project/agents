@@ -21,20 +21,20 @@ Built with:
 
 ## Layout
 
-| Path                | Contents                                                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/ipfs`          | The retrieval engine: routing, CAR streams, block verification, UnixFS, DNSLink. No DOM and no service worker APIs, so Node tests it             |
-| `src/piece`         | Pieces: provider lookup, the download that verifies a PieceCID v2, and the index of a CAR inside a piece                                         |
-| `src/sw`            | The service worker: the fetch handler, the block store, and the relay of decrypted files                                                         |
-| `src/app`           | The page: the shell's entry `main.ts`, the React root `ui.tsx`, the file browser, the share flow, and one module per viewer under `views`        |
-| `src/components`    | The Filecoin logo, and the shadcn/ui components under `ui`                                                                                       |
-| `src/styles.css`    | The Tailwind CSS theme: the Filecoin brand colors, light and dark tokens, and the colors of the Pierre viewers                                   |
-| `src/shared`        | What the page, the service worker, and the Worker share: addresses, media types, ranges, and messages                                            |
-| `worker`            | The Cloudflare Worker: redirects, 404s for missing assets, and the shell                                                                         |
-| `vite.config.ts`    | The page and the Worker                                                                                                                          |
-| `vite.sw.config.ts` | The service worker, built as one file at `/_fp/sw.js`                                                                                            |
-| `test`              | Vitest tests, with a fake router and gateway in `helpers/fixture.ts`. They run in Node.js and again in Chromium. `browser` holds component tests |
-| `test/e2e`          | End-to-end tests of the built app: Vitest runs them, and Playwright drives Chromium                                                              |
+| Path                | Contents                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/ipfs`          | The retrieval engine: routing, CAR streams, block verification, UnixFS, DNSLink. No DOM and no service worker APIs, so Node tests it                               |
+| `src/piece`         | Pieces: provider lookup, the download that verifies a PieceCID v2, and the index of a CAR inside a piece                                                           |
+| `src/sw`            | The service worker: the fetch handler, the block store, and the relay of decrypted files                                                                           |
+| `src/app`           | The page: the shell's entry `main.ts`, the React root `ui.tsx`, the file browser, the share flow, the owner's wallet flow, and one module per viewer under `views` |
+| `src/components`    | The Filecoin logo, and the shadcn/ui components under `ui`                                                                                                         |
+| `src/styles.css`    | The Tailwind CSS theme: the Filecoin brand colors, light and dark tokens, and the colors of the Pierre viewers                                                     |
+| `src/shared`        | What the page, the service worker, and the Worker share: addresses, media types, ranges, and messages                                                              |
+| `worker`            | The Cloudflare Worker: redirects, 404s for missing assets, and the shell                                                                                           |
+| `vite.config.ts`    | The page and the Worker                                                                                                                                            |
+| `vite.sw.config.ts` | The service worker, built as one file at `/_fp/sw.js`                                                                                                              |
+| `test`              | Vitest tests, with a fake router and gateway in `helpers/fixture.ts`. They run in Node.js and again in Chromium. `browser` holds component tests                   |
+| `test/e2e`          | End-to-end tests of the built app: Vitest runs them, and Playwright drives Chromium                                                                                |
 
 ## Development
 
