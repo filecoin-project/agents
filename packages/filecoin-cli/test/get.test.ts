@@ -103,7 +103,7 @@ async function run(args: string[]): Promise<Record<string, unknown>> {
   return assertContract(await invoke(cli, args, { env }))
 }
 
-/** Serve a folder's DAG at `/ipfs/{rootCid}` and its CAR at `/piece/{pieceCid}`. */
+/** Serve a folder's DAG at `/ipfs/{rootCid}` and its CAR at `/public/{pieceCid}`. */
 function provider(seen: string[], packed: Packed = site) {
   return [
     http.get(`${SP}/ipfs/:cid`, async ({ request, params }) => {
@@ -122,7 +122,7 @@ function provider(seen: string[], packed: Packed = site) {
         headers: { 'content-type': DFS_CAR_ACCEPT },
       })
     }),
-    http.get(`${SP}/piece/:cid`, ({ params }) => {
+    http.get(`${SP}/public/:cid`, ({ params }) => {
       seen.push('piece')
       if (params.cid !== packed.pieceCid) {
         return new HttpResponse(null, { status: 404 })
@@ -250,7 +250,7 @@ test('get <CID> outside local state resolves through filecoin-api', async () => 
     http.get(`${API}/get/:cid`, ({ request, params }) => {
       const url = new URL(request.url)
       seen.push(`api ${params.cid} ${url.searchParams.get('network')}`)
-      const kind = params.cid === other.pieceCid ? 'piece' : 'ipfs'
+      const kind = params.cid === other.pieceCid ? 'public' : 'ipfs'
       return HttpResponse.redirect(`${SP}/${kind}/${params.cid}`, 302)
     })
   )

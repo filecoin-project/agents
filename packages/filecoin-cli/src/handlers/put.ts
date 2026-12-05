@@ -82,7 +82,7 @@ export default defineHandler(put, async (ctx) => {
     let missing: string[] | undefined
     try {
       const sessionKey = openSession(app)
-      missing = await missingScopes(sessionKey, PUT_SCOPES)
+      missing = await missingScopes(app, sessionKey, PUT_SCOPES)
       if (missing.length > 0) authorization = 'scopes_missing'
       backend = createSynapseBackend(app, sessionKey)
     } catch (error) {

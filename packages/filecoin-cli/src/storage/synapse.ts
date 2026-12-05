@@ -29,8 +29,8 @@ import type { Placement, StorageBackend } from './types.ts'
 /**
  * Create the synapse-core storage backend for copies on Curio providers,
  * signed by the session key and paid for by its root wallet. Chain reads are
- * cancelled by `app.transport`, and provider calls and receipt waits take
- * `app.signal`.
+ * cancelled by `app.client` (scoped to `app.signal`), and provider calls and
+ * receipt waits take `app.signal`.
  *
  * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core
  */
@@ -39,7 +39,9 @@ export function createSynapseBackend(
   sessionKey: SessionKey
 ): StorageBackend {
   const client = app.client
-  const signer = sessionKey.client
+  const signer = app.signal
+    ? sessionKey.client.scope({ signal: app.signal })
+    : sessionKey.client
   const payer = sessionKey.rootAddress
   const signal = app.signal
 

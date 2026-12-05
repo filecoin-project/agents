@@ -102,14 +102,14 @@ filecoin delete 39723/0 --dry-run  # lists the copies a target names; signs noth
 
 `filecoin` packs a file or a folder into a UnixFS CAR with the IPIP-499 `unixfs-v1-2025` profile, the same way as [Filecoin Pin](https://github.com/filecoin-project/filecoin-pin). The CAR goes into a data set with `withIPFSIndexing`, so Curio serves it at `/ipfs/<rootCid>`. `put` and `ls` print the root CID. A file's root CID is the file's own, with no directory around it. Curio's `/ipfs` endpoint is a trustless gateway. It returns blocks and CARs, not rendered pages.
 
-`put --raw` stores a file as its exact bytes, with no root CID and no IPFS indexing. Use it when a download from `/piece/<pieceCid>` must be the file itself.
+`put --raw` stores a file as its exact bytes, with no root CID and no IPFS indexing. Use it when a download from `/public/<pieceCid>` must be the file itself.
 
 `put` refuses a path that is itself a symlink, with or without `--raw`, and fails with `invalid_input`. Pass the path the link points to. A symlink in a parent directory of the path is fine.
 
 `put` returns two links on filecoin-api's `/get/{cid}` route, which redirects without proxying the bytes:
 
-- `urls.piece` redirects to the exact stored bytes at a provider's `/piece/<pieceCid>`: the CAR, or the file stored with `--raw`.
-- `urls.browser` is the link to share. A CAR goes through [inbrowser.link](https://inbrowser.link), which verifies the blocks in the browser. A browser renders a raw file from the same `/piece` URL.
+- `urls.piece` redirects to the exact stored bytes at a provider's `/public/<pieceCid>`: the CAR, or the file stored with `--raw`.
+- `urls.browser` is the link to share. A CAR goes through [inbrowser.link](https://inbrowser.link), which verifies the blocks in the browser. A browser renders a raw file from the same `/public` URL.
 
 `put` also prints an early browser link to stderr as `filecoin: link: <url>`, so an agent can show it to the user while the commit confirms:
 
@@ -123,8 +123,8 @@ The links in the result carry no hint. filecoin-api finds providers through its 
 `filecoin get <target>` checks what it downloads, and the target decides what it returns:
 
 - A ref of a file or folder stored as a CAR, or its root CID, returns the extracted file or folder. `get` streams the root from the provider's `/ipfs/<rootCid>` as a depth-first CAR and checks each block against its CID while it writes, so no CAR goes to disk. Curio serves `/ipfs` a few minutes after the commit. Before that, `get` fails with a retryable `not_found`.
-- A PieceCID returns the exact stored bytes from `/piece/<pieceCid>`, checked against the PieceCID. For a file or folder stored as a CAR, that is the CAR, saved as `<name>.car` by default.
-- A ref of a file stored with `--raw` returns the file from `/piece`, checked against the PieceCID.
+- A PieceCID returns the exact stored bytes from `/public/<pieceCid>`, checked against the PieceCID. For a file or folder stored as a CAR, that is the CAR, saved as `<name>.car` by default.
+- A ref of a file stored with `--raw` returns the file from `/public`, checked against the PieceCID.
 
 A ref, or a CID in local state, downloads from the provider of the first saved copy. Any other CID resolves through filecoin-api's `/get/{cid}` and needs no login.
 

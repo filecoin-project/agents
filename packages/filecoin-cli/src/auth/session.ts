@@ -1,18 +1,13 @@
-import { FwssPermissions, fromSecp256k1 } from '@filoz/synapse-core/session-key'
+import { fromSecp256k1 } from '@filoz/synapse-core/session-key'
 import { CliError, type Next } from 'clipact'
 import { type Address, getAddress, type Hex, isAddress } from 'viem'
 import type { App } from '../app.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
 import { grantCommand, grantFlag, grantSteps } from './grants.ts'
-import { buildAuthorizeUrl } from './login.ts'
+import { buildAuthorizeUrl, readScopes } from './login.ts'
 import { SCOPE_IDS } from './scope-ids.ts'
-import {
-  DEFAULT_SCOPES,
-  isScopeId,
-  type ScopeId,
-  toPermissions,
-} from './scopes.ts'
+import { DEFAULT_SCOPES, isScopeId, type ScopeId } from './scopes.ts'
 
 /** A session key ready to sign, bound to its root wallet. */
 export type SessionKey = ReturnType<typeof fromSecp256k1>
@@ -228,14 +223,17 @@ function sessionKeyFor(app: App, credentials: SessionCredentials): SessionKey {
 
 /** Read the session key's expiries on chain and list scopes it lacks. */
 export async function missingScopes(
+  app: App,
   sessionKey: SessionKey,
   scopes: readonly ScopeId[]
 ): Promise<ScopeId[]> {
-  const permissions = toPermissions(scopes)
-  await sessionKey.syncExpirations(permissions)
-  return scopes.filter(
-    (scope) => !sessionKey.hasPermission(FwssPermissions[scope])
-  )
+  const { missing } = await readScopes({
+    client: app.client,
+    root: sessionKey.rootAddress,
+    signer: sessionKey.address,
+    scopes,
+  })
+  return missing
 }
 
 /** Options for {@link scopesMissing}. */
@@ -304,7 +302,7 @@ export async function requireSession(
   const credentials = resolveCredentials(app)
   if (!credentials) throw notLoggedIn(app.network)
   const sessionKey = sessionKeyFor(app, credentials)
-  const missing = await missingScopes(sessionKey, scopes)
+  const missing = await missingScopes(app, sessionKey, scopes)
   if (missing.length > 0) {
     // The user renews a key from the environment whatever it holds, so this
     // returns before another chain read that could fail.
@@ -313,8 +311,12 @@ export async function requireSession(
     }
     // Whether the key still works depends on every scope it holds, not only
     // the ones its saved request names: the owner can change the request.
-    const lost = await missingScopes(sessionKey, SCOPE_IDS)
-    const held = SCOPE_IDS.filter((scope) => !lost.includes(scope))
+    const { granted: held } = await readScopes({
+      client: app.client,
+      root: sessionKey.rootAddress,
+      signer: sessionKey.address,
+      scopes: SCOPE_IDS,
+    })
     // `filecoin login --fresh` keeps the saved scopes, so name any it lacks.
     const saved = app.config
       .get(`sessions.${app.network}`)

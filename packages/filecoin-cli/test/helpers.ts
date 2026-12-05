@@ -63,7 +63,7 @@ export async function packFile(file: string, carPath: string): Promise<DfsCar> {
 
 /**
  * Extract the CAR at `carPath` into `output` with `get`'s `downloadDag`,
- * serving its bytes as they are, the way `/piece` returns a piece written by
+ * serving its bytes as they are, the way `/public` returns a piece written by
  * `put`: a depth-first CAR that sends each block once (`dups=n`).
  */
 export function extractCar(
@@ -72,7 +72,7 @@ export function extractCar(
   output: string
 ): Promise<DownloadDagResult> {
   return downloadDag({
-    url: 'https://sp.example/piece/car',
+    url: 'https://sp.example/public/car',
     rootCid,
     output,
     fetch: carFetch(() => createReadStream(carPath), {
