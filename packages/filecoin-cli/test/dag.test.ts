@@ -265,6 +265,8 @@ test('downloadDag refuses entry names that leave the output', async () => {
 test('downloadDag maps a 404 and checks the response type', async () => {
   const root = await tempDir()
   const notIndexed = new CliError({ code: 'not_found', message: 'later' })
+  // A download that never starts leaves a sibling partial path alone.
+  await writeFile(join(root, 'out.filecoin-partial'), 'not ours')
   await assert.rejects(
     downloadDag({
       url: SP_URL,
@@ -285,6 +287,10 @@ test('downloadDag maps a 404 and checks the response type', async () => {
       ),
     }),
     (error) => error === notIndexed
+  )
+  assert.equal(
+    await readFile(join(root, 'out.filecoin-partial'), 'utf8'),
+    'not ours'
   )
   const dir = await site(root)
   const { car, rootCid } = await served(root, dir)

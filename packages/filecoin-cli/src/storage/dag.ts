@@ -516,10 +516,7 @@ export async function downloadDag(
       throw outputExists(options.output)
     if (decrypt) await prepare()
   }
-  if (!decrypt) {
-    await claim('file')
-    await prepare()
-  }
+  if (!decrypt) await claim('file')
   const root = CID.parse(options.rootCid)
   // Aborted when the walk fails, so the provider stops sending: leaving the
   // block loop does not cancel the body under the CAR reader.
@@ -544,6 +541,8 @@ export async function downloadDag(
   }
   // With `dups=y` every repeat arrives again, so there is nothing to keep.
   const reuse = !/dups=y/.test(type)
+  // Only a response that passed those checks clears the partial path.
+  if (!decrypt) await prepare()
 
   const walk = new DagWalk(root, tmp, reuse, {
     claim,
