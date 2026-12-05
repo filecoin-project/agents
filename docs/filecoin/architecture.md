@@ -190,11 +190,12 @@ Before each mutation, `requireSession` rebuilds the key with `fromSecp256k1` and
 
 `put` packs files and folders into UnixFS CARs. `put --raw` stores a file as its exact bytes:
 
-| Input             | Stored bytes     | Data set metadata                         | Piece metadata        | Browser URL                                       |
-| ----------------- | ---------------- | ----------------------------------------- | --------------------- | ------------------------------------------------- |
-| File              | UnixFS CAR       | `source=filecoin-cli`, `withIPFSIndexing` | `name`, `ipfsRootCID` | `<api>/get/<rootCid>?network=<net>&browser=true`  |
-| Folder            | UnixFS CAR       | `source=filecoin-cli`, `withIPFSIndexing` | `name`, `ipfsRootCID` | `<api>/get/<rootCid>?network=<net>&browser=true`  |
-| File with `--raw` | exact file bytes | `source=filecoin-cli`                     | `name`                | `<api>/get/<pieceCid>?network=<net>&browser=true` |
+| Input                           | Stored bytes                  | Data set metadata                                                          | Piece metadata                                                           | Browser URL                                       |
+| ------------------------------- | ----------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------- |
+| File                            | UnixFS CAR                    | `source=filecoin-cli`, `withIPFSIndexing`                                  | `name`, `ipfsRootCID`                                                    | `<api>/get/<rootCid>?network=<net>&browser=true`  |
+| Folder                          | UnixFS CAR                    | `source=filecoin-cli`, `withIPFSIndexing`                                  | `name`, `ipfsRootCID`                                                    | `<api>/get/<rootCid>?network=<net>&browser=true`  |
+| File with `--raw`               | exact file bytes              | `source=filecoin-cli`                                                      | `name`                                                                   | `<api>/get/<pieceCid>?network=<net>&browser=true` |
+| File or folder with `--encrypt` | UnixFS CAR of `encrypted.fee` | `source=filecoin-cli`, `withIPFSIndexing`, `foc/enc`, `foc/gkid`, `foc/kc` | `name` (`--name` or `encrypted.fee`), `ipfsRootCID` (the encrypted root) | none                                              |
 
 `filecoin-cli` comes from `APPLICATION_SOURCE` in `source.ts`, which is also the default session-key name. filecoin-pin uses its own name for both in the same way.
 
@@ -216,6 +217,18 @@ Before the commit confirms, `put` reports early links as `link` progress, with `
 A root CID's browser URL carries no hint, because filecoin-api never looks it up. inbrowser.link finds the blocks through IPNI, and Curio advertises them shortly after it receives the commit, before the transaction confirms ([what Curio announces](retrieval.md#what-curio-announces-for-fwss)). `put` therefore reports a CAR's early link once the commit is sent.
 
 `<api>` is `https://api.filecoin.io` unless `FILECOIN_API_URL` sets another origin. `inspect` rebuilds the URLs from the resource, or else from the PieceCID and root CID of its pieces. `ls` builds the browser URL from the piece. Both follow `FILECOIN_API_URL`.
+
+### Encrypted puts
+
+`put --encrypt` encrypts a file or folder before anything leaves the machine, in the format filecoin-pin writes and the share link viewer reads ([Encryption with FEE and Keysmith](encryption.md#how-filecoin-pin-uses-them)). `--group <path>` implies `--encrypt` and writes under that group. Both refuse `--raw`. `handlers/put.ts`, `auth/grants.ts` (`grantForPut`), and `storage/encrypt.ts` implement it with `@filecoin-project/encryption`:
+
+1. **Find the Grant.** Before it reads the input, `put` opens the session's Grants, from `FILECOIN_GRANT` or `config.json`, and picks the one it writes with. A Grant covers `--group` when it is for the whole group key, that group, or a group above it. Without `--group`, the session needs a Grant for the whole group key, or Grants of one group only, which then is the group written. Otherwise `put` fails fast with `grant_required` and `details.reason` set to `no-grant`, `expired`, `no-grant-for-group`, or `ambiguous-group`. Its step is `by: "user"` and runs `filecoin login --encrypt`, or `--group <path>`: `put` never starts a login. `FILECOIN_GRANT` gets a step to set it to a new Grant instead, and `ambiguous-group` lists the groups in `details.groups` with a step to pass `--group`.
+2. **Walk.** `inspectEncrypted` refuses an input that is a symlink, isn't a file or folder, or has `\` in its name, and names it only as "the input". A folder goes through `listEntries` with the same rules as a plain put, including `--include-hidden`, but with `hideNames`: rejected entries are counted by kind, and a file system error is reported by its code. `filecoin put <folder> --dry-run` without encryption lists them by name. The wrapper's one entry is `basename(resolve(path))`, so `.` and `..` work, and `--name` never reaches the ciphertext.
+3. **Plan.** `planInnerCar` hashes the input and lays out the metadata-first inner CAR. Its `maxBytes` is 1 GiB (`MAX_ENCRYPTED_BYTES`, filecoin-pin's cap) with `wrapOverhead` as the overhead, so input whose files alone pass it fails with `invalid_input` before any hashing.
+4. **Stage.** `put` reads the payer's data sets with their metadata (`listDataSets`), so the encryption package can refuse a Grant whose `foc/kc` the chain disagrees with. It checks with `statfs` that the staging directory has room for the inner CAR plus `wrapOverhead`, then streams `encryptPlan` into `staging/<op_id>/encrypted.fee`, mode 0600. Encryption draws a fresh salt each time, so the staged file is what any resume uploads. A failure removes the directory. Nothing is saved in `state.db` before this step ends.
+5. **Save and store.** The operation is saved under the ID it staged with. Its input has `encrypted`, `group`, `dataSetMetadata` (`foc/enc`, `foc/gkid`, and `foc/kc`), `kind`, and the public `name`, and never `sourcePath`. From here it is a put of a single file: `runPut` packs `encrypted.fee` with `planFile`, uploads it, and commits both copies to data sets whose metadata adds the three `foc/` keys. Data sets match on their exact metadata, so plain and encrypted uploads never share one. The piece's `ipfsRootCID` is the encrypted root CID.
+
+The result and the resource have `encrypted: true`, `group` when set, `rootCid` as the encrypted root CID, and `name` as `--name` or `encrypted.fee`. They have no `urls.browser` and no `resource.url`, because a browser would show only ciphertext. `urls.piece` still returns the stored bytes. Errors, progress events, the result, and `state.db` name nothing inside the input and hold neither the plaintext root CID nor the input's path. The encryption package's errors name entries by position only.
 
 ### Phases and checkpoints
 
@@ -249,7 +262,7 @@ The phase is separate from the operation's execution status, which is `pending`,
 5. **Sign.** Call `SP.prepareAddPieces`, or `SP.prepareCreateDataSetAndAddPieces` for a new data set, with `payee = provider.payee` and `payer = rootAddress`. synapse-core chooses a random add-pieces `nonce`, and a `clientDataSetId` for a new data set. It returns the signed commit as JSON-safe data: the IDs, the pieces, and the signed `extraData`. Save the commit before sending it.
 6. **Send.** Pass the saved commit to `SP.submitCommit`. Curio submits the transaction and pays gas. Save `transactionHash`. For a folder, report the early links as `link` progress. Then report the transaction hash as `committing` progress while waiting for confirmation, so the user can look it up. clipact repeats that line with the elapsed time. A delete reports its removal transaction hash the same way.
 7. **Confirm.** Call `SP.waitForCreateDataSetAddPieces` or `SP.waitForAddPieces` with the transaction hash and the commit's `extraData` and piece count. Both wait for the receipt on chain and read `dataSetId` and the piece IDs from its FWSS events. If the receipt wait times out, they read the same IDs from `clientNonces` instead.
-8. **Copy.** Store the [second copy](#second-copy). In one SQLite transaction, save the resource with every confirmed copy and mark the operation completed. Then try to delete the operation's staging directory, which only `filecoin` 0.7.0 and earlier wrote. A failure to delete it does not fail the put.
+8. **Copy.** Store the [second copy](#second-copy). In one SQLite transaction, save the resource with every confirmed copy and mark the operation completed. Then try to delete the operation's staging directory, which only an encrypted put and `filecoin` 0.7.0 and earlier write. A failure to delete it does not fail the put.
 
 `filecoin` sets two synapse-core arguments explicitly:
 
@@ -330,7 +343,7 @@ A failure marks the operation `failed` and becomes an error with a `filecoin ope
 - **The source changed.** A raw file resume recomputes the PieceCID from the file. A mismatch fails with `source_changed`, so `filecoin` never stores different bytes. A CAR put checks its source twice: the root CID on resume, and each raw leaf against its CID as the second pass reads it. Bytes appended to a file after the first pass are not in the CAR, which still matches the saved root CID.
 - **The funds check stopped the put.** The second placement is saved before the check, and the first is saved only after it passes. If the resume picks the second copy's provider for the first copy, it forgets the second placement and picks another provider, so both copies never share a provider.
 - **The second copy was interrupted.** The resume runs the first copy's steps, which find its commit on chain and send nothing, then continues the second copy from `secondary`. A saved second commit is checked with `findCommit` first, as for the first copy. A saved `pulled` skips the pull.
-- **`staging_missing`.** `put` no longer returns it, because it stages no CAR. The code stays in the error registry for agents that branch on it.
+- **An encrypted put.** A resume uploads the `encrypted.fee` staged before the operation was saved and never reads the input, so the PieceCID matches the earlier attempt's. If the staged file is gone, it fails with `staging_missing`: an encryption can't be repeated, so the step runs `put --encrypt` again. A plain put stages nothing and no longer returns `staging_missing`.
 
 The lock is a compare-and-swap `UPDATE` on `(execution_status, pid)`. If an operation is `running` but its process is gone, because `process.kill(pid, 0)` fails, another process can take it over. If a live process holds the lock, the result is `operation_running`. The process also tracks its own locks in memory, so `filecoin` refuses a second call for the same operation in the same process. `filecoin` also takes over a `running` row whose PID the system has since reused ([#3](https://github.com/filecoin-project/agents/issues/3)).
 
@@ -340,10 +353,12 @@ The lock is a compare-and-swap `UPDATE` on `(execution_status, pid)`. If an oper
 
 `put --dry-run` stores nothing and signs nothing. It lists the input files and runs the first pass of [CAR packing](#car-packing) to measure the CAR and compute its `rootCid`. It writes nothing to disk and reads no file twice. When a session key is available, it also selects both providers and prices both copies together. The result reports these fields:
 
-- `authorization`: `ready`, `login_required`, `login_pending`, or `scopes_missing`.
+- `authorization`: `ready`, `login_required`, `login_pending`, `scopes_missing`, or, with `--encrypt`, `grant_required`.
 - The provider and any existing data set, and the same for the second copy in `secondaryProvider`. `secondaryProvider` is absent when no other provider answers.
 - The monthly rate, the lockup, and any deposit needed, for both copies.
 - A timestamp.
+
+With `--encrypt`, the dry run runs `planInnerCar` but encrypts and stages nothing. `size` is the most the encrypted CAR can take, from `wrapOverhead`, and there is no `rootCid`: the plaintext root stays private, and the encrypted root exists only once `put` encrypts. `name` is `--name` or `encrypted.fee`, and `encrypted` and `group` say what `put` would write. It prices the upload only when a Grant applies, because the Grant's group key picks the data set.
 
 ### Cancellation
 
@@ -447,13 +462,13 @@ filecoin-api reads the chain through its indexer, so a data set or piece added i
 ├── config.json        clipact store: network, sessions, and the key logout forgot (mode 0600)
 ├── clipact.json       clipact's telemetry state
 ├── state.db           SQLite (node:sqlite), WAL, migrations via PRAGMA user_version
-└── staging/<op_id>/   staged CARs of unfinished puts from filecoin 0.7.0 and earlier
+└── staging/<op_id>/   encrypted.fee of an unfinished encrypted put (mode 0600), or a staged CAR of a put from filecoin 0.7.0 and earlier
 ```
 
-| Table        | Key   | Contents                                                                                                                        |
-| ------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `resources`  | `ref` | kind, name, chain ID, payer, PieceCID, root CID, size, `copies` (JSON: providerId, dataSetId, pieceId, serviceURL), URL, status |
-| `operations` | `id`  | action, resource ref, chain ID, payer, execution status, phase, `input` (JSON), `checkpoint` (JSON), pid, error, timestamps     |
+| Table        | Key   | Contents                                                                                                                                                         |
+| ------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resources`  | `ref` | kind, name, chain ID, payer, PieceCID, root CID, size, `copies` (JSON: providerId, dataSetId, pieceId, serviceURL), URL, `encrypted`, `encryption_group`, status |
+| `operations` | `id`  | action, resource ref, chain ID, payer, execution status, phase, `input` (JSON), `checkpoint` (JSON), pid, error, timestamps                                      |
 
 Every query filters on `(chainId, payer)`, so one database can hold several networks and accounts. Neither table holds file bytes or keys.
 
@@ -470,6 +485,7 @@ Errors are clipact `CliError`s with a stable snake_case `code`, a `retryable` fl
 | `auth_required`, `login_pending`, `session_expired`, `permission_denied`                                                    | The agent runs `filecoin login`. The user approves the key, or first agrees to replace a key that still holds scopes | Session checks, login   |
 | `session_conflict`                                                                                                          | The agent keeps the saved key with `filecoin login --check`, or runs `--fresh` after the user agrees to replace it   | login                   |
 | `grant_refused`                                                                                                             | The user copies the Grant again, or the agent asks the console for a new one with `filecoin login --encrypt`         | login, `FILECOIN_GRANT` |
+| `grant_required`                                                                                                            | The user runs `filecoin login --encrypt` or `--group`, or sets `FILECOIN_GRANT`; or the agent passes `--group`       | `put --encrypt`         |
 | `insufficient_funds`                                                                                                        | The user funds the account or approves Warm Storage at the console funding link                                      | The put funding check   |
 | `not_found`                                                                                                                 | The agent lists resources, operations, or data sets                                                                  | Lookups                 |
 | `output_exists`                                                                                                             | The agent chooses another path or passes `--force`                                                                   | get                     |
