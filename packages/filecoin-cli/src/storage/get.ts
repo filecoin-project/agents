@@ -67,7 +67,7 @@ export async function fetchContent(
 
 /** Options for {@link downloadPiece}. */
 export type DownloadPieceOptions = {
-  /** Curio `/piece/{pieceCid}`, or a filecoin-api `/get/{pieceCid}` URL. */
+  /** Curio `/public/{pieceCid}`, or a filecoin-api `/get/{pieceCid}` URL. */
   url: string
   pieceCid: string
   /** Final file path; written only after the PieceCID matches. */
@@ -81,9 +81,9 @@ export type DownloadPieceOptions = {
 /**
  * Stream a piece to `output` while hashing it, and keep the file only when
  * the bytes match the expected PieceCID. synapse-core's `Piece.downloadStream`
- * validates the same way, but its `DownloadPieceError` drops the HTTP status,
- * so a 404 could not become `not_found`. Returns the size and the URL the
- * bytes came from, after redirects.
+ * validates the same way, but returns only the byte stream, not the final URL
+ * after redirects or the `Retry-After` header on a 429. Returns the size and
+ * the URL the bytes came from, after redirects.
  */
 export async function downloadPiece(
   options: DownloadPieceOptions

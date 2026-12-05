@@ -921,7 +921,7 @@ test('put stores a second copy that the next provider pulls from the first', asy
   assert.deepEqual(calls.pulls, [
     {
       serviceURL: 'https://sp8.example',
-      sourceUrl: `https://sp.example/piece/${result.resource.pieceCid}`,
+      sourceUrl: `https://sp.example/public/${result.resource.pieceCid}`,
       extraData: calls.submitted[1],
     },
   ])
