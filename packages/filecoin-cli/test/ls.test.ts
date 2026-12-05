@@ -213,7 +213,7 @@ test('ls reports a filecoin-api outage as retryable', async () => {
   assert.equal(error.retryable, true)
 })
 
-test('ls gives an encrypted copy the plain link, not the browser one', async () => {
+test('ls gives an encrypted copy the PieceCID link of its stored bytes, not the browser one', async () => {
   const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
   saveResource(db, {
     ref: 'res_sealed',
@@ -252,5 +252,9 @@ test('ls gives an encrypted copy the plain link, not the browser one', async () 
   const json = await run(['ls'])
   const pieces = (json.data as { pieces: Record<string, unknown>[] }).pieces
   assert.equal(pieces[0]?.resourceRef, 'res_sealed')
-  assert.equal(pieces[0]?.url, `${API}/get/bafysealed?network=calibration`)
+  assert.equal(pieces[0]?.rootCid, 'bafysealed')
+  assert.equal(
+    pieces[0]?.url,
+    `${API}/get/bafkzcibpiece50000x0?network=calibration`
+  )
 })

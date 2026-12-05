@@ -33,11 +33,11 @@ export function storedPieces(
     const { pieceId, ...rest } = toPiece(piece)
     const rootCid = text(rest.metadata, 'ipfsRootCID')
     const name = text(rest.metadata, 'name')
-    const cid = rootCid ?? rest.pieceCid
     const resource = refs.get(`${piece.dataSetId}/${pieceId}`)
-    // A browser can't show ciphertext, so an encrypted copy gets the plain
-    // retrieval link, as its resource's urls.piece does.
-    const browser = resource?.encrypted !== true
+    // A browser can't show ciphertext, so an encrypted copy gets the link to
+    // its stored bytes by PieceCID, as its resource's urls.piece does.
+    const encrypted = resource?.encrypted === true
+    const cid = encrypted ? rest.pieceCid : (rootCid ?? rest.pieceCid)
     return {
       dataSetId: piece.dataSetId,
       pieceId,
@@ -45,7 +45,7 @@ export function storedPieces(
       ...rest,
       ...(rootCid ? { rootCid } : {}),
       ...(name ? { name } : {}),
-      ...(cid ? { url: getUrl(app.apiUrl, app.network, cid, browser) } : {}),
+      ...(cid ? { url: getUrl(app.apiUrl, app.network, cid, !encrypted) } : {}),
       ...(resource ? { resourceRef: resource.ref } : {}),
     }
   })
