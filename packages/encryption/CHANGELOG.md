@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/filecoin-project/agents/compare/encryption-v0.2.0...encryption-v0.3.0) (2026-12-05)
+
+
+### Features
+
+* **encryption:** read a byte range of one file from an archive ([71aab66](https://github.com/filecoin-project/agents/commit/71aab664ea3d604e19f29781b505026f234aa26e))
+* **encryption:** sign once for an owner read when the commitment is known ([324f66f](https://github.com/filecoin-project/agents/commit/324f66fe973f682b2dd0d1b2c7c4176b67c47a01))
+
 ## [0.2.0](https://github.com/filecoin-project/agents/compare/encryption-v0.1.0...encryption-v0.2.0) (2026-12-02)
 
 
