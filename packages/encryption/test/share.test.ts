@@ -167,6 +167,45 @@ describe('createShare', () => {
     }
   }
 
+  test('with the recorded commitment the owner wallet signs once', async () => {
+    const labels = labelsFor()
+    const { commitment } = await deriveGroupKey(OWNER, {
+      owner: OWNER.address,
+      groupKeyId: GROUP_KEY,
+    })
+    let signatures = 0
+    const counting = {
+      address: OWNER.address,
+      signTypedData: (args: Parameters<typeof OWNER.signTypedData>[0]) => {
+        signatures++
+        return OWNER.signTypedData(args)
+      },
+    }
+    const share = await createShare({
+      sender: { owner: counting },
+      rootCid: ROOT,
+      labels,
+      mode: 'open',
+      viewer: VIEWER,
+      commitment,
+    })
+    assert.equal(signatures, 1)
+    assert.equal(
+      await openLink(share.link, undefined, labels),
+      await ownerPieceKey(labels)
+    )
+    await assert.rejects(
+      createShare({
+        sender: { owner: counting },
+        rootCid: ROOT,
+        labels,
+        mode: 'open',
+        commitment: `v2.${'0'.repeat(32)}`,
+      }),
+      { code: 'share-failed' }
+    )
+  })
+
   test('a session key shares only uploads a Grant reaches', async () => {
     await assert.rejects(
       createShare({

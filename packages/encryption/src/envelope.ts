@@ -51,6 +51,7 @@ export {
   type Credentials,
   credentialKeyResolver,
   grantKeyResolver,
+  type OwnerKeyOptions,
   ownerKeyResolver,
   type PieceKeyResolver,
   type SessionCredentials,

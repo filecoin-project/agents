@@ -437,10 +437,30 @@ function pieceKeyFor(
   }
 }
 
+/** What {@link ownerKeyResolver} can also take. */
+export interface OwnerKeyOptions {
+  /**
+   * The recorded commitment (`foc/kc`) of the group key an envelope names,
+   * or undefined when none is known. Called once an envelope needs a key,
+   * with the envelope's owner and group key id. With a commitment the
+   * wallet signs once, and Keysmith checks the key against the commitment
+   * instead of against a second signature. Read it from the owner's data
+   * set metadata.
+   */
+  commitment?:
+    | ((ref: {
+        owner: Address
+        groupKeyId: Hex
+      }) => string | undefined | Promise<string | undefined>)
+    | undefined
+}
+
 /**
  * A FEE key resolver for the owner wallet: signs for the group key the
- * envelope names and derives the piece key from its labels. It signs twice,
- * because there is no data set commitment to check against offline.
+ * envelope names and derives the piece key from its labels. Without a
+ * commitment it signs twice, to check that the wallet signs the same way
+ * each time. With one, from `options.commitment`, it signs once and checks
+ * the key against the commitment.
  *
  * `signer` may be a getter, called only once an envelope needs a key, so a
  * caller that may never meet one (`get` on plain content) needs no wallet. A
@@ -460,10 +480,13 @@ function pieceKeyFor(
  * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope#resolve-a-key-from-envelope-metadata
  *
  * @param signer - The owner wallet, or a getter for it.
+ * @param options - Where the recorded commitment comes from.
+ * @throws {DecryptError} `decrypt-failed`, with Keysmith's `commitment-mismatch` as `cause`, when the key doesn't match the commitment: a wrong commitment, or a wallet that signs another way.
  * @see https://github.com/filecoin-project/filecoin-pin/blob/feat/encryption-v2/src/common/group-key.ts
  */
 export function ownerKeyResolver(
-  signer: OwnerSigner | (() => OwnerSigner | undefined)
+  signer: OwnerSigner | (() => OwnerSigner | undefined),
+  options: OwnerKeyOptions = {}
 ): PieceKeyResolver {
   return async ({ appMetadata }, signal) => {
     const labels = readLabels(appMetadata)
@@ -501,10 +524,16 @@ export function ownerKeyResolver(
           }
     let groupKey: Uint8Array
     try {
-      ;({ groupKey } = await deriveGroupKey(signing, {
+      const commitment = await options.commitment?.({
         owner: wallet.address,
-        groupKeyId,
-      }))
+        groupKeyId: groupKeyId as Hex,
+      })
+      signal?.throwIfAborted()
+      ;({ groupKey } = await deriveGroupKey(
+        signing,
+        { owner: wallet.address, groupKeyId },
+        commitment == null ? {} : { commitment }
+      ))
     } catch (error) {
       throw signal?.aborted === true ? signal.reason : resolverError(error)
     }
