@@ -902,6 +902,103 @@ describe('review round 3', () => {
   })
 })
 
+describe('review round 4', () => {
+  test('a save never pairs the key with an owner another login saved', async () => {
+    await login()
+    const key = saved()
+    approve(key.address, DEFAULT_SCOPES)
+    assert.equal((await login(['--check'])).error, undefined)
+    const stranger = privateKeyToAccount(STRANGER_KEY).address
+    hooks.beforeCall = () => {
+      config().set('sessions.calibration', {
+        ...saved(),
+        rootAddress: stranger,
+      })
+      return Promise.resolve()
+    }
+    const result = await login(['--check'])
+    assert.equal(result.error?.code, 'session_conflict')
+    assert.equal(saved().rootAddress, stranger)
+  })
+
+  test('a Grant imported during the wait ends the login without a prompt', async () => {
+    await login(['--encrypt'])
+    const key = saved()
+    approve(key.address, DEFAULT_SCOPES)
+    const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
+    hooks.beforeCall = async () => {
+      await login(['--grant', grant])
+    }
+    prompts.grant = () => Promise.reject(new Error('no prompt expected'))
+    const done = await invoke(cli, ['login', '--no-open', '--json'], {
+      env,
+      tty: true,
+    })
+    const result = assertContract(done) as Result
+    assert.equal(result.error, undefined, String(result.error?.message))
+    assert.equal(saved().grants?.length, 1)
+  })
+
+  test('the prompt answers the request its link showed, after a wait', async () => {
+    await login(['--group', 'photos'])
+    const key = saved()
+    approve(key.address, DEFAULT_SCOPES)
+    const photos = await makeGrant({
+      sessionKey: key.privateKey as Hex,
+      group: 'photos',
+    })
+    hooks.beforeCall = async () => {
+      // Another login asks for docs while this one waits.
+      await login(['--group', 'docs'])
+    }
+    prompts.grant = () => Promise.resolve(photos)
+    const done = await invoke(cli, ['login', '--no-open', '--json'], {
+      env,
+      tty: true,
+    })
+    const result = assertContract(done) as Result
+    assert.equal(result.error, undefined, String(result.error?.message))
+  })
+
+  test('a request answered by a concurrent import is not saved again', async () => {
+    await login()
+    const key = saved()
+    approve(key.address, DEFAULT_SCOPES)
+    assert.equal((await login(['--check'])).error, undefined)
+    const grant = await makeGrant({
+      sessionKey: key.privateKey as Hex,
+      group: 'photos',
+    })
+    hooks.beforeCall = async () => {
+      await login(['--grant', grant])
+    }
+    const result = await login(['--group', 'photos'])
+    assert.equal(result.error, undefined, String(result.error?.message))
+    assert.equal(saved().grantRequest, undefined)
+    assert.equal(saved().grants?.[0]?.node, 'group:photos')
+  })
+
+  test('a refusal for a key without addPieces asks for a key with it', async () => {
+    await login(['--scopes', 'schedulePieceRemovals'])
+    const key = saved()
+    approve(key.address, ['schedulePieceRemovals'])
+    assert.equal((await login(['--check'])).error, undefined)
+    const grant = await makeGrant({
+      sessionKey: key.privateKey as Hex,
+      chainId: MAINNET,
+    })
+    const result = await login(['--grant', grant])
+    assert.equal(result.error?.details?.reason, 'wrong-network')
+    assert.deepEqual(steps(result), [
+      ['user', undefined],
+      [
+        'agent',
+        'filecoin login --network calibration --fresh --scopes schedulePieceRemovals --scopes addPieces --encrypt',
+      ],
+    ])
+  })
+})
+
 describe('Grants of a session', () => {
   test('covers: a group key Grant opens every group, a group its subgroups', () => {
     assert.ok(covers('groupKey', 'group:a'))

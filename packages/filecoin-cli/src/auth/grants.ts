@@ -17,6 +17,7 @@ import type { App } from '../app.ts'
 import type { GrantRequest, StoredGrant, StoredSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
+import { isScopeId, type ScopeId } from './scopes.ts'
 import type { SessionCredentials } from './session.ts'
 
 /**
@@ -112,17 +113,41 @@ export function grantFlag(node: string): string {
   return group == null ? '--encrypt' : `--group ${shellQuote(group)}`
 }
 
+/** Options for {@link encryptCommand}. */
+export type EncryptCommandOptions = {
+  /** Add `--fresh`, to replace the saved key. */
+  fresh?: boolean | undefined
+  /** Scopes to pass as repeated `--scopes` flags. */
+  scopes?: readonly ScopeId[] | undefined
+}
+
 /**
  * The `filecoin login` command that asks the console for a Grant of `group`,
- * or of the whole group key. With `fresh`, it replaces the saved key.
+ * or of the whole group key.
  */
 export function encryptCommand(
   network: Network,
   group?: string,
-  options: { fresh?: boolean } = {}
+  options: EncryptCommandOptions = {}
 ): string {
-  const fresh = options.fresh ? ' --fresh' : ''
-  return `filecoin login --network ${network}${fresh} ${grantFlag(nodeOf(group))}`
+  const parts = [`filecoin login --network ${network}`]
+  if (options.fresh) parts.push('--fresh')
+  for (const scope of options.scopes ?? []) parts.push(`--scopes ${scope}`)
+  parts.push(grantFlag(nodeOf(group)))
+  return parts.join(' ')
+}
+
+/**
+ * The scopes a new key needs to get a Grant, when the saved key's `scopes`
+ * leave out `addPieces`: its known scopes and `addPieces`. Undefined when
+ * they include it, or when the key lists none and so has the defaults.
+ */
+export function withAddPieces(
+  scopes: readonly string[] | undefined
+): ScopeId[] | undefined {
+  const known = (scopes ?? []).filter(isScopeId)
+  if (known.length === 0 || known.includes('addPieces')) return undefined
+  return [...known, 'addPieces']
 }
 
 /**
@@ -163,6 +188,12 @@ export type GrantRefusedOptions = {
   /** The group the login asked for, kept in the step that asks again. */
   group?: string | undefined
   /**
+   * The saved key's scopes. A key without `addPieces` can't ask for a
+   * Grant, so the step replaces it with one that has it, after the user
+   * agrees.
+   */
+  scopes?: readonly string[] | undefined
+  /**
    * Where the Grant came from. A `FILECOIN_GRANT` Grant gets a `by: "user"`
    * step, because `filecoin login` doesn't replace it.
    */
@@ -181,6 +212,7 @@ export function grantRefused(
   options: GrantRefusedOptions = {}
 ): CliError {
   const { group, source = 'login' } = options
+  const scopes = withAddPieces(options.scopes)
   const next: Next[] =
     source === 'env'
       ? [
@@ -201,7 +233,7 @@ export function grantRefused(
             },
             {
               by: 'agent',
-              command: encryptCommand(network, group, { fresh: true }),
+              command: encryptCommand(network, group, { fresh: true, scopes }),
               description: 'Run after the user agrees',
             },
           ]
@@ -218,19 +250,56 @@ export function grantRefused(
                 description: 'Import the Grant the user copied',
               },
             ]
-          : [
-              {
-                by: 'agent',
-                command: encryptCommand(network, group),
-                description:
-                  'Ask the console for a new Grant, then relay the link it returns to the user',
-              },
-            ]
+          : scopes
+            ? [
+                {
+                  by: 'user',
+                  description:
+                    'Decide whether to replace the saved session key, which lacks addPieces and so gets no Grant, with a new key the wallet owner approves',
+                },
+                {
+                  by: 'agent',
+                  command: encryptCommand(network, group, {
+                    fresh: true,
+                    scopes,
+                  }),
+                  description: 'Run after the user agrees',
+                },
+              ]
+            : [
+                {
+                  by: 'agent',
+                  command: encryptCommand(network, group),
+                  description:
+                    'Ask the console for a new Grant, then relay the link it returns to the user',
+                },
+              ]
   return new CliError({
     code: ErrorCodes.grantRefused,
     message: error.message,
     details: { reason: error.code },
     next,
+  })
+}
+
+/**
+ * What the `grant_refused` step for a saved key needs. `node` is called only
+ * when a Grant is refused, so a Grant that opens is decoded only by the
+ * encryption package.
+ */
+export type Retry = {
+  /** The Grant node to ask for again. */
+  node?: (() => string | undefined) | undefined
+  /** The saved key's scopes. */
+  scopes?: readonly string[] | undefined
+}
+
+/** `grant_refused` for `error`, with the step that `retry` describes. */
+function refusal(error: GrantError, network: Network, retry: Retry): CliError {
+  const node = retry.node?.()
+  return grantRefused(error, network, {
+    group: node === undefined ? undefined : groupOf(node),
+    scopes: retry.scopes,
   })
 }
 
@@ -241,14 +310,12 @@ export function grantRefused(
 async function refusing<T>(
   fn: () => T | Promise<T>,
   network: Network,
-  group?: string
+  retry: Retry = {}
 ): Promise<T> {
   try {
     return await fn()
   } catch (error) {
-    if (error instanceof GrantError) {
-      throw grantRefused(error, network, { group })
-    }
+    if (error instanceof GrantError) throw refusal(error, network, retry)
     if (error instanceof EncryptionError) throw invalidInput(error.message)
     throw error
   }
@@ -262,9 +329,9 @@ export function precheck(
   text: string,
   privateKey: Hex,
   network: Network,
-  group?: string
+  retry: Retry = {}
 ) {
-  return refusing(() => precheckGrant(text, privateKey), network, group)
+  return refusing(() => precheckGrant(text, privateKey), network, retry)
 }
 
 /**
@@ -380,12 +447,17 @@ export function askedNode(
   session: Pick<StoredSession, 'grantRequest' | 'grants'>,
   text: string
 ): string | undefined {
+  if (session.grantRequest) return session.grantRequest.node
   const chain = decodeChain(text)
-  return (
-    session.grantRequest?.node ??
-    (chain && claimedNode(chain)) ??
-    widestNode(session.grants)
-  )
+  return (chain && claimedNode(chain)) ?? widestNode(session.grants)
+}
+
+/** The {@link Retry} of a Grant pasted for `session`. */
+export function retryFor(
+  session: Pick<StoredSession, 'grantRequest' | 'grants' | 'scopes'>,
+  text: string
+): Retry {
+  return { node: () => askedNode(session, text), scopes: session.scopes }
 }
 
 /** A pasted Grant that opened, with its saved form. */
@@ -398,8 +470,8 @@ export type OpenPastedGrantOptions = {
   session: StoredSession & { rootAddress: string }
   /** The Grant as pasted. */
   text: string
-  /** The group the login asked for, for the `grant_refused` next step. */
-  group?: string | undefined
+  /** The `grant_refused` next step. */
+  retry?: Retry | undefined
 }
 
 /**
@@ -410,7 +482,7 @@ export type OpenPastedGrantOptions = {
 export function openPastedGrant(
   options: OpenPastedGrantOptions
 ): Promise<OpenedGrant> {
-  const { app, session, text, group } = options
+  const { app, session, text, retry } = options
   return refusing(
     async () => {
       const info = await openGrant(text, {
@@ -422,7 +494,7 @@ export function openPastedGrant(
       return { info, grant: storedGrant(info) }
     },
     app.network,
-    group
+    retry
   )
 }
 
@@ -436,18 +508,18 @@ export function withGrant(
   session: StoredSession,
   opened: OpenedGrant,
   network: Network,
-  group?: string
-): { session: StoredSession; answered: boolean } {
+  retry: Retry = {}
+): StoredSession {
   const { info, grant } = opened
   const pinned = pinnedGroupKey(session)
   if (pinned !== undefined && pinned !== info.groupKeyId) {
-    throw grantRefused(
+    throw refusal(
       new GrantError(
         'wrong-group-key',
         'This Grant is for another group key than the Grants saved with this session key.'
       ),
       network,
-      { group }
+      retry
     )
   }
   const { grantRequest, ...rest } = session
@@ -459,13 +531,10 @@ export function withGrant(
       covers(grantRequest.node, grant.node))
   const kept = session.groupKeyId === info.groupKeyId ? session.grants : []
   return {
-    answered,
-    session: {
-      ...rest,
-      ...(grantRequest && !answered ? { grantRequest } : {}),
-      groupKeyId: info.groupKeyId,
-      grants: mergeGrant(kept ?? [], grant),
-    },
+    ...rest,
+    ...(grantRequest && !answered ? { grantRequest } : {}),
+    groupKeyId: info.groupKeyId,
+    grants: mergeGrant(kept ?? [], grant),
   }
 }
 
