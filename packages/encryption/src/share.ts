@@ -303,6 +303,12 @@ export interface CreateShareInput {
   mode: ShareMode
   /** The viewer's URL. Defaults to {@link DEFAULT_VIEWER_URL}. */
   viewer?: string | undefined
+  /**
+   * For the owner wallet: the group key's recorded commitment (`foc/kc`).
+   * With it the wallet signs once and the key is checked against it.
+   * Without it the wallet signs twice.
+   */
+  commitment?: string | undefined
 }
 
 /** A share link, and its Access key for a restricted link. */
@@ -372,10 +378,11 @@ async function sharePayload(
         `the owner wallet in use is ${owner.toLowerCase()}`
       )
     }
-    const { groupKey } = await deriveGroupKey(sender.owner, {
-      owner,
-      groupKeyId: view.groupKeyId,
-    })
+    const { groupKey } = await deriveGroupKey(
+      sender.owner,
+      { owner, groupKeyId: view.groupKeyId },
+      input.commitment == null ? {} : { commitment: input.commitment }
+    )
     try {
       pieceKey = keyForEnvelope(groupKey, labels)
     } finally {

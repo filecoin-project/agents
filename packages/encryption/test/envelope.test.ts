@@ -242,6 +242,58 @@ describe('encrypt and decrypt', () => {
     assert.equal(signatures, 0)
   })
 
+  test('with the recorded commitment the owner wallet signs once, and a wrong one fails as commitment-mismatch', async () => {
+    const { bytes, labels, dataSetMetadata } = await seal(owner)
+    let signatures = 0
+    const counting = {
+      address: OWNER.address,
+      signTypedData: (args: Parameters<typeof OWNER.signTypedData>[0]) => {
+        signatures++
+        return OWNER.signTypedData(args)
+      },
+    }
+    const recorded = dataSetMetadata['foc/kc'] as string
+    const asked: unknown[] = []
+    const sink = memorySink()
+    await decryptToSink(
+      streamOf(bytes),
+      ownerKeyResolver(counting, {
+        commitment: (ref) => {
+          asked.push(ref)
+          return recorded
+        },
+      }),
+      sink
+    )
+    assert.equal(signatures, 1)
+    assert.deepEqual(asked, [
+      { owner: OWNER.address, groupKeyId: labels['foc/gkid'] },
+    ])
+    // Undefined falls back to two signatures.
+    signatures = 0
+    await ownerKeyResolver(counting, { commitment: () => undefined })({
+      appMetadata: labels,
+    } as never)
+    assert.equal(signatures, 2)
+    // A commitment of another key: one signature, then the mismatch, with Keysmith's code as the cause.
+    signatures = 0
+    await assert.rejects(
+      ownerKeyResolver(counting, {
+        commitment: () => `v2.${'0'.repeat(32)}`,
+      })({ appMetadata: labels } as never),
+      (error: unknown) => {
+        assert.ok(error instanceof DecryptError, String(error))
+        assert.equal(error.code, 'decrypt-failed')
+        assert.equal(
+          (error.cause as { code?: string } | undefined)?.code,
+          'commitment-mismatch'
+        )
+        return true
+      }
+    )
+    assert.equal(signatures, 1)
+  })
+
   test('a cancel after FEE has decrypted the last chunk still fails decryptToSink, and writes nothing more', async () => {
     const { bytes } = await seal(owner)
     const cancelled = new AbortController()
