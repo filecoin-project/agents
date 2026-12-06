@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { CID } from 'multiformats/cid'
+import type { Cid } from '@filecoin-project/unixfs'
 
 /** The multicodec name of a trustless HTTP gateway in a routing record. */
 const GATEWAY_PROTOCOL = 'transport-ipfs-gateway-http'
@@ -120,7 +120,7 @@ async function* readRecords(response: Response): AsyncGenerator<PeerRecord> {
  * @param router - The router's base URL, such as `https://cid.contact`.
  * @param cid - The CID to look up, as a CID or its text.
  */
-export function providersUrl(router: string, cid: CID | string): string {
+export function providersUrl(router: string, cid: Cid | string): string {
   const base = router.endsWith('/') ? router : `${router}/`
   const url = new URL(`routing/v1/providers/${cid}`, base)
   url.searchParams.set('filter-protocols', GATEWAY_PROTOCOL)
@@ -160,7 +160,7 @@ export interface RoutingOptions {
  * @returns Whether a router answered in full. An empty list is then an answer, not a failure.
  */
 export async function findProviders(
-  cid: CID,
+  cid: Cid,
   options: RoutingOptions
 ): Promise<boolean> {
   const seen = new Set<string>()

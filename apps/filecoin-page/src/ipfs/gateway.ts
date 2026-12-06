@@ -6,11 +6,11 @@
  * @module
  */
 
-import type { CID } from 'multiformats/cid'
+import { type Cid, DAG_PB_CODEC, RAW_CODEC } from '@filecoin-project/unixfs'
 import { looksEncrypted, typeFromBytes, typeFromName } from '../shared/media.ts'
 import { type ByteRange, resolveRange } from '../shared/range.ts'
 import { RetrievalError } from './errors.ts'
-import { DAG_PB, type Network, type Plan, Retrieval } from './network.ts'
+import { type Network, type Plan, Retrieval } from './network.ts'
 import {
   type DirectoryNode,
   decodeNode,
@@ -128,7 +128,7 @@ export class Gateway {
     retrieval: Retrieval,
     node: FileNode | DirectoryNode,
     name: string,
-    apart?: CID
+    apart?: Cid
   ): Promise<Stat> {
     if (node.kind === 'directory') {
       // In a HAMT the lookup may fetch a shard. The plan that brought the directory cannot hold
@@ -184,7 +184,7 @@ export class Gateway {
    * @throws {RetrievalError} `no-providers`, `unavailable`, `bad-block`, or `unsupported`. `not-found` when `dir` names nothing.
    */
   async has(
-    root: CID,
+    root: Cid,
     name: string,
     signal?: AbortSignal,
     dir: readonly string[] = []
@@ -214,7 +214,7 @@ export class Gateway {
    * @throws {RetrievalError} `not-found`, `no-providers`, `unavailable`, `bad-block`, or `unsupported`.
    */
   async stat(
-    root: CID,
+    root: Cid,
     segments: readonly string[],
     signal?: AbortSignal
   ): Promise<Stat> {
@@ -241,7 +241,7 @@ export class Gateway {
    * @throws {RetrievalError} `not-found`, `bad-range`, `no-providers`, `unavailable`, `bad-block`, or `unsupported`.
    */
   async open(
-    root: CID,
+    root: Cid,
     segments: readonly string[],
     options: {
       range?: ByteRange | undefined
@@ -399,7 +399,7 @@ export class Gateway {
    * @throws {RetrievalError} `not-found` when the path is not a directory, or a retrieval error.
    */
   async *tree(
-    root: CID,
+    root: Cid,
     segments: readonly string[],
     signal?: AbortSignal
   ): AsyncGenerator<TreeEntry[], boolean, undefined> {
@@ -441,8 +441,10 @@ export class Gateway {
           LIST_CONCURRENCY,
           async (link): Promise<TreeEntry> => {
             const path = prefix + link.name
-            if (link.cid.code !== DAG_PB)
+            if (link.cid.code === RAW_CODEC)
               return { path, kind: 'file', size: link.tsize }
+            if (link.cid.code !== DAG_PB_CODEC)
+              return { path, kind: 'file', size: 0 }
             const bytes = await typing.get(link.cid)
             let child: FileNode | DirectoryNode
             try {

@@ -8,6 +8,7 @@
  * @module
  */
 
+import type { Cid } from '@filecoin-project/unixfs'
 import { CarWriter } from '@ipld/car'
 import { importer } from 'ipfs-unixfs-importer'
 import { fixedSize } from 'ipfs-unixfs-importer/chunker'
@@ -102,7 +103,7 @@ export async function childOf(dag: Dag, name: string): Promise<CID> {
   )
   const child = await lookup(reader(dag.blocks), node as DirectoryNode, name)
   if (child == null) throw new Error(`The DAG has no ${name}`)
-  return child
+  return CID.decode(child.bytes)
 }
 
 /** Deterministic bytes: byte `i` is a function of `i` and `seed`. */
@@ -158,9 +159,10 @@ const reader = (blocks: Map<string, Uint8Array>): Retrieval =>
   ({
     plan: undefined,
     hint() {},
-    async get(cid: CID) {
+    async get(cid: Cid) {
       const bytes =
-        blocks.get(cid.toString()) ?? blocks.get(cid.toV1().toString())
+        blocks.get(cid.toString()) ??
+        blocks.get(CID.decode(cid.bytes).toV1().toString())
       if (bytes == null) throw new Error(`missing ${cid}`)
       return bytes
     },
@@ -175,16 +177,19 @@ async function* carBlocks(
   range: [number, number] | undefined
 ): AsyncGenerator<{ cid: CID; bytes: Uint8Array }> {
   const get = reader(blocks)
-  const block = async (id: CID) => ({ cid: id, bytes: await get.get(id) })
+  const block = async (id: Cid) => ({
+    cid: CID.decode(id.bytes),
+    bytes: await get.get(id),
+  })
   let node: Node = decodeNode(cid, await get.get(cid))
   yield await block(cid)
   for (const name of path) {
     if (node.kind !== 'directory') return
     // A HAMT lookup reads the shards on the way, which the CAR carries too.
-    const seen: CID[] = []
+    const seen: Cid[] = []
     const tracing = {
       ...get,
-      get: async (id: CID) => {
+      get: async (id: Cid) => {
         seen.push(id)
         return await get.get(id)
       },
@@ -202,10 +207,10 @@ async function* carBlocks(
     if (dir.fanout == null) return
     const pad = (dir.fanout - 1).toString(16).length
     for (const link of dir.links) {
-      if ((link.Name ?? '').length !== pad) continue
-      yield await block(link.Hash)
+      if ((link.name ?? '').length !== pad) continue
+      yield await block(link.hash)
       yield* shards(
-        decodeNode(link.Hash, await get.get(link.Hash)) as DirectoryNode
+        decodeNode(link.hash, await get.get(link.hash)) as DirectoryNode
       )
     }
   }

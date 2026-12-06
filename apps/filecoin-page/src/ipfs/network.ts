@@ -17,15 +17,12 @@
  * @module
  */
 
+import { type Block, type Cid, DAG_PB_CODEC } from '@filecoin-project/unixfs'
 import { base32 } from 'multiformats/bases/base32'
-import type { CID } from 'multiformats/cid'
-import { type Block, MAX_SECTION_BYTES, readCar } from './car.ts'
+import { MAX_SECTION_BYTES, readCar } from './car.ts'
 import { RetrievalError } from './errors.ts'
 import { findProviders, MAX_PROVIDERS } from './routing.ts'
 import { canVerify, equalBytes, inlineBytes, verifyBlock } from './verify.ts'
-
-/** The dag-pb multicodec. */
-export const DAG_PB = 0x70
 
 /** A persistent byte store, such as the Cache API. Every method may fail silently. */
 export interface ByteStore {
@@ -88,7 +85,7 @@ const MAX_ROOTS = 32
 export const READ_AHEAD = 6
 
 /** The cache key of a CID: its multihash, so CIDv0 and CIDv1 share one entry. */
-export const blockKey = (cid: CID): string => base32.encode(cid.multihash.bytes)
+export const blockKey = (cid: Cid): string => base32.encode(cid.multihash.bytes)
 
 /** The gateway origins that serve one root, in the order to try them. */
 export class Providers {
@@ -282,7 +279,7 @@ export class Network {
    *
    * @param root - The root CID.
    */
-  providers(root: CID): Providers {
+  providers(root: Cid): Providers {
     const key = root.toString()
     const known = this.#providers.get(key)
     if (known != null && Date.now() - known.at < PROVIDERS_FRESH_MS)
@@ -324,7 +321,7 @@ export class Network {
    * @param listed - The gateway origins, best first.
    * @param complete - Whether the page's routers answered in full, so an empty list means that no gateway is listed.
    */
-  seed(root: CID, listed: readonly string[], complete = false): void {
+  seed(root: Cid, listed: readonly string[], complete = false): void {
     const origins = this.#usable(listed)
     const key = root.toString()
     const known = this.#providers.get(key)
@@ -405,7 +402,7 @@ export class Network {
    * @param carried - Origins the list holds from an older answer. The stale ones from the store join them.
    */
   async #lookup(
-    root: CID,
+    root: Cid,
     providers: Providers,
     carried: Set<string>
   ): Promise<void> {
@@ -504,7 +501,7 @@ export class Network {
 
   /** Store the origins the routers, or a page that asked them, listed just now. */
   async #save(
-    root: CID,
+    root: Cid,
     origins: readonly string[],
     at = Date.now()
   ): Promise<void> {
@@ -524,7 +521,7 @@ export class Network {
 /** A CAR request that would deliver the blocks a walk needs next. */
 export interface Plan {
   /** The CID the request starts at. */
-  cid: CID
+  cid: Cid
   /** The path under that CID, as decoded segments. */
   path: readonly string[]
   /** `block`: the path's blocks and the last one. `entity`: also the file's blocks, or the directory's own. */
@@ -775,7 +772,7 @@ export class Retrieval {
   /** How many plans failed. After {@link MAX_FAILED_PLANS} the request stops asking for CARs. */
   #failedPlans = 0
   /** CIDs the walk will ask for soon, for read-ahead without a CAR. */
-  #upcoming: CID[] = []
+  #upcoming: Cid[] = []
   readonly #ahead = new Map<string, Promise<Uint8Array>>()
 
   /**
@@ -783,7 +780,7 @@ export class Retrieval {
    * @param root - The root CID, which picks the providers.
    * @param signal - The request's signal.
    */
-  constructor(network: Network, root: CID, signal?: AbortSignal) {
+  constructor(network: Network, root: Cid, signal?: AbortSignal) {
     this.#network = network
     this.#providers = network.providers(root)
     this.signal =
@@ -799,7 +796,7 @@ export class Retrieval {
   }
 
   /** Tell the retrieval which blocks the walk asks for next, in order. */
-  hint(cids: readonly CID[]): void {
+  hint(cids: readonly Cid[]): void {
     this.#upcoming = [...cids]
   }
 
@@ -809,7 +806,7 @@ export class Retrieval {
    * @param cid - The block's CID.
    * @throws {RetrievalError} `no-providers`, `unavailable`, `bad-block`, or `unsupported`.
    */
-  async get(cid: CID): Promise<Uint8Array> {
+  async get(cid: Cid): Promise<Uint8Array> {
     const inline = inlineBytes(cid)
     if (inline != null) return inline
     const key = blockKey(cid)
@@ -874,7 +871,7 @@ export class Retrieval {
    * on this origin can write the store, so a stored block is checked like
    * one off the network, and one that differs is removed.
    */
-  async #stored(cid: CID): Promise<Uint8Array | undefined> {
+  async #stored(cid: Cid): Promise<Uint8Array | undefined> {
     const key = blockKey(cid)
     const stored = await this.#network.store
       ?.get(`blocks/${key}`)
@@ -893,17 +890,17 @@ export class Retrieval {
   }
 
   /** Keep a verified block in memory, and in the store when it is structure or a small file's leaf. */
-  #keep(cid: CID, bytes: Uint8Array): void {
+  #keep(cid: Cid, bytes: Uint8Array): void {
     const key = blockKey(cid)
     this.#network.memory.set(key, bytes)
-    if (cid.code === DAG_PB || this.persistLeaves)
+    if (cid.code === DAG_PB_CODEC || this.persistLeaves)
       void this.#network.store
         ?.set(`blocks/${key}`, bytes)
         .catch(() => undefined)
   }
 
   /** Read the open CAR until it delivers `cid`. `undefined` when it ends, fails, or strays. */
-  async #take(cid: CID): Promise<Uint8Array | undefined> {
+  async #take(cid: Cid): Promise<Uint8Array | undefined> {
     const stream = this.#stream
     if (stream == null) return undefined
     try {
@@ -1100,7 +1097,7 @@ export class Retrieval {
    * right bytes. Retrievals that want the same block share one request. It
    * runs under a signal of its own and stops when the last of them has gone.
    */
-  #raw(cid: CID): Promise<Uint8Array> {
+  #raw(cid: Cid): Promise<Uint8Array> {
     const key = blockKey(cid)
     let shared = this.#network.inflight.get(key)
     if (shared == null) {
