@@ -132,7 +132,7 @@ Packing skips dot-named files and folders unless you pass `--include-hidden`. A 
 
 `--include-hidden` stores files such as `.env`, `.git`, and `.DS_Store`. Everything you `put` is public, so check the folder for secrets first. `put --dry-run --include-hidden` reports the file count and size with those entries.
 
-A folder that holds a symlink, a FIFO, a socket, a device, or a name with a backslash fails with `invalid_input`. The error's `message` names the first such entry, and `details` names each one. A folder whose own name ends in a backslash also fails. A single file may have a backslash in its name. The packed CAR, or a file stored with `--raw`, must be between 127 and 68,182,605,824 bytes (63.5 GiB).
+A folder that holds a symlink, a FIFO, a socket, a device, or a name with a backslash fails with `invalid_input`. The error's `message` names the first such entry, and `details` names each one. A folder's own name or a single file's name may have a backslash. The packed CAR, or a file stored with `--raw`, must be between 127 and 68,182,605,824 bytes (63.5 GiB).
 
 `filecoin delete <target>` schedules removal of stored copies, and the providers then delete them. The target is a ref, a PieceCID, a root CID, or the `<dataSetId>/<pieceId>` that `ls` prints:
 

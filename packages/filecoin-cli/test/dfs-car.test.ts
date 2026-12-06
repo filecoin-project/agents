@@ -4,11 +4,16 @@ import { createReadStream } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import {
+  type Cid,
+  DAG_PB_CODEC,
+  decodeDagPb,
+  decodeUnixfs,
+  type FileCandidate,
+  importUnixfs,
+} from '@filecoin-project/unixfs'
 import { CarBlockIterator } from '@ipld/car'
 import * as CarBufferWriter from '@ipld/car/buffer-writer'
-import * as dagPb from '@ipld/dag-pb'
-import { UnixFS } from 'ipfs-unixfs'
-import { type FileCandidate, importer } from 'ipfs-unixfs-importer'
 import { varint } from 'multiformats'
 import { CID } from 'multiformats/cid'
 import * as raw from 'multiformats/codecs/raw'
@@ -41,19 +46,19 @@ async function importReference(
   }
   const blocks = new Map<string, number>()
   const blockstore = {
-    put(cid: CID, bytes: Uint8Array) {
+    put(cid: Cid, bytes: Uint8Array) {
       const length = cid.bytes.length + bytes.length
       blocks.set(cid.toString(), varint.encodingLength(length) + length)
       return cid
     },
   }
   let root: CID | undefined
-  for await (const entry of importer(
+  for await (const entry of importUnixfs(
     candidates,
     blockstore,
     IMPORTER_OPTIONS
   )) {
-    if (entry.path === name) root = entry.cid
+    if (entry.path === name) root = CID.decode(entry.cid.bytes)
   }
   assert.ok(root)
   let size = CarBufferWriter.headerLength({ roots: [root] })
@@ -80,9 +85,9 @@ async function assertDfs(path: string, rootCid: string): Promise<string[]> {
     assert.ok(!order.includes(key), `block ${key} is written twice`)
     assert.ok(linked.has(key), `block ${key} comes before any parent`)
     order.push(key)
-    if (cid.code === dagPb.code) {
-      for (const link of dagPb.decode(bytes).Links) {
-        linked.add(link.Hash.toString())
+    if (cid.code === DAG_PB_CODEC) {
+      for (const link of decodeDagPb(bytes).links) {
+        linked.add(link.hash.toString())
       }
     }
   }
@@ -226,11 +231,11 @@ test('a folder past the shard threshold writes its HAMT before entries', async (
     )
   )
   const { car, out } = await roundTrip(root, dir, 'folder')
-  const rootNode = dagPb.decode(
+  const rootNode = decodeDagPb(
     await readBlock(join(root, 'dfs.car'), car.rootCid.toString())
   )
   assert.equal(
-    UnixFS.unmarshal(rootNode.Data as Uint8Array).type,
+    decodeUnixfs(rootNode.data as Uint8Array).type,
     'hamt-sharded-directory'
   )
   assert.equal(await readFile(join(out, `${pad}-02999.txt`), 'utf8'), '2999')

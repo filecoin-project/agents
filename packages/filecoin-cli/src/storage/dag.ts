@@ -9,16 +9,29 @@ import {
   stat,
 } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
-import { readBlockHead, readHeader } from '@ipld/car/decoder'
-import * as DagPb from '@ipld/dag-pb'
+import {
+  CarError,
+  DEFAULT_MAX_HEADER_BYTES,
+  DEFAULT_MAX_SECTION_BYTES,
+  openCar,
+} from '@filecoin-project/car'
+import {
+  type Block,
+  type Cid,
+  decodeUnixfsNode,
+  hamtPrefixLength,
+  IDENTITY_CODE,
+  RAW_CODEC,
+  sameCid,
+  toCidV1,
+  UnixFSError,
+  type UnixFSNode,
+} from '@filecoin-project/unixfs'
 import { CliError } from 'clipact'
-import { UnixFS } from 'ipfs-unixfs'
-import { equals } from 'multiformats/bytes'
 import { CID } from 'multiformats/cid'
-import * as Raw from 'multiformats/codecs/raw'
 import { ErrorCodes } from '../errors.ts'
 import { fetchContent, outputExists } from './get.ts'
-import { assertBlock, describe, IDENTITY_CODE } from './pack.ts'
+import { assertBlock, describe } from './pack.ts'
 
 /**
  * `Accept` header for a trustless-gateway CAR whose blocks come depth-first,
@@ -83,22 +96,11 @@ type Role =
   | { kind: 'shard'; path: string }
 
 /** One step of the walk: a block to expect next, or a file to close. */
-type Frame = { cid: CID; role: Role } | { close: Sink }
-
-/**
- * Whether two CIDs name the same block: the same codec and multihash, in
- * either CID version. Gateways may answer a CIDv0 request with CIDv1, as
- * filecoin-api's `/get` normalizes the CID before it redirects.
- *
- * @see https://github.com/multiformats/cid#cidv0
- */
-function sameBlock(a: CID, b: CID): boolean {
-  return a.code === b.code && equals(a.multihash.bytes, b.multihash.bytes)
-}
+type Frame = { cid: Cid; role: Role } | { close: Sink }
 
 /** Map key of a block, the same for its CIDv0 and CIDv1. */
-function keyOf(cid: CID): string {
-  return CID.createV1(cid.code, cid.multihash).toString()
+function keyOf(cid: Cid): string {
+  return toCidV1(cid).toString()
 }
 
 /** Read `span.length` bytes at `span.offset` from a file already written. */
@@ -129,117 +131,21 @@ function invalid(message: string): CliError {
   return new CliError({ code: ErrorCodes.verificationFailed, message })
 }
 
-/**
- * Largest CAR header `get` reads, a limit of the CLI. Curio's `/ipfs`
- * endpoint (frisbii) sends one root, about 60 bytes for a SHA-256 CID.
- * `@ipld/car` defaults to 32 MiB, but a header of tiny CIDs decodes to about
- * 80 times its size, so 32 MiB could take 2.5 GiB.
- */
-const MAX_CAR_HEADER = 64 * 1024
-
-/**
- * Largest CAR section `get` reads, CID included: the `@ipld/car` and go-car
- * default. UnixFS needs blocks of up to 2 MiB and sets no maximum.
- *
- * @see https://github.com/ipld/js-car/blob/v6.2.1/src/limits.js
- * @see https://specs.ipfs.tech/unixfs/#block-size-considerations
- */
-const MAX_CAR_SECTION = 8 * 1024 * 1024
-
-/** No bytes, in a buffer of its own. */
-const EMPTY = new Uint8Array(0)
-
-/** The reader that the `@ipld/car` decoder reads from. */
-type BytesReader = Parameters<typeof readHeader>[0]
-
-/**
- * A {@link BytesReader} over the chunks that `read` returns, which copies
- * the bytes of each request into a buffer of the requested length. The
- * `@ipld/car` stream reader keeps every chunk of a section until the
- * section is complete, about 100 bytes of heap per chunk, so a section sent
- * in 1-byte chunks takes about 100 times its size. It also returns a block
- * as a view of a buffer that can hold earlier sections. Here a request
- * holds its own length plus the rest of one chunk, and a block keeps only
- * its own bytes alive.
- *
- * @see https://github.com/ipld/js-car/blob/v6.2.1/src/decoder.js
- */
-function spanReader(
-  read: () => Promise<IteratorResult<Uint8Array>>
-): BytesReader {
-  let buffer: Uint8Array = EMPTY
-  let offset = 0
-  /** Unread bytes of the last chunk, after `buffer`. */
-  let rest: Uint8Array = EMPTY
-  let pos = 0
-  let done = false
-  const fill = async (length: number) => {
-    const unread = buffer.length - offset
-    if (unread >= length) return
-    const out = new Uint8Array(length)
-    out.set(buffer.subarray(offset))
-    let filled = unread
-    for (let chunk = rest; ; ) {
-      const take = Math.min(chunk.length, length - filled)
-      out.set(chunk.subarray(0, take), filled)
-      filled += take
-      rest = take === chunk.length ? EMPTY : chunk.subarray(take)
-      if (filled === length || done) break
-      const next = await read()
-      if (next.done) {
-        done = true
-        break
-      }
-      chunk = next.value
-    }
-    buffer = filled === length ? out : out.subarray(0, filled)
-    offset = 0
-  }
-  const skip = (length: number) => {
-    if (length > buffer.length - offset) {
-      throw new Error('Seek past the bytes read')
-    }
-    offset += length
-    pos += length
-  }
-  return {
-    async upTo(length) {
-      await fill(length)
-      return buffer.subarray(offset, offset + length)
-    },
-    async exactly(length, seek = false) {
-      await fill(length)
-      if (buffer.length - offset < length) {
-        throw new Error('Unexpected end of data')
-      }
-      // An empty view would keep the buffer under it alive.
-      const bytes = length ? buffer.subarray(offset, offset + length) : EMPTY
-      if (seek) skip(length)
-      return bytes
-    },
-    seek: skip,
-    get pos() {
-      return pos
-    },
-  }
-}
-
 /** A CARv1 stream read one section at a time; see {@link readCar}. */
 type CarStream = {
   /** The first root in the header, the only one `get` checks. */
-  root: CID | undefined
+  root: Cid | undefined
   /** The next block, or `undefined` at the end of the stream. */
-  next(): Promise<{ cid: CID; bytes: Uint8Array } | undefined>
+  next(): Promise<Block | undefined>
 }
 
 /**
- * Read a CARv1 stream from `body` with the `@ipld/car` decoder, which checks
- * each declared length before it reads the header or section in full. A
- * header over {@link MAX_CAR_HEADER}, a section over
- * {@link MAX_CAR_SECTION}, a CARv2 header, and any other framing error the
- * decoder reports fail with `verification_failed`. CARv2 is refused because
- * the decoder would seek to its `dataOffset`. An error of `body` itself, such
- * as an abort, passes through unchanged. Exported for tests.
+ * Read a CARv1 stream from `body` with `@filecoin-project/car`, checking each
+ * declared length before reading the header or section in full. A header over
+ * {@link DEFAULT_MAX_HEADER_BYTES}, a section over
+ * {@link DEFAULT_MAX_SECTION_BYTES}, a CARv2 header, and any other framing
+ * error fail with `verification_failed`. An error of `body` itself, such as
+ * an abort, passes through unchanged. Exported for tests.
  *
  * @see https://ipld.io/specs/transport/car/carv1/
  */
@@ -247,38 +153,25 @@ export async function readCar(
   body: AsyncIterable<Uint8Array>,
   url: string
 ): Promise<CarStream> {
-  const chunks = body[Symbol.asyncIterator]()
-  let failed = false
-  const reader = spanReader(async () => {
-    try {
-      return await chunks.next()
-    } catch (error) {
-      failed = true
-      throw error
-    }
-  })
-  const decode = async <T>(step: () => Promise<T>): Promise<T> => {
+  const wrap = async <T>(step: () => Promise<T>): Promise<T> => {
     try {
       return await step()
     } catch (error) {
-      if (failed) throw error
-      const reason = error instanceof Error ? error.message : String(error)
-      throw invalid(`${url} sent an invalid CAR: ${reason}.`)
+      if (error instanceof CarError) {
+        throw invalid(`${url} sent an invalid CAR: ${error.message}.`)
+      }
+      throw error
     }
   }
-  const root = await decode(async () => {
-    const [first] = (await readHeader(reader, 1, MAX_CAR_HEADER)).roots
-    return first && CID.decode(first.bytes)
-  })
+  const reader = await wrap(() =>
+    openCar(body, {
+      maxHeaderBytes: DEFAULT_MAX_HEADER_BYTES,
+      maxSectionBytes: DEFAULT_MAX_SECTION_BYTES,
+    })
+  )
   return {
-    root,
-    next: () =>
-      decode(async () => {
-        if ((await reader.upTo(8)).length === 0) return
-        const head = await readBlockHead(reader, MAX_CAR_SECTION)
-        const bytes = await reader.exactly(head.blockLength, true)
-        return { cid: CID.decode(head.cid.bytes), bytes }
-      }),
+    root: reader.roots[0],
+    next: () => wrap(() => reader.next()),
   }
 }
 
@@ -353,7 +246,7 @@ export async function downloadDag(
   })
   try {
     const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
-    if (car.root && !sameBlock(root, car.root)) {
+    if (car.root && !sameCid(root, car.root)) {
       throw invalid(
         `CAR root is ${describe(car.root)}, expected ${describe(root)}.`
       )
@@ -400,7 +293,7 @@ class DagWalk {
 
   /** Start a walk that extracts `root` to `target`. */
   constructor(
-    root: CID,
+    root: Cid,
     target: string,
     reuse: boolean,
     onRoot: (kind: 'file' | 'folder') => void
@@ -414,13 +307,13 @@ class DagWalk {
   }
 
   /** Check and extract the next block of the stream. */
-  async next(cid: CID, bytes: Uint8Array): Promise<void> {
-    let frame: { cid: CID; role: Role } | undefined
+  async next(cid: Cid, bytes: Uint8Array): Promise<void> {
+    let frame: { cid: Cid; role: Role } | undefined
     for (;;) {
       await this.#settle()
       // #settle leaves a block frame on top, or an empty stack.
-      frame = this.#stack.at(-1) as { cid: CID; role: Role } | undefined
-      if (frame && sameBlock(frame.cid, cid)) break
+      frame = this.#stack.at(-1) as { cid: Cid; role: Role } | undefined
+      if (frame && sameCid(frame.cid, cid)) break
       // A repeat the CAR left out: rebuild it, then match the next frame.
       if (frame && (await this.#rebuild(frame))) continue
       // A gateway may send an identity block that the walk read inline.
@@ -440,7 +333,7 @@ class DagWalk {
   async end(): Promise<void> {
     for (;;) {
       await this.#settle()
-      const frame = this.#stack.at(-1) as { cid: CID; role: Role } | undefined
+      const frame = this.#stack.at(-1) as { cid: Cid; role: Role } | undefined
       if (!frame) return
       if (await this.#rebuild(frame)) continue
       throw invalid(`The CAR ended before block ${describe(frame.cid)}.`)
@@ -451,7 +344,7 @@ class DagWalk {
    * Rebuild the block on top of the stack from the output, if the walk
    * already wrote it. Returns whether it did.
    */
-  async #rebuild(frame: { cid: CID; role: Role }): Promise<boolean> {
+  async #rebuild(frame: { cid: Cid; role: Role }): Promise<boolean> {
     if (!this.#reuse) return false
     const key = keyOf(frame.cid)
     const { role } = frame
@@ -500,9 +393,9 @@ class DagWalk {
   }
 
   /** Extract one checked block according to its role. */
-  async #visit(role: Role, cid: CID, bytes: Uint8Array): Promise<void> {
+  async #visit(role: Role, cid: Cid, bytes: Uint8Array): Promise<void> {
     const key = this.#reuse ? keyOf(cid) : ''
-    if (cid.code === Raw.code) {
+    if (cid.code === RAW_CODEC) {
       if (role.kind === 'shard')
         throw invalid(`Shard ${describe(cid)} is a raw block.`)
       let sink: Sink
@@ -523,21 +416,18 @@ class DagWalk {
       if (role.kind !== 'chunk') await this.#close(sink)
       return
     }
-    if (cid.code !== DagPb.code) {
-      throw invalid(
-        `Block ${describe(cid)} has codec 0x${cid.code.toString(16)}, not UnixFS.`
-      )
+    let node: UnixFSNode
+    try {
+      node = decodeUnixfsNode(cid, bytes)
+    } catch (error) {
+      if (error instanceof UnixFSError) {
+        throw invalid(`Block ${describe(cid)}: ${error.message}.`)
+      }
+      throw error
     }
-    const node = DagPb.decode(bytes)
-    if (!node.Data) throw invalid(`Block ${describe(cid)} has no UnixFS data.`)
     if (this.#reuse && !this.#nodes.has(key)) this.#nodes.set(key, bytes)
-    const unixfs = UnixFS.unmarshal(node.Data)
-    const links = node.Links.map((link) => ({
-      cid: CID.decode(link.Hash.bytes),
-      name: link.Name ?? '',
-    })).reverse()
 
-    if (unixfs.type === 'file' || unixfs.type === 'raw') {
+    if (node.kind === 'file') {
       if (role.kind === 'shard')
         throw invalid(`Shard ${describe(cid)} is a file.`)
       let sink: Sink
@@ -545,60 +435,66 @@ class DagWalk {
         sink = role.sink
       } else {
         this.#found(role, 'file')
-        sink = await this.#create(role.path, Number(unixfs.fileSize()), key)
+        sink = await this.#create(role.path, node.size, key)
         this.#stack.push({ close: sink })
       }
-      if (unixfs.data?.length) await this.#write(sink, unixfs.data)
-      for (const link of links) {
-        this.#stack.push({ cid: link.cid, role: { kind: 'chunk', sink } })
+      if (node.data.length > 0) await this.#write(sink, node.data)
+      for (let i = node.links.length - 1; i >= 0; i--) {
+        const link = node.links[i]
+        if (link) {
+          this.#stack.push({ cid: link.cid, role: { kind: 'chunk', sink } })
+        }
       }
       return
     }
 
     if (role.kind === 'chunk') {
-      throw invalid(`File chunk ${describe(cid)} is a ${unixfs.type}.`)
+      throw invalid(`File chunk ${describe(cid)} is a ${node.kind}.`)
     }
-    if (unixfs.type === 'directory') {
+    if (node.kind === 'symlink') {
+      throw unsafe(`Refusing to write the symlink ${describe(cid)}.`)
+    }
+    if (node.fanout === undefined) {
       if (role.kind === 'shard')
         throw invalid(`Shard ${describe(cid)} is a directory.`)
       this.#found(role, 'folder')
       await mkdir(role.path, { recursive: true })
-      for (const link of links) {
-        this.#stack.push({
-          cid: link.cid,
-          role: { kind: 'entry', path: this.#child(role.path, link.name) },
-        })
+      for (let i = node.links.length - 1; i >= 0; i--) {
+        const link = node.links[i]
+        if (link) {
+          this.#stack.push({
+            cid: link.hash,
+            role: {
+              kind: 'entry',
+              path: this.#child(role.path, link.name ?? ''),
+            },
+          })
+        }
       }
       return
     }
-    if (unixfs.type === 'hamt-sharded-directory') {
-      if (role.kind === 'entry') {
-        this.#found(role, 'folder')
-        await mkdir(role.path, { recursive: true })
-      }
-      // Each link name starts with its bucket index in hex; a name of only
-      // the index is a sub-shard of the same directory.
-      const pad = ((unixfs.fanout ?? 256n) - 1n).toString(16).length
-      for (const link of links) {
-        this.#stack.push({
-          cid: link.cid,
-          role:
-            link.name.length === pad
-              ? { kind: 'shard', path: role.path }
-              : {
-                  kind: 'entry',
-                  path: this.#child(role.path, link.name.slice(pad)),
-                },
-        })
-      }
-      return
+    if (role.kind === 'entry') {
+      this.#found(role, 'folder')
+      await mkdir(role.path, { recursive: true })
     }
-    if (unixfs.type === 'symlink') {
-      throw unsafe(`Refusing to write the symlink ${describe(cid)}.`)
+    // Each link name starts with its bucket index in hex; a name of only
+    // the index is a sub-shard of the same directory.
+    const pad = hamtPrefixLength(node.fanout)
+    for (let i = node.links.length - 1; i >= 0; i--) {
+      const link = node.links[i]
+      if (!link) continue
+      const name = link.name ?? ''
+      this.#stack.push({
+        cid: link.hash,
+        role:
+          name.length === pad
+            ? { kind: 'shard', path: role.path }
+            : {
+                kind: 'entry',
+                path: this.#child(role.path, name.slice(pad)),
+              },
+      })
     }
-    throw invalid(
-      `Block ${describe(cid)} is an unsupported UnixFS ${unixfs.type}.`
-    )
   }
 
   /** Record the root's kind, the first time an entry is the root. */

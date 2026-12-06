@@ -198,20 +198,16 @@ test(
     const { backend } = fakeBackend()
     const ctx = await context(backend)
     const dir = join(ctx.root, 'site')
-    const trailing = join(ctx.root, 'out\\')
     await mkdir(dir)
-    await mkdir(trailing)
     await writeFile(join(dir, 'a\\b'), 'a')
     execFileSync('mkfifo', [join(dir, 'pipe')])
 
-    for (const [path, message] of [
-      [dir, /2 entries .* First: a\\b has a backslash in its name\./],
-      [trailing, /ends in a backslash/],
-    ] as const) {
-      const expected = { code: 'invalid_input', message }
-      await assert.rejects(estimatePut({ path }), expected)
-      await assert.rejects(startPut(ctx, { path }), expected)
+    const expected = {
+      code: 'invalid_input',
+      message: /2 entries .* First: a\\b has a backslash in its name\./,
     }
+    await assert.rejects(estimatePut({ path: dir }), expected)
+    await assert.rejects(startPut(ctx, { path: dir }), expected)
     assert.deepEqual(ctx.started, [])
   }
 )
