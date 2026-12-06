@@ -209,7 +209,7 @@ export type SecondaryCopyResult = {
 
 /**
  * Store the second copy once the first has confirmed. The second provider
- * pulls the piece from the first copy's `/piece` URL with a commit signed
+ * pulls the piece from the first copy's `/public` URL with a commit signed
  * for its own data set, then the commit is sent and confirmed.
  *
  * Failures before the commit is sent try another provider, up to
