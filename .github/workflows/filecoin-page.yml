@@ -5,8 +5,10 @@ on:
     branches: [main]
     paths:
       - apps/filecoin-page/**
-      # The app bundles the encryption package.
+      # The app bundles the car, encryption, and unixfs packages.
+      - packages/car/**
       - packages/encryption/**
+      - packages/unixfs/**
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - turbo.json
