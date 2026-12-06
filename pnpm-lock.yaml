@@ -214,9 +214,15 @@ importers:
       '@base-ui/react':
         specifier: 1.9.0
         version: 1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@filecoin-project/car':
+        specifier: workspace:*
+        version: link:../../packages/car
       '@filecoin-project/encryption':
         specifier: workspace:*
         version: link:../../packages/encryption
+      '@filecoin-project/unixfs':
+        specifier: workspace:*
+        version: link:../../packages/unixfs
       '@fontsource-variable/inter':
         specifier: 5.3.0
         version: 5.3.0
@@ -226,15 +232,6 @@ importers:
       '@hugomrdias/commp-wasm':
         specifier: 0.1.4
         version: 0.1.4
-      '@ipld/dag-cbor':
-        specifier: 11.0.0
-        version: 11.0.0
-      '@ipld/dag-pb':
-        specifier: 4.2.0
-        version: 4.2.0
-      '@multiformats/murmur3':
-        specifier: 2.2.8
-        version: 2.2.8
       '@pierre/diffs':
         specifier: 1.7.2
         version: 1.7.2(@shikijs/themes@4.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -253,9 +250,6 @@ importers:
       cn:
         specifier: 0.5.2
         version: 0.5.2
-      ipfs-unixfs:
-        specifier: 13.1.2
-        version: 13.1.2
       lucide-react:
         specifier: 1.73.0
         version: 1.73.0(@types/react@19.3.0)(react@19.3.1)
@@ -336,26 +330,45 @@ importers:
         specifier: 4.163.0
         version: 4.163.0(@types/node@26.6.6)
 
-  packages/encryption:
+  packages/car:
     dependencies:
-      '@filoz/keysmith':
-        specifier: ^0.2.1
-        version: 0.2.1(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))
+      '@filecoin-project/unixfs':
+        specifier: workspace:^
+        version: link:../unixfs
+    devDependencies:
+      '@ipld/car':
+        specifier: ^6.2.1
+        version: 6.2.1
       '@ipld/dag-cbor':
         specifier: ^11.0.0
         version: 11.0.0
-      '@ipld/dag-pb':
-        specifier: ^4.2.0
-        version: 4.2.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      multiformats:
+        specifier: ^14.0.8
+        version: 14.0.8
+      playwright-test:
+        specifier: ^16.0.0
+        version: 16.0.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+
+  packages/encryption:
+    dependencies:
+      '@filecoin-project/car':
+        specifier: workspace:^
+        version: link:../car
+      '@filecoin-project/unixfs':
+        specifier: workspace:^
+        version: link:../unixfs
+      '@filoz/keysmith':
+        specifier: ^0.2.1
+        version: 0.2.1(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))
       filecoin-encryption-envelope:
         specifier: ^0.1.2
         version: 0.1.2
-      ipfs-unixfs:
-        specifier: ^13.1.2
-        version: 13.1.2
-      ipfs-unixfs-importer:
-        specifier: ^17.1.1
-        version: 17.1.1(supports-color@10.2.2)
       multiformats:
         specifier: ^14.0.8
         version: 14.0.8
@@ -363,6 +376,9 @@ importers:
       '@ipld/car':
         specifier: ^6.2.1
         version: 6.2.1
+      '@ipld/dag-cbor':
+        specifier: ^11.0.0
+        version: 11.0.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -394,18 +410,21 @@ importers:
       '@filecoin-project/api-client':
         specifier: workspace:*
         version: link:../filecoin-api-client
+      '@filecoin-project/car':
+        specifier: workspace:*
+        version: link:../car
       '@filecoin-project/encryption':
         specifier: workspace:*
         version: link:../encryption
+      '@filecoin-project/unixfs':
+        specifier: workspace:*
+        version: link:../unixfs
       '@filoz/synapse-core':
         specifier: 'catalog:'
         version: 0.11.0(typescript@7.0.2)(viem@2.57.20(typescript@7.0.2)(zod@4.6.7))
       '@ipld/car':
         specifier: ^6.2.1
         version: 6.2.1
-      '@ipld/dag-pb':
-        specifier: ^4.2.0
-        version: 4.2.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
@@ -415,12 +434,6 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
-      ipfs-unixfs:
-        specifier: ^13.1.2
-        version: 13.1.2
-      ipfs-unixfs-importer:
-        specifier: ^17.1.1
-        version: 17.1.1(supports-color@10.2.2)
       iso-conf:
         specifier: 1.0.0
         version: 1.0.0
@@ -439,6 +452,33 @@ importers:
       zod:
         specifier: ^4.6.6
         version: 4.6.7
+
+  packages/unixfs:
+    devDependencies:
+      '@ipld/dag-pb':
+        specifier: ^4.2.0
+        version: 4.2.0
+      '@multiformats/murmur3':
+        specifier: ^2.2.8
+        version: 2.2.8
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.6
+      ipfs-unixfs:
+        specifier: ^13.1.2
+        version: 13.1.2
+      ipfs-unixfs-importer:
+        specifier: ^17.1.1
+        version: 17.1.1(supports-color@10.2.2)
+      multiformats:
+        specifier: ^14.0.8
+        version: 14.0.8
+      playwright-test:
+        specifier: ^16.0.0
+        version: 16.0.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
 
 packages:
 
