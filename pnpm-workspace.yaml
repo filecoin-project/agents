@@ -18,7 +18,7 @@ catalog:
   # One synapse-core for the app, the API and the CLI. The CLI bundles it, so
   # a bump that only edits this line ships with the CLI's next release.
   "@filoz/synapse-core": 0.12.0
-  "@types/node": 26.6.6
+  "@types/node": 26.6.11
   typescript: 7.0.2
   zod: ^4.6.7
 
@@ -35,7 +35,5 @@ minimumReleaseAgeExclude:
   - "@filoz/synapse-core@0.12.0"
   - "@filoz/synapse-react@0.6.2"
   - "@filoz/synapse-sdk@3.1.0"
-  - "@hugomrdias/commp-wasm@0.1.4"
   - "@filoz/keysmith@0.2.1"
   - filecoin-encryption-envelope@0.1.2
-  - "@pierre/trees@1.1.0"
