@@ -1,0 +1,96 @@
+{
+  "name": "@filecoin-project/car",
+  "version": "0.0.0",
+  "description": "Strict zero-bloat CARv1 header codec, streaming reader, incremental indexer, and writer",
+  "keywords": [
+    "car",
+    "carv1",
+    "ipfs",
+    "ipld",
+    "filecoin"
+  ],
+  "license": "MIT",
+  "author": "Hugo Dias <hugomrdias@gmail.com>",
+  "homepage": "https://github.com/filecoin-project/agents/tree/main/packages/car#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/filecoin-project/agents.git",
+    "directory": "packages/car"
+  },
+  "bugs": {
+    "url": "https://github.com/filecoin-project/agents/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./errors": "./src/errors.ts",
+    "./header": "./src/header.ts",
+    "./indexer": "./src/indexer.ts",
+    "./reader": "./src/reader.ts",
+    "./section": "./src/section.ts",
+    "./writer": "./src/writer.ts"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "pnpm clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "pnpm test:node && pnpm test:browser",
+    "test:node": "node --test 'test/**/*.test.ts'",
+    "test:browser": "pw-test 'test/**/*.test.ts'",
+    "lint": "biome check .",
+    "check": "pnpm typecheck && pnpm test && pnpm lint"
+  },
+  "dependencies": {
+    "@filecoin-project/unixfs": "workspace:^"
+  },
+  "devDependencies": {
+    "@ipld/car": "^6.2.1",
+    "@ipld/dag-cbor": "^11.0.0",
+    "@types/node": "catalog:",
+    "multiformats": "^14.0.8",
+    "playwright-test": "^16.0.0",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./errors": {
+        "types": "./dist/errors.d.ts",
+        "default": "./dist/errors.js"
+      },
+      "./header": {
+        "types": "./dist/header.d.ts",
+        "default": "./dist/header.js"
+      },
+      "./indexer": {
+        "types": "./dist/indexer.d.ts",
+        "default": "./dist/indexer.js"
+      },
+      "./reader": {
+        "types": "./dist/reader.d.ts",
+        "default": "./dist/reader.js"
+      },
+      "./section": {
+        "types": "./dist/section.d.ts",
+        "default": "./dist/section.js"
+      },
+      "./writer": {
+        "types": "./dist/writer.d.ts",
+        "default": "./dist/writer.js"
+      }
+    }
+  }
+}
