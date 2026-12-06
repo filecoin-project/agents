@@ -42,10 +42,10 @@
     "clipact": "0.7.0",
     "esbuild": "0.28.2",
     "iso-conf": "1.0.0",
-    "msw": "3.0.6",
-    "multiformats": "^14.0.5",
+    "msw": "3.0.9",
+    "multiformats": "^14.0.8",
     "typescript": "catalog:",
-    "viem": "^2.58.8",
+    "viem": "^2.58.10",
     "zod": "catalog:"
   },
   "engines": {
