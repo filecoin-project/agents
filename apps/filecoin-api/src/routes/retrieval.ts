@@ -60,7 +60,7 @@ export interface RetrievalTarget {
   source: RetrievalSource
   /** Registry provider ID, or `null` for an IPNI provider outside the registry. */
   providerId: string | null
-  /** Base URL that `piece/{cid}` or `ipfs/{cid}` is appended to. */
+  /** Base URL that `public/{cid}`, `piece/{cid}` or `ipfs/{cid}` is appended to. */
   serviceUrl: string
   /** `ipfsRootCID` of an indexed copy in an IPFS-indexed data set, else `null`. */
   ipfsRootCid: string | null
@@ -73,9 +73,10 @@ const route = createRoute({
   tags: ['Retrieval'],
   summary: 'Redirect to where content can be retrieved',
   description: [
-    'Redirects a PieceCID to `/piece/{cid}` on a storage provider serving it,',
-    'or with `browser=true` to inbrowser.link when the piece has `ipfsRootCID`',
-    'metadata in an IPFS-indexed data set.',
+    'Redirects a PieceCID to `/public/{cid}` on a storage provider serving it,',
+    'or to `/piece/{cid}` when found through IPNI. With `browser=true`, a',
+    'PieceCID with `ipfsRootCID` metadata in an IPFS-indexed data set',
+    'redirects to inbrowser.link.',
     'Redirects any other CID to `/ipfs/{cid}` on a provider with a piece',
     'whose `ipfsRootCID` metadata matches, or to inbrowser.link with',
     '`browser=true`.',
@@ -413,9 +414,8 @@ export function retrievalRoutes(
     if (root) {
       return c.redirect(retrievalUrl(INBROWSER_URL, `ipfs/${root}`, query), 302)
     }
-    // Kinds match Curio's endpoints: `/piece/{cid}` and `/ipfs/{cid}`.
     return c.redirect(
-      retrievalUrl(target.serviceUrl, `${cid.kind}/${cid.cid}`, query),
+      retrievalUrl(target.serviceUrl, retrievalPath(cid, target.source), query),
       302
     )
   })
@@ -435,6 +435,20 @@ function ipfsRoot(value: string | null): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Path under a provider's service URL for `cid`. Curio serves Warm Storage
+ * pieces at `/public/{cid}`, while IPNI's `transport-filecoin-piece-http`
+ * transport defines `/piece/{cid}` (FRC-0066).
+ *
+ * @see https://github.com/filecoin-project/curio/blob/main/market/retrieval/retrieval.go
+ * @see https://github.com/filecoin-project/FIPs/blob/master/FRCs/frc-0066.md
+ */
+function retrievalPath(cid: RetrievalCid, source: RetrievalSource): string {
+  const segment =
+    cid.kind === 'ipfs' ? 'ipfs' : source === 'ipni' ? 'piece' : 'public'
+  return `${segment}/${cid.cid}`
 }
 
 /** Empty {@link DbStats} for work outside the request's own totals. */
