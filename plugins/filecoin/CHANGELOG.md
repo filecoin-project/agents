@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.4.0...filecoin-plugin-v0.5.0) (2026-12-06)
+
+
+### Features
+
+* **filecoin-cli:** get Grants in filecoin login and encrypt with put --encrypt ([#207](https://github.com/filecoin-project/agents/issues/207)) ([85d4e32](https://github.com/filecoin-project/agents/commit/85d4e3203489b78df8a281d65418c0fab8b31734))
+
 ## [0.4.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.3.1...filecoin-plugin-v0.4.0) (2026-12-02)
 
 
