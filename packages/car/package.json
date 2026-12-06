@@ -1,6 +1,6 @@
 {
   "name": "@filecoin-project/car",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Strict zero-bloat CARv1 header codec, streaming reader, incremental indexer, and writer",
   "keywords": [
     "car",
