@@ -1,4 +1,3 @@
-import { abortable } from '@filoz/synapse-core/utils'
 import { defineHandler, isCliError } from 'clipact'
 import { getBlockNumber } from 'viem/actions'
 import { resolveCredentials } from '../auth/session.ts'
@@ -51,11 +50,11 @@ export default defineHandler(doctor, async (ctx) => {
   }
 
   const deadline = AbortSignal.timeout(RPC_TIMEOUT)
+  const rpcSignal = AbortSignal.any([ctx.signal, deadline])
   try {
-    // The app's transport already stops on ctx.signal; this adds a deadline.
-    const block = await abortable(
-      getBlockNumber(app.client, { cacheTime: 0 }),
-      deadline
+    const block = await getBlockNumber(
+      app.client.scope({ signal: rpcSignal }),
+      { cacheTime: 0 }
     )
     checks.push({
       name: 'rpc',

@@ -6,7 +6,6 @@ import {
   mainnet,
 } from '@filoz/synapse-core/chains'
 import { getTransport } from '@filoz/synapse-core/client'
-import { withSignal } from '@filoz/synapse-core/utils'
 import { type Client, createPublicClient, http, type Transport } from 'viem'
 import type { LinkTags } from './auth/login.ts'
 import { type Config, type Network, resolveNetwork } from './config.ts'
@@ -42,9 +41,9 @@ export type App = {
   dir: string
   /** Aborted on SIGINT, SIGTERM, or SIGHUP; cancels chain and provider calls. */
   signal: AbortSignal | undefined
-  /** RPC transport for the resolved chain, bound to `signal`. */
+  /** RPC transport for the resolved chain. */
   transport: Transport
-  /** Read-only chain client. */
+  /** Read-only chain client, scoped to `signal` when present. */
   client: Client<Transport, FilecoinChain>
   /** Open the state database on first use. */
   db: () => DatabaseSync
@@ -70,7 +69,7 @@ export type CreateAppOptions = Partial<GlobalSettings> & {
   rootAddress?: string | undefined
   /** `FILECOIN_GRANT`, one or comma-separated group key Grants (`fgr1_…`). */
   grant?: string | undefined
-  /** The handler's signal; every RPC request rejects once it aborts. */
+  /** The handler's signal; cancels in-flight RPC requests and prevents new ones. */
   signal?: AbortSignal
   /** Analytics tags for console links; leave out for untagged links. */
   linkTags?: LinkTags | undefined
@@ -85,11 +84,13 @@ export function createApp(options: CreateAppOptions): App {
   const { config, dir } = options
   const network = resolveNetwork(options.network, config)
   const chain = network === 'mainnet' ? mainnet : calibration
-  // A request rejects once the signal aborts, and none starts after it. The
-  // transport keeps its own request timeout.
-  const transport = options.rpcUrl
-    ? withSignal(http(options.rpcUrl), options.signal)
-    : getTransport(chain, { signal: options.signal })
+  const transport = options.rpcUrl ? http(options.rpcUrl) : getTransport(chain)
+  const baseClient = createPublicClient({ chain, transport })
+  // Scopes in-flight RPC requests and retries to `signal` while keeping the
+  // transport's own request timeout.
+  const client = options.signal
+    ? baseClient.scope({ signal: options.signal })
+    : baseClient
   let db: DatabaseSync | undefined
   return {
     network,
@@ -107,7 +108,7 @@ export function createApp(options: CreateAppOptions): App {
     dir,
     signal: options.signal,
     transport,
-    client: createPublicClient({ chain, transport }),
+    client,
     db: () => {
       db ??= openDatabase(dir)
       return db

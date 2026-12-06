@@ -3,31 +3,55 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, test } from 'node:test'
-import { withSignal } from '@filoz/synapse-core/utils'
-import { custom, http } from 'viem'
+import { createPublicClient, http } from 'viem'
+import { getBlockNumber } from 'viem/actions'
+import { createApp } from '../src/app.ts'
 import { driverOf } from '../src/handlers/context.ts'
+import { openConfig, tempDir } from './helpers.ts'
 
-test('a signal-bound transport rejects in-flight and later requests on abort', async () => {
-  let calls = 0
-  const hanging = custom({
-    request: () => {
-      calls++
-      return new Promise(() => undefined)
-    },
+test('a scoped app client cancels an in-flight RPC request and rejects later ones', {
+  timeout: 5000,
+}, async () => {
+  let requests = 0
+  let onRequest: (() => void) | undefined
+  let onClose: (() => void) | undefined
+  const seen = new Promise<void>((resolve) => {
+    onRequest = resolve
   })
+  const closed = new Promise<void>((resolve) => {
+    onClose = resolve
+  })
+  const server = createServer((req) => {
+    requests++
+    req.on('close', () => onClose?.())
+    onRequest?.()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const { port } = server.address() as AddressInfo
+  const dir = await tempDir()
   const controller = new AbortController()
-  const transport = withSignal(hanging, controller.signal)({ retryCount: 0 })
-
-  const inflight = transport.request({ method: 'eth_blockNumber' })
-  controller.abort('SIGTERM')
-  await assert.rejects(inflight, { name: 'AbortError' })
-  await assert.rejects(transport.request({ method: 'eth_blockNumber' }), {
-    name: 'AbortError',
+  const app = createApp({
+    config: openConfig(dir),
+    dir,
+    rpcUrl: `http://127.0.0.1:${port}`,
+    signal: controller.signal,
   })
-  assert.equal(calls, 1, 'no request starts after the abort')
+
+  const inflight = getBlockNumber(app.client, { cacheTime: 0 })
+  await seen
+  controller.abort('SIGTERM')
+  await assert.rejects(inflight)
+  await closed
+  await assert.rejects(getBlockNumber(app.client, { cacheTime: 0 }))
+  assert.equal(requests, 1, 'no request starts after the abort')
 })
 
-test('a signal-bound http transport keeps its request timeout', {
+test('a scoped http client keeps its request timeout', {
   timeout: 5000,
 }, async () => {
   // Accepts connections but never answers, like a stuck RPC endpoint.
@@ -39,12 +63,14 @@ test('a signal-bound http transport keeps its request timeout', {
     server.close()
   })
   const { port } = server.address() as AddressInfo
-  const transport = withSignal(
-    http(`http://127.0.0.1:${port}`, { timeout: 200, retryCount: 0 }),
-    new AbortController().signal
-  )({})
+  const client = createPublicClient({
+    transport: http(`http://127.0.0.1:${port}`, {
+      timeout: 200,
+      retryCount: 0,
+    }),
+  }).scope({ signal: new AbortController().signal })
 
-  await assert.rejects(transport.request({ method: 'eth_blockNumber' }), {
+  await assert.rejects(getBlockNumber(client, { cacheTime: 0 }), {
     name: 'TimeoutError',
   })
 })
