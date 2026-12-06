@@ -86,7 +86,7 @@ test('retrievalUrls rejects an unknown chain ID', () => {
 test('providerPieceUrl points at the first copy for filecoin get', () => {
   assert.equal(
     providerPieceUrl(folder),
-    `https://sp.example/base/piece/${PIECE_CID}`
+    `https://sp.example/base/public/${PIECE_CID}`
   )
 })
 

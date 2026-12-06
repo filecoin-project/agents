@@ -10,12 +10,12 @@ import type { Resource } from '../state/resources.ts'
  * @see ../../../../docs/filecoin/retrieval.md
  */
 export type RetrievalUrls = {
-  /** Exact stored bytes: `/get/<pieceCid>` redirects to a provider's `/piece/<pieceCid>`. */
+  /** Exact stored bytes: `/get/<pieceCid>` redirects to a provider's `/public/<pieceCid>`. */
   piece: string
   /**
    * Content a browser renders: `/get/<rootCid>?browser=true` redirects a
    * folder to inbrowser.link, and `/get/<pieceCid>?browser=true` redirects a
-   * file to a provider's `/piece/<pieceCid>`. Absent for an encrypted
+   * file to a provider's `/public/<pieceCid>`. Absent for an encrypted
    * upload, which a browser would show only as ciphertext.
    */
   browser?: string
@@ -51,7 +51,7 @@ export function getUrl(
  * The folder's browser URL names the root CID, so filecoin-api redirects it to
  * inbrowser.link without waiting for its indexer. `providerId` names the
  * provider holding the piece, which filecoin-api redirects to until its indexer
- * has a copy, so a `/piece` link works as soon as the provider has parked
+ * has a copy, so a `/public` link works as soon as the provider has parked
  * the piece. `put` adds it only to the links it reports before the commit
  * confirms. A folder's browser URL leaves it out: filecoin-api never looks it up.
  * An encrypted upload gets no browser URL: only a share link opens it.
@@ -110,7 +110,7 @@ function firstServiceUrl(resource: Resource): string {
 }
 
 /**
- * Curio `/piece/<pieceCid>` URL of a resource's first copy. `filecoin get`
+ * Curio `/public/<pieceCid>` URL of a resource's first copy. `filecoin get`
  * downloads from it directly, so a download never waits for filecoin-api's
  * indexer.
  *

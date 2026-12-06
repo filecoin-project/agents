@@ -60,10 +60,10 @@ function notIndexed(resource: Resource, target: string): CliError {
  * returns:
  *
  * - A PieceCID gets the exact stored bytes, checked against the PieceCID,
- *   from Curio `/piece`. For a file or folder stored as a CAR, that is the CAR.
+ *   from Curio `/public`. For a file or folder stored as a CAR, that is the CAR.
  * - A root CID, or the ref of a resource with one, gets the extracted file or
  *   folder from Curio `/ipfs`, checked block by block as it streams.
- * - A ref of a raw file gets its bytes from `/piece`.
+ * - A ref of a raw file gets its bytes from `/public`.
  *
  * Managed resources come from local state and their first copy's provider.
  * Any other CID resolves through filecoin-api `/get/{cid}`, which redirects
