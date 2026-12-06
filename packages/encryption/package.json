@@ -50,12 +50,10 @@
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
+    "@filecoin-project/car": "workspace:^",
+    "@filecoin-project/unixfs": "workspace:^",
     "@filoz/keysmith": "^0.2.1",
-    "@ipld/dag-cbor": "^11.0.0",
-    "@ipld/dag-pb": "^4.2.0",
     "filecoin-encryption-envelope": "^0.1.2",
-    "ipfs-unixfs": "^13.1.2",
-    "ipfs-unixfs-importer": "^17.1.1",
     "multiformats": "^14.0.8"
   },
   "peerDependencies": {
@@ -63,6 +61,7 @@
   },
   "devDependencies": {
     "@ipld/car": "^6.2.1",
+    "@ipld/dag-cbor": "^11.0.0",
     "@types/node": "catalog:",
     "playwright-test": "^16.0.0",
     "typescript": "catalog:",

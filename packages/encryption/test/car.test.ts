@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import {
+  decodeDagPb,
+  decodeUnixfs,
+  encodeDagPb,
+  encodeUnixfs,
+  type PBNodeInput,
+} from '@filecoin-project/unixfs'
 import { decode as cborDecode, encode as cborEncode } from '@ipld/dag-cbor'
-import * as dagPb from '@ipld/dag-pb'
-import { UnixFS } from 'ipfs-unixfs'
 import { CID } from 'multiformats/cid'
 import { create as createDigest } from 'multiformats/hashes/digest'
 import { identity } from 'multiformats/hashes/identity'
@@ -80,8 +85,8 @@ const filled = (size: number, seed: number): Uint8Array =>
   Uint8Array.from({ length: size }, (_, i) => (i * 31 + seed) & 0xff)
 
 /** A dag-pb block. */
-async function pbBlock(node: dagPb.PBNode): Promise<Block> {
-  const bytes = dagPb.encode(node)
+async function pbBlock(node: PBNodeInput): Promise<Block> {
+  const bytes = encodeDagPb(node)
   return { cid: CID.createV1(DAG_PB_CODEC, await sha256.digest(bytes)), bytes }
 }
 
@@ -90,7 +95,7 @@ async function rawBlock(bytes: Uint8Array): Promise<Block> {
   return { cid: CID.createV1(RAW_CODEC, await sha256.digest(bytes)), bytes }
 }
 
-const dirData = new UnixFS({ type: 'directory' }).marshal()
+const dirData = encodeUnixfs({ type: 'directory' })
 
 /** Expect `unpackInnerCar(bytes)` to fail with `code`, naming no entry and no CID. */
 async function refuses(
@@ -116,11 +121,11 @@ describe('planInnerCar and emitInnerCar', () => {
     assert.equal(plan.name, 'a.txt')
     assert.equal(plan.isDirectory, false)
     assert.equal(bytes.length, plan.contentLength)
-    const wrapper = dagPb.decode(
+    const wrapper = decodeDagPb(
       plan.nodes.get(plan.root.toString())?.bytes ?? new Uint8Array()
     )
     assert.deepEqual(
-      wrapper.Links.map((l) => [l.Name, l.Hash.toString()]),
+      wrapper.links.map((l) => [l.name, l.hash.toString()]),
       [['a.txt', plan.entryCid.toString()]]
     )
   })
@@ -233,11 +238,11 @@ describe('planInnerCar and emitInnerCar', () => {
       },
       { ...source, stream: (_path, options) => source.stream('x', options) }
     )
-    const wrapper = dagPb.decode(
+    const wrapper = decodeDagPb(
       plan.nodes.get(plan.root.toString())?.bytes ?? new Uint8Array()
     )
     assert.deepEqual(
-      wrapper.Links.map((l) => l.Name),
+      wrapper.links.map((l) => l.name),
       ['photos']
     )
     for (const name of ['', '..', 'a/b', 'a\\b']) {
@@ -620,20 +625,20 @@ describe('layout limits and the file index', () => {
     const leaf = await rawBlock(new Uint8Array([1]))
     const fanOut = async (child: Block, size: number): Promise<Block> =>
       pbBlock({
-        Data: new UnixFS({
+        data: encodeUnixfs({
           type: 'file',
           blockSizes: Array.from({ length: 1000 }, () => BigInt(size)),
-        }).marshal(),
-        Links: Array.from({ length: 1000 }, () => ({
-          Hash: child.cid,
-          Tsize: size,
+        }),
+        links: Array.from({ length: 1000 }, () => ({
+          hash: child.cid,
+          tsize: size,
         })),
       })
     const inner = await fanOut(leaf, 1)
     const outer = await fanOut(inner, 1000)
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: outer.cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: outer.cid, tsize: 1 }],
     })
     // About 120 KB of CAR, and a million paths to walk.
     await refuses(
@@ -650,16 +655,16 @@ describe('layout limits and the file index', () => {
     )
     const level = async (child: Block): Promise<Block> =>
       pbBlock({
-        Data: dirData,
-        Links: names.map((Name) => ({ Name, Hash: child.cid, Tsize: 1 })),
+        data: dirData,
+        links: names.map((name) => ({ name, hash: child.cid, tsize: 1 })),
       })
-    const empty = await pbBlock({ Data: dirData, Links: [] })
+    const empty = await pbBlock({ data: dirData, links: [] })
     const third = await level(empty)
     const second = await level(third)
     const first = await level(second)
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: first.cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: first.cid, tsize: 1 }],
     })
     const bytes = car(wrapper.cid, [wrapper, first, second, third, empty])
     await refuses(bytes, 'layout-limit')
@@ -695,8 +700,8 @@ describe('layout limits and the file index', () => {
   test('refuse a leaf over the profile chunk size', async () => {
     const big = await rawBlock(new Uint8Array(1024 * 1024 + 1))
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: big.cid, Tsize: big.bytes.length }],
+      data: dirData,
+      links: [{ name: 'x', hash: big.cid, tsize: big.bytes.length }],
     })
     await refuses(car(wrapper.cid, [wrapper, big]), 'not-unixfs')
   })
@@ -704,8 +709,8 @@ describe('layout limits and the file index', () => {
   test('refuse a long name or path, and past maxEntries or maxMetadataBytes', async () => {
     const leaf = await rawBlock(new Uint8Array([1]))
     const longName = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'n'.repeat(1025), Hash: leaf.cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'n'.repeat(1025), hash: leaf.cid, tsize: 1 }],
     })
     await refuses(car(longName.cid, [longName, leaf]), 'layout-limit')
 
@@ -715,14 +720,14 @@ describe('layout limits and the file index', () => {
       const child = chain[0] as Block
       chain.unshift(
         await pbBlock({
-          Data: dirData,
-          Links: [{ Name: 'n'.repeat(1000), Hash: child.cid, Tsize: 1 }],
+          data: dirData,
+          links: [{ name: 'n'.repeat(1000), hash: child.cid, tsize: 1 }],
         })
       )
     }
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'd', Hash: (chain[0] as Block).cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'd', hash: (chain[0] as Block).cid, tsize: 1 }],
     })
     await refuses(car(wrapper.cid, [wrapper, ...chain]), 'layout-limit')
 
@@ -753,7 +758,8 @@ describe('unpackInnerCar', () => {
       const block = get(cid)
       dfs.push(block)
       if (cid.code === DAG_PB_CODEC)
-        for (const link of dagPb.decode(block.bytes).Links) walk(link.Hash)
+        for (const link of decodeDagPb(block.bytes).links)
+          walk(CID.decode(link.hash.bytes))
     }
     walk(plan.root)
     await refuses(car(plan.root, dfs), 'not-metadata-first')
@@ -816,7 +822,7 @@ describe('unpackInnerCar', () => {
     const [wrapper, ...rest] = nodes as [Block, ...Block[]]
     const forged = {
       cid: wrapper.cid,
-      bytes: dagPb.encode({ Data: dirData, Links: [] }),
+      bytes: encodeDagPb({ data: dirData, links: [] }),
     }
     await refuses(car(plan.root, [forged, ...rest, leaf]), 'block-mismatch')
   })
@@ -825,12 +831,12 @@ describe('unpackInnerCar', () => {
     for (const name of ['..', 'a/b', 'a\\b', '']) {
       const leaf = await rawBlock(new TextEncoder().encode('x'))
       const inner = await pbBlock({
-        Data: dirData,
-        Links: [{ Name: name, Hash: leaf.cid, Tsize: 1 }],
+        data: dirData,
+        links: [{ name, hash: leaf.cid, tsize: 1 }],
       })
       const wrapper = await pbBlock({
-        Data: dirData,
-        Links: [{ Name: 'secret', Hash: inner.cid, Tsize: 10 }],
+        data: dirData,
+        links: [{ name: 'secret', hash: inner.cid, tsize: 10 }],
       })
       const sink = memorySink()
       await assert.rejects(
@@ -844,10 +850,10 @@ describe('unpackInnerCar', () => {
   test('refuses a wrapper with other than one entry, several roots, another hash, or a symlink', async () => {
     const a = await rawBlock(new TextEncoder().encode('a'))
     const two = await pbBlock({
-      Data: dirData,
-      Links: [
-        { Name: 'x', Hash: a.cid, Tsize: 1 },
-        { Name: 'y', Hash: a.cid, Tsize: 1 },
+      data: dirData,
+      links: [
+        { name: 'x', hash: a.cid, tsize: 1 },
+        { name: 'y', hash: a.cid, tsize: 1 },
       ],
     })
     await refuses(car(two.cid, [two, a]), 'not-one-entry')
@@ -857,8 +863,8 @@ describe('unpackInnerCar', () => {
       identity.digest(new TextEncoder().encode('a'))
     )
     const wrapsInline = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: inline, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: inline, tsize: 1 }],
     })
     await refuses(
       car(wrapsInline.cid, [
@@ -868,15 +874,15 @@ describe('unpackInnerCar', () => {
       'bad-hash'
     )
     const link = await pbBlock({
-      Data: new UnixFS({
+      data: encodeUnixfs({
         type: 'symlink',
         data: new TextEncoder().encode('/etc'),
-      }).marshal(),
-      Links: [],
+      }),
+      links: [],
     })
     const wrapsLink = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: link.cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: link.cid, tsize: 1 }],
     })
     await refuses(car(wrapsLink.cid, [wrapsLink, link]), 'not-unixfs')
   })
@@ -1235,7 +1241,7 @@ describe('reader limits', () => {
 
   test('refuse a dag-pb node twice, or one the tree does not use', async () => {
     const { plan, nodes, leaves } = await parts({ d: null, 'd/a': 'alpha' })
-    const unused = await pbBlock({ Data: dirData, Links: [] })
+    const unused = await pbBlock({ data: dirData, links: [] })
     await refuses(car(plan.root, [...nodes, unused, ...leaves]), 'bad-tree')
     const first = nodes[0] as Block
     await refuses(car(plan.root, [...nodes, first, ...leaves]), 'bad-tree')
@@ -1283,14 +1289,14 @@ describe('reader limits', () => {
     let child = leaf
     for (let i = 0; i < depth; i++) {
       child = await pbBlock({
-        Data: new UnixFS({ type: 'file', blockSizes: [1n] }).marshal(),
-        Links: [{ Hash: child.cid, Tsize: 1 }],
+        data: encodeUnixfs({ type: 'file', blockSizes: [1n] }),
+        links: [{ hash: child.cid, tsize: 1 }],
       })
       chain.unshift(child)
     }
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: child.cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: child.cid, tsize: 1 }],
     })
     return car(wrapper.cid, [wrapper, ...chain, leaf])
   }
@@ -1302,12 +1308,12 @@ describe('reader limits', () => {
     // 5,000 levels overflow the stack of a walk with no depth limit.
     await refuses(await fileChain(5000), 'layout-limit')
 
-    let dir = await pbBlock({ Data: dirData, Links: [] })
+    let dir = await pbBlock({ data: dirData, links: [] })
     const dirs = [dir]
     for (let i = 0; i < MAX_DEPTH + 100; i++) {
       dir = await pbBlock({
-        Data: dirData,
-        Links: [{ Name: 'a', Hash: dir.cid, Tsize: 0 }],
+        data: dirData,
+        links: [{ name: 'a', hash: dir.cid, tsize: 0 }],
       })
       dirs.unshift(dir)
     }
@@ -1339,26 +1345,26 @@ describe('round 2 reader checks', () => {
   test('refuse a small CAR that restores more than maxOutputBytes, before the sink sees anything', async () => {
     const leaf = await rawBlock(new Uint8Array(randomBytes(1024)))
     const file = await pbBlock({
-      Data: new UnixFS({
+      data: encodeUnixfs({
         type: 'file',
         blockSizes: Array.from({ length: 100 }, () => 1024n),
-      }).marshal(),
-      Links: Array.from({ length: 100 }, () => ({
-        Hash: leaf.cid,
-        Tsize: 1024,
+      }),
+      links: Array.from({ length: 100 }, () => ({
+        hash: leaf.cid,
+        tsize: 1024,
       })),
     })
     const dir = await pbBlock({
-      Data: dirData,
-      Links: Array.from({ length: 10 }, (_, i) => ({
-        Name: `f${i}`,
-        Hash: file.cid,
-        Tsize: 102_400,
+      data: dirData,
+      links: Array.from({ length: 10 }, (_, i) => ({
+        name: `f${i}`,
+        hash: file.cid,
+        tsize: 102_400,
       })),
     })
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'd', Hash: dir.cid, Tsize: 1_024_000 }],
+      data: dirData,
+      links: [{ name: 'd', hash: dir.cid, tsize: 1_024_000 }],
     })
     // About 6 KB of CAR that restores 1,024,000 bytes.
     const bytes = car(wrapper.cid, [wrapper, dir, file, leaf])
@@ -1393,18 +1399,18 @@ describe('round 2 reader checks', () => {
   })
 
   test('refuse a CIDv0 node, a leaf CID with a long digest, and a varint not in its shortest form', async () => {
-    const empty = { Data: dirData, Links: [] }
-    const bytes = dagPb.encode(empty)
+    const empty = { data: dirData, links: [] }
+    const bytes = encodeDagPb(empty)
     const v0 = CID.createV0(await sha256.digest(bytes))
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'd', Hash: v0, Tsize: 0 }],
+      data: dirData,
+      links: [{ name: 'd', hash: v0, tsize: 0 }],
     })
     await refuses(car(wrapper.cid, [wrapper, { cid: v0, bytes }]), 'not-unixfs')
     const long = CID.createV1(RAW_CODEC, createDigest(0x12, new Uint8Array(64)))
     const holder = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: long, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: long, tsize: 1 }],
     })
     await refuses(car(holder.cid, [holder]), 'bad-hash')
     assert.throws(() => readVarint(new Uint8Array([0x81, 0x00]), 0), {
@@ -1418,35 +1424,35 @@ describe('round 2 reader checks', () => {
     const three = await rawBlock(new Uint8Array([3, 3, 3]))
     const child = async (leaf: Block, size: bigint): Promise<Block> =>
       pbBlock({
-        Data: new UnixFS({ type: 'file', blockSizes: [size] }).marshal(),
-        Links: [{ Hash: leaf.cid, Tsize: Number(size) }],
+        data: encodeUnixfs({ type: 'file', blockSizes: [size] }),
+        links: [{ hash: leaf.cid, tsize: Number(size) }],
       })
     const c1 = await child(one, 1n)
     const c3 = await child(three, 3n)
     // 2 + 2 adds up to 1 + 3, but neither child holds 2 bytes.
     const parent = await pbBlock({
-      Data: new UnixFS({ type: 'file', blockSizes: [2n, 2n] }).marshal(),
-      Links: [
-        { Hash: c1.cid, Tsize: 1 },
-        { Hash: c3.cid, Tsize: 3 },
+      data: encodeUnixfs({ type: 'file', blockSizes: [2n, 2n] }),
+      links: [
+        { hash: c1.cid, tsize: 1 },
+        { hash: c3.cid, tsize: 3 },
       ],
     })
     const wrap = async (file: Block): Promise<Block> =>
       pbBlock({
-        Data: dirData,
-        Links: [{ Name: 'x', Hash: file.cid, Tsize: 4 }],
+        data: dirData,
+        links: [{ name: 'x', hash: file.cid, tsize: 4 }],
       })
     const w1 = await wrap(parent)
     await refuses(car(w1.cid, [w1, parent, c1, c3, one, three]), 'bad-tree')
 
     // A second filesize field (3), 9, after the right one: the wire value is read, not recomputed.
     const data = concat([
-      new UnixFS({ type: 'file', blockSizes: [1n] }).marshal(),
+      encodeUnixfs({ type: 'file', blockSizes: [1n] }),
       new Uint8Array([0x18, 9]),
     ])
     const lying = await pbBlock({
-      Data: data,
-      Links: [{ Hash: one.cid, Tsize: 1 }],
+      data,
+      links: [{ hash: one.cid, tsize: 1 }],
     })
     const w2 = await wrap(lying)
     await refuses(car(w2.cid, [w2, lying, one]), 'bad-tree')
@@ -1455,16 +1461,16 @@ describe('round 2 reader checks', () => {
   test('refuse a shard that links a raw block as a sub-shard', async () => {
     const leaf = await rawBlock(new Uint8Array([1]))
     const shard = await pbBlock({
-      Data: new UnixFS({
+      data: encodeUnixfs({
         type: 'hamt-sharded-directory',
         fanout: 256n,
         hashType: 0x22n,
-      }).marshal(),
-      Links: [{ Name: '00', Hash: leaf.cid, Tsize: 1 }],
+      }),
+      links: [{ name: '00', hash: leaf.cid, tsize: 1 }],
     })
     const wrapper = await pbBlock({
-      Data: dirData,
-      Links: [{ Name: 'x', Hash: shard.cid, Tsize: 1 }],
+      data: dirData,
+      links: [{ name: 'x', hash: shard.cid, tsize: 1 }],
     })
     await refuses(car(wrapper.cid, [wrapper, shard, leaf]), 'not-unixfs')
   })
@@ -1477,8 +1483,8 @@ describe('round 2 reader checks', () => {
     const { plan, bytes } = await packed(tree)
     const sharded = [...plan.nodes.values()].some(
       (node) =>
-        UnixFS.unmarshal(dagPb.decode(node.bytes).Data ?? new Uint8Array())
-          .type === 'hamt-sharded-directory'
+        decodeUnixfs(decodeDagPb(node.bytes).data ?? new Uint8Array()).type ===
+        'hamt-sharded-directory'
     )
     assert.ok(sharded, 'the importer did not shard the folder')
     const sink = memorySink()

@@ -22,19 +22,16 @@
  * @module
  */
 
-import * as dagPb from '@ipld/dag-pb'
-import * as fee from 'filecoin-encryption-envelope'
 import {
-  type BufferImporter,
   type ImportCandidate,
-  type ImporterOptions,
-  importer,
-  type WritableStorage,
-} from 'ipfs-unixfs-importer'
+  type ImportOptions,
+  importUnixfs,
+  type WritableBlockstore,
+} from '@filecoin-project/unixfs'
+import * as fee from 'filecoin-encryption-envelope'
 import { CID } from 'multiformats/cid'
-import { create as createDigest } from 'multiformats/hashes/digest'
 import { errorCode, InnerCarError, InputError } from '../errors.ts'
-import { equalBytes, hashable, sha256 } from '../internal/bytes.ts'
+import { equalBytes, sha256 } from '../internal/bytes.ts'
 import {
   type CarLayout,
   DAG_PB_CODEC,
@@ -46,7 +43,6 @@ import {
   limitOption,
   type MetadataNode,
   type NameOptions,
-  RAW_CODEC,
   SHA256_CODE,
 } from './layout.ts'
 
@@ -249,11 +245,7 @@ function checkInput(
     }
     files.push({ path, source: entry.path, size: entry.size, position })
   })
-  // The importer replaces a directory listed after one of its children, dropping the child: parents go first.
-  // Keep this sort until https://github.com/ipfs/js-ipfs-unixfs/issues/509 is fixed.
-  const depth = (path: string): number => path.split('/').length
-  dirs.sort((a, b) => depth(a) - depth(b))
-  // A file can't hold entries: the importer would keep one and silently drop the other.
+  // A file can't hold entries.
   const filePaths = new Set(files.map((f) => f.source))
   input.entries.forEach((entry, i) => {
     const segments = entry.path.split('/')
@@ -308,36 +300,10 @@ export function feeFits(carBytes: number): boolean {
 const HASH_CONCURRENCY = 8
 
 /**
- * How many files pass 1 reads at once. The importer's default is 50, which
- * opens 50 files and holds up to 50 × {@link HASH_CONCURRENCY} leaves.
+ * How many files pass 1 reads at once, keeping open file handles and buffered
+ * leaves bounded.
  */
 const FILE_CONCURRENCY = 4
-
-/**
- * A raw-leaf importer that hashes each leaf with WebCrypto, so the importer's
- * `blockWriteConcurrency` leaves hash at once, in browsers too. Pass 1 hands
- * the importer copies of the source's chunks, so a source that reuses its
- * buffer can't change a leaf before it is hashed. Pass 2 checks every leaf
- * against its CID again.
- *
- * @see https://github.com/filecoin-project/filecoin-pin/blob/master/src/common/unixfs-car-payload.ts
- */
-const parallelHashImporter: BufferImporter = (file, blockstore) =>
-  (async function* () {
-    for await (const chunk of file.content) {
-      const digest = crypto.subtle.digest('SHA-256', hashable(chunk))
-      // A rejected digest is awaited by the job below; this keeps it from counting as unhandled first.
-      digest.catch(() => undefined)
-      yield async () => {
-        const cid = CID.createV1(
-          RAW_CODEC,
-          createDigest(SHA256_CODE, new Uint8Array(await digest))
-        )
-        await blockstore.put(cid, chunk)
-        return { cid, size: BigInt(chunk.length), block: chunk }
-      }
-    }
-  })()
 
 /**
  * Pass 1: compute the DAG and its byte layout, reading every file once. The
@@ -389,26 +355,24 @@ export async function planInnerCar(
     throw tooBig('The input', inputBytes)
 
   const nodes = new Map<string, MetadataNode>()
-  // The importer's multiformats may be another copy than ours: cross by bytes.
-  const blockstore: WritableStorage = {
+  const blockstore: WritableBlockstore = {
     put(cid, bytes) {
-      if (cid.code === DAG_PB_CODEC && bytes instanceof Uint8Array) {
+      if (cid.code === DAG_PB_CODEC) {
         const ours = CID.decode(cid.bytes)
         nodes.set(ours.toString(), { cid: ours, bytes })
       }
-      return cid
     },
   }
-  // The importer reads several files at once, and leaves the others running when one fails: `stop` ends them.
+  // Abort the shared signal and close caller-supplied iterators immediately on limit or read failure.
   const reading = new Set<AsyncIterator<Uint8Array>>()
   // For a read that return() can't end while it is pending, as an async generator's.
   const abort = new AbortController()
   let stopped = false
-  const stop = (): void => {
+  const stop = (reason?: unknown): void => {
     if (stopped) return
     stopped = true
     try {
-      abort.abort(new InputError('unreadable', 'Packing stopped'))
+      abort.abort(reason ?? new InputError('unreadable', 'Packing stopped'))
     } catch {
       // A listener that throws stops nothing else, and hides no error.
     }
@@ -446,8 +410,7 @@ export async function planInnerCar(
         bytes += chunk.length
         // A file that grew is refused at the first extra chunk, not hashed to its end.
         if (bytes > file.size) throw changedError(file.position)
-        // A copy: the importer's chunker holds chunks until it has a whole leaf, and the source may reuse its buffer.
-        yield new Uint8Array(chunk)
+        yield chunk
       }
       if (stopped) return
       // A file that changed size since the walk would pack bytes the caller never listed.
@@ -464,7 +427,7 @@ export async function planInnerCar(
               `Cannot read an input entry: ${errorCode(error)}`
             )
       // The importer waits for files in order, so every read, this one included, is stopped here, not when the failure reaches it.
-      stop()
+      stop(failure)
       throw failure
     } finally {
       if (iterator != null && reading.delete(iterator) && !finished) {
@@ -481,17 +444,16 @@ export async function planInnerCar(
     for (const path of dirs) yield { path }
     for (const file of files) yield { path: file.path, content: read(file) }
   }
-  const importerOptions: ImporterOptions = {
-    profile: 'unixfs-v1-2025',
+  const importerOptions: ImportOptions = {
     wrapWithDirectory: true,
-    bufferImporter: parallelHashImporter,
     blockWriteConcurrency: HASH_CONCURRENCY,
     fileImportConcurrency: FILE_CONCURRENCY,
+    signal: abort.signal,
   }
   let root: CID | undefined
   let entryCid: CID | undefined
   try {
-    for await (const imported of importer(
+    for await (const imported of importUnixfs(
       candidates(),
       blockstore,
       importerOptions
@@ -507,14 +469,6 @@ export async function planInnerCar(
       'unreadable',
       `The input cannot be packed: ${errorCode(error)}`
     )
-  }
-  // The importer yields no entry for an empty root folder: its one link in the wrapper names it.
-  if (root != null && entryCid == null) {
-    const wrapper = nodes.get(root.toString())
-    const links = wrapper == null ? [] : dagPb.decode(wrapper.bytes).Links
-    const [link] = links
-    if (links.length === 1 && link?.Name === name)
-      entryCid = CID.decode(link.Hash.bytes)
   }
   if (root == null || entryCid == null)
     throw new InputError('bad-entries', 'The importer produced no root')
@@ -546,19 +500,12 @@ export async function planInnerCar(
       `The input's tree needs ${metadataBytes} bytes of metadata, more than the ${maxMetadataBytes} bytes a reader accepts by default. Split it into smaller uploads`
     )
   }
-  // The importer also writes an empty node for each directory it is given, which no link names: keep only the tree's.
-  const used = new Map<string, MetadataNode>()
-  for (const { cid } of lay.metadata) {
-    const key = cid.toString()
-    const node = nodes.get(key)
-    if (node != null) used.set(key, node)
-  }
   return {
     root,
     entryCid,
     name,
     isDirectory,
-    nodes: used,
+    nodes,
     layout: lay,
     contentLength: lay.total,
     sources: new Map(

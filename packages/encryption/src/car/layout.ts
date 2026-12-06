@@ -26,11 +26,17 @@
  * @module
  */
 
-import { encode as cborEncode } from '@ipld/dag-cbor'
-import * as dagPb from '@ipld/dag-pb'
-import { UnixFS } from 'ipfs-unixfs'
-import { varint } from 'multiformats'
-import type { CID } from 'multiformats/cid'
+import { carSectionLength, encodeCarHeader } from '@filecoin-project/car'
+import {
+  computedFileSize,
+  decodeDagPb,
+  decodeUnixfs,
+  encodeVarint as encodeUnixfsVarint,
+  type PBLink,
+  type UnixFSData,
+  varintLength,
+} from '@filecoin-project/unixfs'
+import { CID } from 'multiformats/cid'
 import { InnerCarError } from '../errors.ts'
 
 /** Multicodec of a raw leaf. */
@@ -206,7 +212,7 @@ export function limitOption(
  * @param n - A non-negative integer.
  */
 export function encodeVarint(n: number): Uint8Array {
-  return varint.encodeTo(n, new Uint8Array(varint.encodingLength(n)))
+  return encodeUnixfsVarint(n)
 }
 
 /**
@@ -216,8 +222,7 @@ export function encodeVarint(n: number): Uint8Array {
  * @param dataLen - The block's length.
  */
 export function sectionLength(cid: CID, dataLen: number): number {
-  const body = cid.bytes.length + dataLen
-  return varint.encodingLength(body) + body
+  return carSectionLength(cid, dataLen)
 }
 
 /**
@@ -227,12 +232,7 @@ export function sectionLength(cid: CID, dataLen: number): number {
  * @see https://ipld.io/specs/transport/car/carv1/#header
  */
 export function carHeader(root: CID): Uint8Array {
-  const header = cborEncode({ roots: [root], version: 1 })
-  const prefix = encodeVarint(header.length)
-  const out = new Uint8Array(prefix.length + header.length)
-  out.set(prefix)
-  out.set(header, prefix.length)
-  return out
+  return encodeCarHeader([root])
 }
 
 /** Characters Windows refuses in a file name: `<>:"|?*` and the control characters. */
@@ -249,10 +249,10 @@ const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)
 /**
  * Whether a link name could escape or alias a path when the tree is written to
  * disk: empty, `.`, `..`, holding `/`, `\`, or NUL, starting with U+FEFF,
- * which `@ipld/dag-pb` drops when it decodes a name, or holding an unpaired
- * surrogate, which it writes as U+FFFD. `\` is a separator on
- * Windows, so `..\x` would escape there. With `windows`, also the names
- * Windows can't create or silently changes.
+ * which `@ipld/dag-pb` readers (such as filecoin-pin) drop when decoding a
+ * name, or holding an unpaired surrogate, which they write as U+FFFD. `\` is a
+ * separator on Windows, so `..\x` would escape there. With `windows`, also the
+ * names Windows can't create or silently changes.
  *
  * @param name - One path segment.
  * @param options - Whether to apply the Windows rules.
@@ -265,7 +265,7 @@ export function isUnsafeName(name: string, options: NameOptions = {}): boolean {
     name.includes('/') ||
     name.includes('\\') ||
     name.includes('\0') ||
-    // dag-pb's decoder drops a leading byte order mark, and its encoder writes U+FFFD for an unpaired surrogate: the name read back would be another one.
+    // External readers using @ipld/dag-pb drop a leading BOM and replace unpaired surrogates with U+FFFD: the name read back would differ.
     name.startsWith('\uFEFF') ||
     !name.isWellFormed()
   ) {
@@ -285,48 +285,8 @@ const utf8 = new TextEncoder()
 const byteLength = (text: string): number => utf8.encode(text).length
 
 interface DecodedNode {
-  links: dagPb.PBLink[]
-  unixfs: UnixFS | undefined
-  /** The `filesize` the node's protobuf carries, which `UnixFS.unmarshal` drops. */
-  filesize: bigint | undefined
-}
-
-/**
- * The `filesize` field (3) of a UnixFS `Data` protobuf, or undefined when it
- * is absent. `ipfs-unixfs` computes `fileSize()` from the block sizes and
- * doesn't keep the field it read.
- *
- * @see https://github.com/ipfs/specs/blob/main/UNIXFS.md#dag-pb-node
- */
-function wireFilesize(data: Uint8Array): bigint | undefined {
-  let pos = 0
-  const varint = (): bigint => {
-    let value = 0n
-    for (let shift = 0n; shift < 64n; shift += 7n) {
-      const byte = data[pos++]
-      if (byte == null) throw new Error('A varint runs past the end')
-      value |= BigInt(byte & 0x7f) << shift
-      if (byte < 0x80) return value
-    }
-    throw new Error('A varint is too long')
-  }
-  let filesize: bigint | undefined
-  while (pos < data.length) {
-    const tag = varint()
-    const field = tag >> 3n
-    const wire = tag & 7n
-    if (wire === 0n) {
-      const value = varint()
-      if (field === 3n) filesize = value
-    } else if (wire === 2n) {
-      // Read the length first: `pos += varint()` would add it to the position before the varint.
-      const length = Number(varint())
-      pos += length
-    } else
-      throw new Error('A UnixFS field has a wire type the format never uses')
-  }
-  if (pos !== data.length) throw new Error('A field runs past the end')
-  return filesize
+  links: { hash: CID; name?: string | undefined; tsize?: bigint | undefined }[]
+  unixfs: UnixFSData | undefined
 }
 
 /** Multihash digest length of SHA2-256. */
@@ -407,11 +367,14 @@ export function layout(
     if (cached != null) return cached
     let value: DecodedNode
     try {
-      const pb = dagPb.decode(raw(cid).bytes)
+      const pb = decodeDagPb(raw(cid).bytes)
       value = {
-        links: pb.Links,
-        unixfs: pb.Data == null ? undefined : UnixFS.unmarshal(pb.Data),
-        filesize: pb.Data == null ? undefined : wireFilesize(pb.Data),
+        links: pb.links.map((link: PBLink) => ({
+          hash: CID.decode(link.hash.bytes),
+          name: link.name,
+          tsize: link.tsize,
+        })),
+        unixfs: pb.data == null ? undefined : decodeUnixfs(pb.data),
       }
     } catch (error) {
       if (error instanceof InnerCarError) throw error
@@ -441,7 +404,7 @@ export function layout(
     metadata.push({ cid, offset: pos, len })
     pos += len
     for (const link of node(cid).links) {
-      if (link.Hash.code === DAG_PB_CODEC) queue.push(link.Hash)
+      if (link.hash.code === DAG_PB_CODEC) queue.push(link.hash)
     }
   }
 
@@ -504,7 +467,7 @@ export function layout(
         'not-unixfs',
         'A file links a block of another codec'
       )
-    const { links, unixfs, filesize } = node(cid)
+    const { links, unixfs } = node(cid)
     if (unixfs == null || (unixfs.type !== 'file' && unixfs.type !== 'raw')) {
       throw new InnerCarError(
         'not-unixfs',
@@ -523,11 +486,11 @@ export function layout(
     links.forEach((link, i) => {
       const size = Number(unixfs.blockSizes[i])
       // Each child must hold what its parent says, not only the siblings together.
-      if (fileTree(link.Hash, size, path, offset, below) !== size)
+      if (fileTree(link.hash, size, path, offset, below) !== size)
         throw badTree("A file node's child has another size than it records")
       offset += size
     })
-    if (filesize != null && filesize !== BigInt(offset - fileOffset))
+    if ((unixfs.fileSize ?? 0n) !== BigInt(offset - fileOffset))
       throw badTree("A file node's filesize doesn't match its blocks")
     return offset - fileOffset
   }
@@ -566,7 +529,7 @@ export function layout(
       )
     const { unixfs } = node(cid)
     if (unixfs?.type === 'file' || unixfs?.type === 'raw') {
-      const size = Number(unixfs.fileSize())
+      const size = Number(computedFileSize(unixfs))
       files.set(path, { size, leaves: [] })
       if (fileTree(cid, size, path, 0, depth) !== size)
         throw badTree("A file's leaves don't add up to its size")
@@ -607,9 +570,9 @@ export function layout(
     if (unixfs?.type !== 'hamt-sharded-directory')
       throw new InnerCarError('not-unixfs', 'A shard link is not a shard')
     for (const link of links) {
-      const name = (link.Name ?? '').slice(2)
-      if (name === '') shard(link.Hash, path, below)
-      else named(name, link.Hash, Number(link.Tsize ?? 0), path, below)
+      const name = (link.name ?? '').slice(2)
+      if (name === '') shard(link.hash, path, below)
+      else named(name, link.hash, Number(link.tsize ?? 0n), path, below)
     }
   }
 
@@ -636,7 +599,7 @@ export function layout(
       return
     }
     for (const link of links)
-      named(link.Name ?? '', link.Hash, Number(link.Tsize ?? 0), path, below)
+      named(link.name ?? '', link.hash, Number(link.tsize ?? 0n), path, below)
   }
 
   dir(root, '', 0)
@@ -645,7 +608,7 @@ export function layout(
     placement.offset = pos
     placement.dataOffset =
       pos +
-      encodeVarint(placement.cid.bytes.length + placement.len).length +
+      varintLength(placement.cid.bytes.length + placement.len) +
       placement.cid.bytes.length
     pos += sectionLength(placement.cid, placement.len)
   }
