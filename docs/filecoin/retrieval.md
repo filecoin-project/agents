@@ -18,12 +18,12 @@ This page describes the route's parameters, responses, lookup order, and cache, 
 
 The CID's codec and multihash decide where the redirect goes:
 
-| CID                       | `browser`         | Redirect                                                                                                                                               |
-| ------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| PieceCID v2 (`bafkzcib…`) | `false` or absent | `{serviceUrl}/piece/{cid}` on a provider that stores the piece                                                                                         |
-| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the chosen copy has `ipfsRootCID` metadata in an IPFS-indexed data set, otherwise `{serviceUrl}/piece/{cid}` |
-| Other CID (IPFS content)  | `false` or absent | `{serviceUrl}/ipfs/{cid}` on a provider whose piece has a matching `ipfsRootCID`, or on a provider that IPNI lists for the CID                         |
-| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`, without a lookup                                                                                                  |
+| CID                       | `browser`         | Redirect                                                                                                                                                                                         |
+| ------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PieceCID v2 (`bafkzcib…`) | `false` or absent | `{serviceUrl}/public/{cid}` on a Warm Storage provider, or `{serviceUrl}/piece/{cid}` on a provider found through IPNI                                                                           |
+| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the chosen copy has `ipfsRootCID` metadata in an IPFS-indexed data set, otherwise `{serviceUrl}/public/{cid}` or, for IPNI, `{serviceUrl}/piece/{cid}` |
+| Other CID (IPFS content)  | `false` or absent | `{serviceUrl}/ipfs/{cid}` on a provider whose piece has a matching `ipfsRootCID`, or on a provider that IPNI lists for the CID                                                                   |
+| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`, without a lookup                                                                                                                                            |
 
 The route answers with these statuses:
 
@@ -62,7 +62,7 @@ flowchart TD
   ipni -- usable provider --> found
   ipni -- none --> e404[404]
   ipni -- failed or timed out --> e502[502]
-  found --> redirect[302 serviceUrl/piece/cid or serviceUrl/ipfs/cid]
+  found --> redirect[302 serviceUrl/public/cid, serviceUrl/piece/cid, or serviceUrl/ipfs/cid]
 ```
 
 The route takes these steps:
@@ -73,7 +73,7 @@ The route takes these steps:
 4. On a miss, the route asks the indexer database of the `network` query parameter. `findPieceProvider` matches `pieces.cid`. `findIpfsRootProvider` matches `pieces.ipfs_root_cid` in data sets with `with_ipfs_indexing`. Both keep only live copies on active providers with an HTTP service URL. They rank endorsed providers first, then approved ones, then the oldest copy.
 5. If the indexer has no copy, a `provider={id}` hint that names an active provider is the answer.
 6. Otherwise the route uses cid.contact's answer, ranked against the registry.
-7. The route redirects to `{serviceUrl}/piece/{cid}` or `{serviceUrl}/ipfs/{cid}`, the paths Curio serves. With `browser=true`, a PieceCID whose indexed copy has an `ipfsRootCID` goes to inbrowser.link instead. The route forwards every query parameter except `network`, `browser`, and `provider`.
+7. The route redirects a PieceCID to `{serviceUrl}/public/{cid}` for an `index` or `hint` target, or to `{serviceUrl}/piece/{cid}` for an `ipni` target. It redirects any other CID to `{serviceUrl}/ipfs/{cid}`. With `browser=true`, a PieceCID whose indexed copy has an `ipfsRootCID` goes to inbrowser.link instead. The route forwards every query parameter except `network`, `browser`, and `provider`.
 
 Two clients build `/get` links:
 
@@ -130,7 +130,7 @@ That order is the reverse of the historical calibration piece below. Current `fi
 
 Every block matched its CID. The piece has one more block, an empty-directory block that nothing links to. The prototype CLI used in that run still wrote it, and packing has skipped it since the CLI's first commit in this repository on 2026-10-03 ([CAR packing](architecture.md#car-packing)). The depth-first walk never reaches it.
 
-`filecoin get` therefore extracts a file or folder stored as a CAR from `/ipfs/{root}` in one pass. `downloadDag` checks each block against its CID as it walks the links, so it never stores the CAR ([the get flow](architecture.md#the-get-flow)). A raw file and a PieceCID come from `/piece`, checked against the PieceCID, which covers every byte. `/piece` also works before Curio indexes the CAR, so `get <pieceCid>` returns a new CAR while `/ipfs` still answers 404. A CAR from `/piece` lists the root last, so `get` doesn't extract it.
+`filecoin get` therefore extracts a file or folder stored as a CAR from `/ipfs/{root}` in one pass. `downloadDag` checks each block against its CID as it walks the links, so it never stores the CAR ([the get flow](architecture.md#the-get-flow)). A raw file and a PieceCID come from `/public`, checked against the PieceCID, which covers every byte. `/public` also works before Curio indexes the CAR, so `get <pieceCid>` returns a new CAR while `/ipfs` still answers 404. `get` doesn't extract a CAR from `/public` yet, because `downloadDag` accepts only a CAR content type and CARs from `filecoin` 0.7.0 and earlier list the root last.
 
 ### What fetch.cid.contact does
 
@@ -182,7 +182,7 @@ Only a cache miss races. The background revalidation of a stale entry has no cal
 
 ### The hint comes after the indexer and before cid.contact
 
-Curio serves `/piece/{cid}` for a piece as soon as the provider parks it, before the indexer sees the commit. `filecoin put` adds `provider={id}` only to the links it reports in that window, before the commit confirms. The indexer has no copy then, and cid.contact has no FWSS PieceCID. The caller knows where the piece is, so the hint is the fastest correct answer. With a hint, the route resolves in this order:
+Curio serves `/public/{cid}` for a piece as soon as the provider parks it, before the indexer sees the commit. `filecoin put` adds `provider={id}` only to the links it reports in that window, before the commit confirms. The indexer has no copy then, and cid.contact has no FWSS PieceCID. The caller knows where the piece is, so the hint is the fastest correct answer. With a hint, the route resolves in this order:
 
 1. **The indexer has a copy.** The route redirects to it. An indexed copy always wins over the hint, so a link that keeps its hint follows the ranking once the indexer has the piece.
 2. **The hint names an active provider** in the [cached list of active providers](#the-route-caches-the-active-providers). The route redirects to it, and does not cache the answer.

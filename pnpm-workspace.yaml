@@ -17,23 +17,24 @@ allowBuilds:
 catalog:
   # One synapse-core for the app, the API and the CLI. The CLI bundles it, so
   # a bump that only edits this line ships with the CLI's next release.
-  "@filoz/synapse-core": 0.11.0
+  "@filoz/synapse-core": 0.12.0
   "@types/node": 26.6.6
   typescript: 7.0.2
-  zod: ^4.6.6
+  zod: ^4.6.7
 
-# One zod for the workspace. synapse-core 0.11.0 pins zod to exactly 4.6.6, so
-# without this the CLI bundle carries a second copy whenever another package
-# resolves a newer zod. https://github.com/FilOzone/synapse-sdk/issues/1146
+# One zod for the workspace, so the CLI bundle never carries a second copy.
+# Keep synapse-sdk on 3.1.0 so synapse-react 0.6.2 shares synapse-core 0.12.0
+# instead of pulling synapse-sdk 3.2.0 and synapse-core 0.13.0.
 overrides:
   zod: "catalog:"
+  "@filoz/synapse-sdk": 3.1.0
 
 minimumReleaseAgeExclude:
   - iso-conf@1.0.0
   - clipact@0.7.0
-  - "@filoz/synapse-core@0.11.0"
-  - "@filoz/synapse-react@0.6.0"
-  - "@filoz/synapse-sdk@3.0.0"
+  - "@filoz/synapse-core@0.12.0"
+  - "@filoz/synapse-react@0.6.2"
+  - "@filoz/synapse-sdk@3.1.0"
   - "@hugomrdias/commp-wasm@0.1.4"
   - "@filoz/keysmith@0.2.1"
   - filecoin-encryption-envelope@0.1.2

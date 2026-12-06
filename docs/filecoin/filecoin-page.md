@@ -119,7 +119,7 @@ A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v
 
 Steps 1 and 2 run for mainnet and then for calibration, or for the one network the link names. A provider that already answered isn't asked again.
 
-The gateway asks a provider for `/public/{pieceCid}` and, after a 404, for `/piece/{pieceCid}`. Curio's source shows `/public/` as the route that serves a piece and `/piece/` as a 301 to it. The API's `/get` redirect still points at `/piece/`, so that path costs two redirects.
+The gateway asks a provider for `/public/{pieceCid}` and, after a 404, for `/piece/{pieceCid}`. Curio serves pieces at `/public/` and redirects `/piece/` to it. The API's `/get` route also redirects Warm Storage pieces to `/public/`.
 
 ### Verify, then serve
 
@@ -407,7 +407,6 @@ Two rows don't compare the same work:
 - **A stored piece is hashed again after each service worker restart.** The hasher reads about 170 MB a second in Node.js.
 - **An indexed CAR piece downloads whole before it shows anything.** Opening the root CID instead fetches only what a path needs.
 - **A CAR piece with several roots opens as one file.** The gateway serves a CAR as content only when it has one root and holds that root's block.
-- **The API's `/get` redirect goes through `/piece/`.** It costs one more redirect than `/public/`, until the API points at `/public/`.
 - **The check for free storage uses the browser's estimate.** A download can still fail for lack of room, with the same error and the same link to the provider's copy.
 - **A piece above 2^52 bytes has no address.** The gateway reads sizes as JavaScript numbers.
 
