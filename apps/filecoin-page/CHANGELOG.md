@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.1.0...filecoin-page-v0.2.0) (2026-12-06)
+
+
+### Features
+
+* **filecoin-page:** open an encrypted upload with the owner's wallet ([5c560e9](https://github.com/filecoin-project/agents/commit/5c560e9ebf959e5099a3ada7472c295ab57cdf6c))
+* **filecoin-page:** support _redirects files and single-page apps ([#204](https://github.com/filecoin-project/agents/issues/204)) ([f4dc4bc](https://github.com/filecoin-project/agents/commit/f4dc4bc0caf6a6bbc6957410f90960c07edd1d1f))
+
+
+### Performance Improvements
+
+* **filecoin-page:** use @filecoin-project/unixfs and @filecoin-project/car in the gateway and piece indexer ([a587485](https://github.com/filecoin-project/agents/commit/a5874859e880b1084eab5ab80269c2cee7a5709c))
+
 ## 0.1.0 (2026-12-04)
 
 
