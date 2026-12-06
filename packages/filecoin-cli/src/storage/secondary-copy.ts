@@ -133,7 +133,10 @@ export function createSecondaryCopyBackend(
         pieceCid: Piece.from(piece.pieceCid),
         sourceUrl,
       }))
-      const result = await SP.waitForPullPieces(sessionKey.client, {
+      const signer = signal
+        ? sessionKey.client.scope({ signal })
+        : sessionKey.client
+      const result = await SP.waitForPullPieces(signer, {
         serviceURL,
         pieces,
         // The signature of the commit; nothing is signed again.
