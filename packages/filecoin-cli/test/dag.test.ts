@@ -6,10 +6,16 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import {
+  DAG_PB_CODEC,
+  decodeDagPb,
+  decodeUnixfs,
+  encodeDagPb,
+  encodeUnixfs,
+  equalCidBytes,
+} from '@filecoin-project/unixfs'
 import { CarBlockIterator } from '@ipld/car'
-import * as DagPb from '@ipld/dag-pb'
 import { CliError } from 'clipact'
-import { UnixFS } from 'ipfs-unixfs'
 import { varint } from 'multiformats'
 import { CID } from 'multiformats/cid'
 import * as Raw from 'multiformats/codecs/raw'
@@ -134,9 +140,7 @@ test('downloadDag extracts a HAMT-sharded directory', async () => {
   const { rootCid } = await packDirectory(dir, car)
   const [first] = await storedBlocks(car)
   assert.ok(first?.cid.equals(rootCid))
-  const unixfs = UnixFS.unmarshal(
-    DagPb.decode(first.bytes).Data ?? new Uint8Array()
-  )
+  const unixfs = decodeUnixfs(decodeDagPb(first.bytes).data ?? new Uint8Array())
   assert.equal(unixfs.type, 'hamt-sharded-directory')
 
   const output = join(root, 'out')
@@ -240,13 +244,11 @@ test('downloadDag refuses entry names that leave the output', async () => {
   const root = await tempDir()
   const leaf = new TextEncoder().encode('owned')
   const leafCid = CID.create(1, Raw.code, await sha256.digest(leaf))
-  const dirBytes = DagPb.encode(
-    DagPb.prepare({
-      Data: new UnixFS({ type: 'directory' }).marshal(),
-      Links: [{ Hash: leafCid, Name: '..', Tsize: leaf.length }],
-    })
-  )
-  const dirCid = CID.create(1, DagPb.code, await sha256.digest(dirBytes))
+  const dirBytes = encodeDagPb({
+    data: encodeUnixfs({ type: 'directory' }),
+    links: [{ hash: leafCid, name: '..', tsize: leaf.length }],
+  })
+  const dirCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(dirBytes))
   const blocks = [
     { cid: dirCid, bytes: dirBytes },
     { cid: leafCid, bytes: leaf },
@@ -731,11 +733,11 @@ test('readCar returns each block in a buffer of its own, from chunks of any size
   const bytes = Buffer.concat(parts)
   for (const size of [1, 7, 4096, bytes.length]) {
     const car = await readCar(Readable.from(chunked(bytes, size)), SP_URL)
-    assert.ok(car.root?.equals(big))
+    assert.ok(car.root && equalCidBytes(car.root, big))
     for (const expected of blocks) {
       const block = await car.next()
       assert.ok(block, `chunks of ${size}`)
-      assert.ok(block.cid.equals(expected.cid), `chunks of ${size}`)
+      assert.ok(equalCidBytes(block.cid, expected.cid), `chunks of ${size}`)
       assert.deepEqual(block.bytes, new Uint8Array(expected.bytes))
       // A view of a larger buffer would keep that buffer alive.
       assert.ok(
@@ -774,13 +776,11 @@ test('downloadDag names a linked CID too long to print by its size', async () =>
     Raw.code,
     Digest.create(sha256.code, new Uint8Array(1024 * 1024))
   )
-  const dirBytes = DagPb.encode(
-    DagPb.prepare({
-      Data: new UnixFS({ type: 'directory' }).marshal(),
-      Links: [{ Hash: child, Name: 'big', Tsize: 1 }],
-    })
-  )
-  const dirCid = CID.create(1, DagPb.code, await sha256.digest(dirBytes))
+  const dirBytes = encodeDagPb({
+    data: encodeUnixfs({ type: 'directory' }),
+    links: [{ hash: child, name: 'big', tsize: 1 }],
+  })
+  const dirCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(dirBytes))
   const blocks = [
     { cid: dirCid, bytes: dirBytes },
     { cid: child, bytes: new Uint8Array(1) },
@@ -795,4 +795,36 @@ test('downloadDag names a linked CID too long to print by its size', async () =>
     'verification_failed',
     /^Block a 1048582-byte CID with codec 0x55 does not match its CID\.$/
   )
+})
+
+test('downloadDag refuses a file whose link count and blockSizes length differ', async () => {
+  const root = await tempDir()
+  const leafBytes = new Uint8Array([1, 2])
+  const leafCid = CID.create(1, Raw.code, await sha256.digest(leafBytes))
+  const fileBytes = encodeDagPb({
+    data: encodeUnixfs({
+      type: 'file',
+      fileSize: 2n,
+      blockSizes: [1n, 1n],
+    }),
+    links: [{ hash: leafCid, name: '', tsize: 2n }],
+  })
+  const fileCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(fileBytes))
+  const output = join(root, 'out')
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: fileCid.toString(),
+      output,
+      fetch: carFetch(() =>
+        carStream(fileCid, [
+          { cid: fileCid, bytes: fileBytes },
+          { cid: leafCid, bytes: leafBytes },
+        ])
+      ),
+    }),
+    'verification_failed',
+    /has 1 links, but 2 block sizes/
+  )
+  await assert.rejects(stat(output))
 })

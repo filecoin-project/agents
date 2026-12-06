@@ -1,5 +1,5 @@
+import { DAG_PB_CODEC, decodeDagPb } from '@filecoin-project/unixfs'
 import { CarIndexedReader, CarWriter } from '@ipld/car'
-import * as DagPb from '@ipld/dag-pb'
 import { CID } from 'multiformats/cid'
 
 /** A block of a CAR stream. */
@@ -31,10 +31,10 @@ export async function* dfsBlocks(
       const block = await reader.get(cid)
       if (!block) throw new Error(`Block ${cid} missing from CAR.`)
       yield { cid, bytes: block.bytes }
-      if (cid.code === DagPb.code) {
-        const links = DagPb.decode(block.bytes).Links
+      if (cid.code === DAG_PB_CODEC) {
+        const links = decodeDagPb(block.bytes).links
         for (const link of [...links].reverse()) {
-          stack.push(CID.decode(link.Hash.bytes))
+          stack.push(CID.decode(link.hash.bytes))
         }
       }
     }

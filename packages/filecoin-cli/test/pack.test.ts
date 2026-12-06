@@ -7,11 +7,14 @@ import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import {
+  type Cid,
+  hashBlock,
+  importUnixfs,
+  type LeafImporter,
+  RAW_CODEC,
+} from '@filecoin-project/unixfs'
 import { CarIndexer } from '@ipld/car'
-import { type BufferImporter, importer } from 'ipfs-unixfs-importer'
-import { CID } from 'multiformats/cid'
-import * as raw from 'multiformats/codecs/raw'
-import { sha256 } from 'multiformats/hashes/sha2'
 import { planDirectory } from '../src/storage/dfs-car.ts'
 import { listEntries } from '../src/storage/pack.ts'
 import { extractCar, POSIX_ONLY, tempDir, writeCar } from './helpers.ts'
@@ -224,23 +227,22 @@ test(
 )
 
 test(
-  'a folder name may hold a backslash but not end in one',
+  'a folder root name may hold or end in a backslash',
   POSIX_ONLY,
   async () => {
     const root = await tempDir()
     const inside = join(root, 'a\\b')
     await mkdir(inside)
     await writeFile(join(inside, 'f'), 'f')
-    assert.equal((await planDirectory(inside)).files, 1)
+    const insidePlan = await planDirectory(inside)
+    assert.equal(insidePlan.files, 1)
 
     const last = join(root, 'a\\')
     await mkdir(last)
-    await assert.rejects(planDirectory(last), { code: 'invalid_input' })
     await writeFile(join(last, 'f'), 'f')
-    await assert.rejects(planDirectory(last), {
-      code: 'invalid_input',
-      message: /ends in a backslash/,
-    })
+    const lastPlan = await planDirectory(last)
+    assert.equal(lastPlan.files, 1)
+    assert.equal(lastPlan.rootCid.toString(), insidePlan.rootCid.toString())
   }
 )
 
@@ -290,28 +292,26 @@ test('the importer encodes 2–4 GiB file sizes as full varints', async () => {
   // four bytes of stale Buffer pool memory (ipfs/protons#212). Fake three 1 GiB
   // raw leaves so the importer builds a 3 GiB file root without reading data.
   const gib = 2n ** 30n
-  const bufferImporter: BufferImporter = async function* () {
+  const leafImporter: LeafImporter = async function* () {
     for (let i = 0; i < 3; i++) {
-      const digest = await sha256.digest(Uint8Array.of(i))
-      const cid = CID.createV1(raw.code, digest)
-      yield async () => ({ cid, size: gib, block: new Uint8Array() })
+      const cid = await hashBlock(Uint8Array.of(i), RAW_CODEC)
+      yield { cid, size: gib }
     }
   }
   const blocks = new Map<string, Uint8Array>()
   const blockstore = {
-    put(cid: CID, bytes: Uint8Array) {
+    put(cid: Cid, bytes: Uint8Array) {
       blocks.set(cid.toString(), bytes)
-      return cid
     },
   }
   // Leave non-zero bytes in the Buffer pool, as a long-running pack would.
   for (let i = 0; i < 256; i++) Buffer.allocUnsafe(64).fill(0xa5)
 
-  let root: CID | undefined
-  for await (const entry of importer(
+  let root: Cid | undefined
+  for await (const entry of importUnixfs(
     [{ path: 'big.bin', content: [Uint8Array.of(0)] }],
     blockstore,
-    { profile: 'unixfs-v1-2025', bufferImporter }
+    { leafImporter }
   )) {
     root = entry.cid
   }

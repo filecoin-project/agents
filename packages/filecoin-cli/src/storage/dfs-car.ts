@@ -2,18 +2,27 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { type FileHandle, open } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import * as CarBufferWriter from '@ipld/car/buffer-writer'
-import * as dagPb from '@ipld/dag-pb'
-import { UnixFS } from 'ipfs-unixfs'
 import {
+  carHeaderLength,
+  carSectionLength,
+  encodeCarHeader,
+  encodeCarSectionHeader,
+  writeCarSection,
+} from '@filecoin-project/car'
+import {
+  type Cid,
+  DAG_PB_CODEC,
   type DirectoryCandidate,
+  decodeDagPb,
+  decodeUnixfs,
+  equalBytes,
   type FileCandidate,
-  importer,
-} from 'ipfs-unixfs-importer'
-import { varint } from 'multiformats'
-import { equals } from 'multiformats/bytes'
-import type { CID } from 'multiformats/cid'
-import { sha256 } from 'multiformats/hashes/sha2'
+  importUnixfs,
+  RAW_CODEC,
+  SHA256_CODE,
+  UNIXFS_V1_2025_CHUNK_SIZE,
+} from '@filecoin-project/unixfs'
+import { CID } from 'multiformats/cid'
 import { invalidInput, sourceChanged } from '../errors.ts'
 import {
   directoryCandidates,
@@ -23,14 +32,12 @@ import {
 } from './pack.ts'
 
 /** Multicodec of a UnixFS node (directory, HAMT shard, or file node). */
-const DAG_PB = 0x70
+const DAG_PB = DAG_PB_CODEC
 /** Multicodec of a raw leaf. */
-const RAW = 0x55
+const RAW = RAW_CODEC
 
 /**
- * The parts of a CID the DFS walk reads. Links decoded by `@ipld/dag-pb`
- * can be CIDs of another `multiformats` copy, so the walk takes this shape
- * instead of the class.
+ * The parts of a CID the DFS walk reads.
  */
 type BlockCid = {
   code: number
@@ -119,14 +126,20 @@ export async function planFile(
 ): Promise<DfsCar> {
   const path = resolve(file)
   const name = basename(path)
-  const candidates = [{ path: name, content: createReadStream(path) }]
+  const candidates = [
+    {
+      path: name,
+      content: createReadStream(path, {
+        highWaterMark: UNIXFS_V1_2025_CHUNK_SIZE,
+      }),
+    },
+  ]
   return await plan(file, name, candidates, new Map([[name, path]]), 1, options)
 }
 
 /** Bytes a block takes in a CAR: its length varint, CID, and bytes. */
 function blockLength(cid: BlockCid, length: number): number {
-  const total = cid.bytes.length + length
-  return varint.encodingLength(total) + total
+  return carSectionLength(cid, length)
 }
 
 /**
@@ -153,33 +166,32 @@ async function plan(
   // Blocks the importer writes, an upper bound of the CAR, for an early stop.
   let imported = 0
   const blockstore = {
-    put(cid: CID, bytes: Uint8Array): Promise<CID> {
+    put(cid: Cid, bytes: Uint8Array): void {
       const key = cid.toString()
       if (cid.code === DAG_PB) {
-        if (nodes.has(key)) return Promise.resolve(cid)
+        if (nodes.has(key)) return
         nodes.set(key, bytes)
       } else {
-        if (leaves.has(key)) return Promise.resolve(cid)
+        if (leaves.has(key)) return
         leaves.set(key, bytes.length)
       }
       imported += blockLength(cid, bytes.length)
       if (maxSize != null && imported > maxSize) {
-        return Promise.reject(tooLarge())
+        throw tooLarge()
       }
-      return Promise.resolve(cid)
     },
   }
 
   const sources = new Map<string, string>()
   let rootCid: CID | undefined
-  for await (const entry of importer(
+  for await (const entry of importUnixfs(
     candidates,
     blockstore,
     IMPORTER_OPTIONS
   )) {
-    const path = entry.path == null ? undefined : paths.get(entry.path)
+    const path = paths.get(entry.path)
     if (path) sources.set(entry.cid.toString(), path)
-    if (entry.path === name) rootCid = entry.cid
+    if (entry.path === name) rootCid = CID.decode(entry.cid.bytes)
   }
   if (!rootCid) throw new Error(`Packing ${source} produced no root.`)
 
@@ -209,17 +221,12 @@ async function plan(
 
 /** Length of a CARv1 header with one root. */
 function headerLength(root: BlockCid): number {
-  return CarBufferWriter.calculateHeaderLength([root.bytes.length])
+  return carHeaderLength([root])
 }
 
 /** A CARv1 header with `root` as its only root. */
-function carHeader(root: CID): Uint8Array {
-  const roots = [root]
-  const length = CarBufferWriter.headerLength({ roots })
-  const writer = CarBufferWriter.createWriter(new ArrayBuffer(length), {
-    roots,
-  })
-  return CarBufferWriter.close(writer)
+function carHeader(root: BlockCid): Uint8Array<ArrayBuffer> {
+  return encodeCarHeader([root]) as Uint8Array<ArrayBuffer>
 }
 
 /** A walk step: a block and where its file bytes start. */
@@ -262,19 +269,19 @@ function* walk(dag: Dag): Generator<Visit> {
     if (!bytes) throw new Error(`Block ${key} is missing from the DAG.`)
     yield { cid, bytes }
 
-    const node = dagPb.decode(bytes)
-    const unixfs = node.Data ? UnixFS.unmarshal(node.Data) : undefined
+    const node = decodeDagPb(bytes)
+    const unixfs = node.data ? decodeUnixfs(node.data) : undefined
     const children: Frame[] = []
     if (unixfs?.type === 'file' || unixfs?.type === 'raw') {
       // Inline data, if any, comes before the children's bytes.
       let at = offset + (unixfs.data?.length ?? 0)
-      node.Links.forEach((link, index) => {
-        children.push({ cid: link.Hash, source, offset: at })
+      node.links.forEach((link, index) => {
+        children.push({ cid: link.hash, source, offset: at })
         at += Number(unixfs.blockSizes[index] ?? 0n)
       })
     } else {
-      for (const link of node.Links) {
-        children.push({ cid: link.Hash, source: undefined, offset: 0 })
+      for (const link of node.links) {
+        children.push({ cid: link.hash, source: undefined, offset: 0 })
       }
     }
     for (let index = children.length - 1; index >= 0; index--) {
@@ -381,34 +388,32 @@ async function encodeBlock(
   changed: (detail: string) => Error
 ): Promise<Uint8Array<ArrayBuffer>> {
   const { cid } = visit
-  const length = 'bytes' in visit ? visit.bytes.length : visit.length
-  const total = cid.bytes.length + length
-  const prefixLength = varint.encodingLength(total) + cid.bytes.length
-  const block = new Uint8Array(prefixLength + length)
-  varint.encodeTo(total, block, 0)
-  block.set(cid.bytes, prefixLength - cid.bytes.length)
   if ('bytes' in visit) {
-    block.set(visit.bytes, prefixLength)
+    const block = new Uint8Array(carSectionLength(cid, visit.bytes.length))
+    writeCarSection(cid, visit.bytes, block, 0)
     return block
   }
 
-  if (cid.multihash.code !== sha256.code) {
+  if (cid.multihash.code !== SHA256_CODE) {
     throw new Error(`Unexpected multihash in ${cid}.`)
   }
+  const header = encodeCarSectionHeader(cid, visit.length)
+  const block = new Uint8Array(header.length + visit.length)
+  block.set(header, 0)
   const handle = await open(visit.source, 'r').catch((error: unknown) => {
     throw changed(`cannot open ${visit.source}: ${String(error)}`)
   })
   try {
-    await readFully(handle, block, prefixLength, visit, changed)
+    await readFully(handle, block, header.length, visit, changed)
   } finally {
     await handle.close()
   }
   const digest = createHash('sha256')
-    .update(block.subarray(prefixLength))
+    .update(block.subarray(header.length))
     .digest()
-  if (!equals(digest, cid.multihash.digest)) {
+  if (!equalBytes(digest, cid.multihash.digest)) {
     throw changed(
-      `bytes ${visit.offset}-${visit.offset + length} of ${visit.source} no longer match block ${cid}`
+      `bytes ${visit.offset}-${visit.offset + visit.length} of ${visit.source} no longer match block ${cid}`
     )
   }
   return block
