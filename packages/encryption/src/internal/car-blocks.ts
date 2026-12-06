@@ -6,11 +6,20 @@
  * @module
  */
 
-import { decode as cborDecode } from '@ipld/dag-cbor'
+import {
+  CarError,
+  decodeCarHeaderBody,
+  readCarVarint,
+} from '@filecoin-project/car'
+import {
+  SHA256_CODE,
+  UnixFSError,
+  verifyBlock as verifyUnixfsBlock,
+} from '@filecoin-project/unixfs'
 import { CID } from 'multiformats/cid'
 import { type CarLayout, carHeader } from '../car/layout.ts'
 import { InnerCarError } from '../errors.ts'
-import { equalBytes, sha256 } from './bytes.ts'
+import { equalBytes } from './bytes.ts'
 
 /**
  * The most bytes a CAR header may take, its varint included. The profile's
@@ -34,27 +43,23 @@ export function parseCarHeader(bytes: Uint8Array, varintLength: number): CID {
       'not-metadata-first',
       'The inner CAR header is not the one the profile writes'
     )
-  let header: unknown
+  let roots: readonly { readonly bytes: Uint8Array }[]
   try {
-    header = cborDecode(bytes.subarray(varintLength))
-  } catch {
+    roots = decodeCarHeaderBody(bytes.subarray(varintLength)).roots
+  } catch (error) {
+    if (error instanceof CarError && error.code === 'unsupported-version') {
+      throw new InnerCarError('bad-version', 'The inner CAR is not a CARv1')
+    }
     throw notTheProfiles()
   }
-  // CBOR `null`, a number, a list, or a byte string decodes fine: a header must be a map, which decodes to a plain object.
-  if (header == null || Object.getPrototypeOf(header) !== Object.prototype)
-    throw notTheProfiles()
-  const { roots, version } = header as { roots?: unknown; version?: unknown }
-  // A CARv2 starts with a version 2 pragma; its data section ends before the stream does, so FEE would never check its final chunk.
-  if (version !== 1)
-    throw new InnerCarError('bad-version', 'The inner CAR is not a CARv1')
-  const count = Array.isArray(roots) ? roots.length : 0
-  const root = Array.isArray(roots) && count === 1 ? CID.asCID(roots[0]) : null
-  if (root == null) {
+  const first = roots[0]
+  if (roots.length !== 1 || first === undefined) {
     throw new InnerCarError(
       'bad-roots',
-      `The inner CAR must have exactly one root, not ${count}`
+      `The inner CAR must have exactly one root, not ${roots.length}`
     )
   }
+  const root = CID.decode(first.bytes)
   // The header the profile writes, byte for byte, as `@ipld/car` writes it: no other key, canonical CBOR, so the offsets that follow are right.
   if (!equalBytes(bytes, carHeader(root))) throw notTheProfiles()
   return root
@@ -81,9 +86,6 @@ export function checkHeaderLength(length: number, maxBytes: number): void {
     )
 }
 
-/** Multihash code of SHA2-256, the only hash the inner CAR uses. */
-const SHA256_CODE = 0x12
-
 /**
  * Check a block against its CID: sha2-256 only, as the profile writes.
  *
@@ -98,11 +100,16 @@ export async function verifyBlock(cid: CID, bytes: Uint8Array): Promise<void> {
       'The inner CAR holds a block with another hash than sha2-256'
     )
   }
-  if (!equalBytes(await sha256(bytes), cid.multihash.digest)) {
-    throw new InnerCarError(
-      'block-mismatch',
-      'An inner CAR block does not match its CID'
-    )
+  try {
+    await verifyUnixfsBlock(cid, bytes)
+  } catch (error) {
+    if (error instanceof UnixFSError && error.code === 'block-mismatch') {
+      throw new InnerCarError(
+        'block-mismatch',
+        'An inner CAR block does not match its CID'
+      )
+    }
+    throw error
   }
 }
 
@@ -122,18 +129,11 @@ export function readVarint(
   bytes: Uint8Array,
   pos: number
 ): [value: number, length: number] | undefined {
-  let value = 0
-  for (let i = 0; i < 8; i++) {
-    const byte = bytes[pos + i]
-    if (byte == null) return undefined
-    value += (byte & 0x7f) * 2 ** (7 * i)
-    if (byte < 0x80) {
-      if ((byte === 0 && i > 0) || !Number.isSafeInteger(value))
-        throw new InnerCarError('truncated', 'The inner CAR is malformed')
-      return [value, i + 1]
-    }
+  try {
+    return readCarVarint(bytes, pos)
+  } catch {
+    throw new InnerCarError('truncated', 'The inner CAR is malformed')
   }
-  throw new InnerCarError('truncated', 'The inner CAR is malformed')
 }
 
 /**
