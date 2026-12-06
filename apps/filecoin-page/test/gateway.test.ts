@@ -1,5 +1,9 @@
-import * as dagPb from '@ipld/dag-pb'
-import { UnixFS } from 'ipfs-unixfs'
+import {
+  DAG_PB_CODEC,
+  decodeDagPb,
+  encodeDagPb,
+  encodeUnixfs,
+} from '@filecoin-project/unixfs'
 import { CID } from 'multiformats/cid'
 import { create as createDigest } from 'multiformats/hashes/digest'
 import { sha256 } from 'multiformats/hashes/sha2'
@@ -673,25 +677,23 @@ describe('gateway', async () => {
 
   it('lists a folder that holds a symlink', async () => {
     const plain = await buildDag({ 'welcome.txt': 'hello\n' })
-    const target = new UnixFS({
+    const target = encodeUnixfs({
       type: 'symlink',
       data: new TextEncoder().encode('welcome.txt'),
     })
-    const linkBytes = dagPb.encode({ Data: target.marshal(), Links: [] })
-    const linkCid = CID.createV1(dagPb.code, await sha256.digest(linkBytes))
-    const folder = dagPb.decode(
+    const linkBytes = encodeDagPb({ data: target, links: [] })
+    const linkCid = CID.createV1(DAG_PB_CODEC, await sha256.digest(linkBytes))
+    const folder = decodeDagPb(
       plain.blocks.get(plain.root.toString()) as Uint8Array
     )
-    const rootBytes = dagPb.encode(
-      dagPb.prepare({
-        Data: folder.Data,
-        Links: [
-          ...folder.Links,
-          { Name: 'alias', Hash: linkCid, Tsize: linkBytes.length },
-        ],
-      })
-    )
-    const root = CID.createV1(dagPb.code, await sha256.digest(rootBytes))
+    const rootBytes = encodeDagPb({
+      data: folder.data,
+      links: [
+        ...folder.links,
+        { name: 'alias', hash: linkCid, tsize: linkBytes.length },
+      ],
+    })
+    const root = CID.createV1(DAG_PB_CODEC, await sha256.digest(rootBytes))
     const blocks = new Map(plain.blocks)
     blocks.set(linkCid.toString(), linkBytes)
     blocks.set(root.toString(), rootBytes)
@@ -901,21 +903,17 @@ describe('readCar', () => {
 })
 
 describe('HAMT limits', () => {
-  it('refuses a fanout that is not a power of two from 2 to 1024', async () => {
-    const { UnixFS } = await import('ipfs-unixfs')
-    const { encode, prepare } = await import('@ipld/dag-pb')
+  it('refuses a fanout that is not a power of two from 2 to 1024', () => {
     const shard = (fanout: bigint, hashType = 0x22n): Uint8Array =>
-      encode(
-        prepare({
-          Data: new UnixFS({
-            type: 'hamt-sharded-directory',
-            data: new Uint8Array([0]),
-            fanout,
-            hashType,
-          }).marshal(),
-          Links: [],
-        })
-      )
+      encodeDagPb({
+        data: encodeUnixfs({
+          type: 'hamt-sharded-directory',
+          data: new Uint8Array([0]),
+          fanout,
+          hashType,
+        }),
+        links: [],
+      })
     const cid = CID.parse(
       'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
     )
@@ -925,50 +923,58 @@ describe('HAMT limits', () => {
     expect(() => decodeNode(cid, shard(256n, 0x12n))).toThrow(/hash/)
     // A field written twice has its last value, as protobuf reads it.
     const twice = (first: number, last: number): Uint8Array =>
-      encode(
-        prepare({
-          Data: new Uint8Array([
-            0x08,
-            0x05,
-            0x28,
-            first,
-            0x28,
-            last,
-            0x30,
-            0x80,
-            0x02,
-          ]),
-          Links: [],
-        })
-      )
+      encodeDagPb({
+        data: new Uint8Array([
+          0x08,
+          0x05,
+          0x28,
+          first,
+          0x28,
+          last,
+          0x30,
+          0x80,
+          0x02,
+        ]),
+        links: [],
+      })
     expect(decodeNode(cid, twice(0x12, 0x22)).kind).toBe('directory')
     expect(() => decodeNode(cid, twice(0x22, 0x12))).toThrow(/hash/)
     // A hash type that needs more than 49 bits is read whole.
     expect(() => decodeNode(cid, shard(256n, 1n << 50n))).toThrow(/hash/)
+    // Varints past 64 bits, truncated trailing varints, and wrong wire types are refused.
+    for (const bad of [
+      // hashType = 2^64 + 0x22
+      new Uint8Array([
+        0x08, 0x05, 0x28, 0xa2, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x02,
+      ]),
+      // Cut-off varint at end of node (`a2 80 80`)
+      new Uint8Array([0x08, 0x05, 0x28, 0xa2, 0x80, 0x80]),
+      // hashType with wire type 2 (bytes) instead of 0 (varint)
+      new Uint8Array([0x08, 0x05, 0x2a, 0x01, 0x22]),
+    ]) {
+      expect(() =>
+        decodeNode(cid, encodeDagPb({ data: bad, links: [] }))
+      ).toThrow(/not UnixFS/)
+    }
   })
 
-  it('refuses a file size no number holds exactly', async () => {
-    const { UnixFS } = await import('ipfs-unixfs')
-    const { encode, prepare } = await import('@ipld/dag-pb')
+  it('refuses a file size no number holds exactly', () => {
     const cid = CID.parse(
       'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
     )
-    const file = encode(
-      prepare({
-        Data: new UnixFS({ type: 'file', blockSizes: [1n << 60n] }).marshal(),
-        Links: [{ Hash: cid, Tsize: 1 }],
-      })
-    )
+    const file = encodeDagPb({
+      data: encodeUnixfs({ type: 'file', blockSizes: [1n << 60n] }),
+      links: [{ hash: cid, tsize: 1 }],
+    })
     expect(() => decodeNode(cid, file)).toThrow(/large/)
   })
 
-  it('refuses a file whose stated size is not the sum of its parts', async () => {
-    const { UnixFS } = await import('ipfs-unixfs')
-    const { encode, prepare } = await import('@ipld/dag-pb')
+  it('refuses a file whose stated size is not the sum of its parts', () => {
     const cid = CID.parse(
       'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
     )
-    const data = new UnixFS({ type: 'file', blockSizes: [5n] }).marshal()
+    const data = encodeUnixfs({ type: 'file', blockSizes: [5n] })
     // Field 3, the file size, is the two bytes `18 05`. The copy says 9.
     const at = data.findIndex(
       (byte, index) => byte === 0x18 && data[index + 1] === 5
@@ -976,7 +982,7 @@ describe('HAMT limits', () => {
     const forged = data.slice()
     forged[at + 1] = 9
     const node = (bytes: Uint8Array): Uint8Array =>
-      encode(prepare({ Data: bytes, Links: [{ Hash: cid, Tsize: 5 }] }))
+      encodeDagPb({ data: bytes, links: [{ hash: cid, tsize: 5 }] })
     expect(decodeNode(cid, node(data))).toMatchObject({ size: 5 })
     // A size that is not written is 0, which is not the 5 of the parts.
     const missing = new Uint8Array([
@@ -985,6 +991,12 @@ describe('HAMT limits', () => {
     ])
     expect(() => decodeNode(cid, node(missing))).toThrow(/size and block sizes/)
     expect(() => decodeNode(cid, node(forged))).toThrow(/size and block sizes/)
+  })
+
+  it('refuses blocks with codecs other than raw or dag-pb', async () => {
+    const bytes = new Uint8Array([0xa0])
+    const cborCid = CID.createV1(0x71, await sha256.digest(bytes))
+    expect(() => decodeNode(cborCid, bytes)).toThrow(/codec 0x71/)
   })
 })
 
@@ -999,19 +1011,15 @@ describe('typeFromName', () => {
 
 describe('directory entries', () => {
   it('leaves out link names that are not one path segment', async () => {
-    const { encode, prepare } = await import('@ipld/dag-pb')
-    const { UnixFS } = await import('ipfs-unixfs')
     const { entries } = await import('../src/ipfs/unixfs.ts')
     const cid = CID.parse(
       'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
     )
     const names = ['', '.', '..', 'a/b', 'ok.txt']
-    const bytes = encode(
-      prepare({
-        Data: new UnixFS({ type: 'directory' }).marshal(),
-        Links: names.map((Name) => ({ Name, Hash: cid, Tsize: 1 })),
-      })
-    )
+    const bytes = encodeDagPb({
+      data: encodeUnixfs({ type: 'directory' }),
+      links: names.map((name) => ({ name, hash: cid, tsize: 1 })),
+    })
     const node = decodeNode(cid, bytes)
     if (node.kind !== 'directory') throw new Error('expected a directory')
     const listed = await entries(undefined as never, node)

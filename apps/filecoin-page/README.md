@@ -17,7 +17,7 @@ Built with:
 - [React](https://react.dev) and [shadcn/ui](https://ui.shadcn.com) on [Base UI](https://base-ui.com), styled with [Tailwind CSS](https://tailwindcss.com)
 - [`@pierre/trees`](https://trees.software), [`@pierre/diffs`](https://diffs.com), `@pierre/highlights`, and `@pierre/words`
 - [pdf.js](https://mozilla.github.io/pdf.js/)
-- [multiformats](https://github.com/multiformats/js-multiformats), `@ipld/dag-pb`, and `ipfs-unixfs` for the data formats
+- [multiformats](https://github.com/multiformats/js-multiformats), [`@filecoin-project/unixfs`](../../packages/unixfs/README.md), and [`@filecoin-project/car`](../../packages/car/README.md) for the data formats
 
 ## Layout
 

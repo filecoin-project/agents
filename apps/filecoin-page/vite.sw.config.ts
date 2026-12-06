@@ -10,10 +10,10 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   publicDir: false,
   build: {
-    target: 'es2023',
+    target: 'esnext',
     outDir: 'dist/client/_fp',
     emptyOutDir: false,
     lib: { entry: 'src/sw/index.ts', formats: ['es'], fileName: () => 'sw.js' },
-    rollupOptions: { output: { inlineDynamicImports: true } },
+    rolldownOptions: { output: { codeSplitting: false } },
   },
 })
