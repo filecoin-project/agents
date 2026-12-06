@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.9.0...filecoin-cli-v0.10.0) (2026-12-06)
+
+
+### Features
+
+* **filecoin-cli:** get Grants in filecoin login and encrypt with put --encrypt ([#207](https://github.com/filecoin-project/agents/issues/207)) ([85d4e32](https://github.com/filecoin-project/agents/commit/85d4e3203489b78df8a281d65418c0fab8b31734))
+
+
+### Performance Improvements
+
+* **filecoin-cli:** use @filecoin-project/unixfs and @filecoin-project/car for packing and extraction ([5cd2f60](https://github.com/filecoin-project/agents/commit/5cd2f6093594a905c0598bee1aa3bde0ad38fc55))
+
 ## [0.9.0](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.8.0...filecoin-cli-v0.9.0) (2026-12-02)
 
 
