@@ -14,6 +14,7 @@ import {
   encryptPlan,
   isEnvelope,
   ownerKeyResolver,
+  readAuthenticatedHeader,
   readEnvelopeHeader,
   toDecryptError,
   wrapOverhead,
@@ -1091,5 +1092,94 @@ describe('envelope detection', () => {
     assert.equal(await isEnvelope(bytes), true)
     assert.equal(await readEnvelopeHeader(bytes), undefined)
     await fails(open(bytes, owner), 'not-encrypted')
+  })
+})
+
+describe('readAuthenticatedHeader', () => {
+  test('authenticates chunk 0, cancels a multi-chunk stream early, and zeroes the key', async () => {
+    const big = memoryInput({
+      'big.bin': randomBytes(CHUNK_SIZE * 8 + 50),
+    })
+    const plan = await planInnerCar(big.input, big.source)
+    const encrypted = await encryptPlan(plan, big.source, {
+      credentials: owner,
+      dataSets: [],
+      group: 'team/docs',
+    })
+    const full = await collect(encrypted.envelope)
+    const unauthenticated = await readEnvelopeHeader(full)
+    assert.ok(unauthenticated)
+
+    let pulled = 0
+    let cancelled = false
+    let offset = 0
+    const step = 64 * 1024
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (offset >= full.length) {
+            controller.close()
+            return
+          }
+          const chunk = full.subarray(offset, offset + step)
+          offset += chunk.length
+          pulled += chunk.length
+          controller.enqueue(chunk)
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 }
+    )
+
+    let handedKey: Uint8Array | undefined
+    const baseResolver = credentialKeyResolver(owner)
+    const header = await readAuthenticatedHeader(
+      stream,
+      async (info, signal) => {
+        const key = await baseResolver(info, signal)
+        handedKey = key
+        return key
+      }
+    )
+    assert.deepEqual(header.labels, unauthenticated.labels)
+    assert.equal(header.view.group, 'team/docs')
+    assert.equal(header.headerLength, unauthenticated.headerLength)
+    assert.equal(header.plaintextLength, unauthenticated.plaintextLength)
+    assert.equal(cancelled, true)
+    assert.ok(
+      pulled < full.length,
+      `expected early stop, pulled ${pulled}/${full.length}`
+    )
+    assert.ok(handedKey?.every((b) => b === 0))
+  })
+
+  test('rejects tampered chunk 0, wrong owner, and plain bytes', async () => {
+    const { bytes } = await seal(owner)
+    const header = await readEnvelopeHeader(bytes)
+    assert.ok(header)
+
+    const tampered = bytes.slice()
+    const pos = header.headerLength + 10
+    tampered[pos] = (tampered[pos] ?? 0) ^ 1
+    await fails(
+      readAuthenticatedHeader(tampered, credentialKeyResolver(owner)),
+      'wrong-key-or-modified'
+    )
+    await fails(
+      readAuthenticatedHeader(
+        bytes,
+        credentialKeyResolver({ owner: STRANGER })
+      ),
+      'not-owner'
+    )
+    await fails(
+      readAuthenticatedHeader(
+        new TextEncoder().encode('plain text'),
+        credentialKeyResolver(owner)
+      ),
+      'not-encrypted'
+    )
   })
 })

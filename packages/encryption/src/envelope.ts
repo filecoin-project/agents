@@ -457,6 +457,90 @@ export interface DecryptOptions {
   signal?: AbortSignal | undefined
 }
 
+/**
+ * Read and authenticate the envelope header and first chunk of `envelope`,
+ * returning the authenticated {@link EnvelopeHeader} and cancelling the stream
+ * immediately so only the leading bytes are consumed.
+ *
+ * FEE releases chunk 0 only after its GCM tag verifies, and that tag covers
+ * the protected header (including `appMetadata` / Keysmith labels) in AAD.
+ * Cancelling the stream zeroes the derived piece key. Authenticating chunk 0
+ * proves that a holder of the upload's key wrote those labels and chunk 0, not
+ * that an untrusted third-party CID holds an upload you meant to share.
+ *
+ * @param envelope - The envelope's bytes or stream.
+ * @param resolveKey - Returns the piece key for the envelope's labels.
+ * @param options - Optional `signal` to cancel the read.
+ * @throws {DecryptError} On wrong key, tampered header or chunk 0, format 1, or non-envelope input.
+ */
+export async function readAuthenticatedHeader(
+  envelope: ByteSource,
+  resolveKey: fee.KeyResolver,
+  options: DecryptOptions = {}
+): Promise<EnvelopeHeader> {
+  let header: EnvelopeHeader | undefined
+  const capturingResolver: fee.KeyResolver = async (info, signal) => {
+    const key = await resolveKey(info, signal)
+    if (info.scheme === 'chunked' && info.appMetadata != null) {
+      let view: PieceMetadataView
+      try {
+        view = readPieceMetadata(info.appMetadata as Record<string, unknown>)
+      } catch (error) {
+        key.fill(0)
+        const format1 = format1Message(error)
+        if (format1 != null) throw new DecryptError('format-1', format1)
+        throw new DecryptError('not-encrypted', NOT_ENCRYPTED)
+      }
+      header = {
+        labels: info.appMetadata as unknown as PieceMetadata,
+        view,
+        headerLength: info.params.headerLength,
+        plaintextLength: info.params.plaintextLength,
+      }
+    }
+    return key
+  }
+  let source: ReadableStreamDefaultReader<Uint8Array>
+  try {
+    source = toStream(envelope).getReader()
+  } catch (error) {
+    throw toDecryptError(error)
+  }
+  const feed = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const next = await source.read()
+        if (next.done) controller.close()
+        else controller.enqueue(next.value)
+      },
+      cancel() {
+        // Cancelled explicitly below so upstream is stopped before returning.
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const plaintext = decrypt(feed, capturingResolver, options)
+  const reader = plaintext.getReader()
+  try {
+    // FEE only enqueues chunk 0 (or closes on 0-byte plaintext) after its GCM
+    // tag verifies, which authenticates the protected header in AAD.
+    await reader.read()
+    await reader.cancel()
+    await source.cancel().catch(() => undefined)
+    if (!header) {
+      throw new DecryptError('not-encrypted', NOT_ENCRYPTED)
+    }
+    return header
+  } catch (error) {
+    await reader.cancel(error).catch(() => undefined)
+    await source.cancel(error).catch(() => undefined)
+    throw toDecryptError(error)
+  } finally {
+    reader.releaseLock()
+    source.releaseLock()
+  }
+}
+
 /** Options for {@link decryptToSink}: the inner CAR's name rules and limits, and a signal. */
 export interface DecryptToSinkOptions extends UnpackOptions, DecryptOptions {}
 

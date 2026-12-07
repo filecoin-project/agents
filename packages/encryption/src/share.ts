@@ -75,21 +75,29 @@ import {
 import { expiryText } from './internal/grant-text.ts'
 import { readLabels } from './internal/labels.ts'
 import {
-  ACCESS_KEY_PREFIX,
-  GRANT_PREFIX,
-  SHARE_FRAGMENT_PREFIX,
-} from './internal/prefixes.ts'
-import {
   type Credentials,
   grantForPiece,
   openSessionGrants,
   type PieceKeyResolver,
 } from './keys.ts'
 
-export { ACCESS_KEY_PREFIX }
+import {
+  ACCESS_KEY_PREFIX,
+  FILECOIN_VIEWER_URL,
+  GRANT_PREFIX,
+  isSafeViewerUrl,
+  looksLikeShareLink,
+  normalizeViewerUrl,
+  SHARE_FRAGMENT_PREFIX,
+} from './utils.ts'
 
-/** The share link viewer that links open in (FilOzone/synapse-sdk#1036). */
-export const DEFAULT_VIEWER_URL = 'https://viewer.filecoin.cloud/'
+export {
+  ACCESS_KEY_PREFIX,
+  FILECOIN_VIEWER_URL,
+  isSafeViewerUrl,
+  looksLikeShareLink,
+  normalizeViewerUrl,
+}
 
 /** `open`: the link alone opens the upload. `restricted`: the link also needs its Access key. */
 export type ShareMode = 'open' | 'restricted'
@@ -185,16 +193,16 @@ export function parseAccessKey(text: string): Hex {
 }
 
 /**
- * `<viewer>#v1/<rootCid>&d=<payload>`, then `&k=` for an open link. A fragment
- * already on `viewer` is dropped. The root is written as CIDv1 in base32, the
- * only form {@link parseShareLink} and the viewer read, so a CIDv0 root works
- * too.
+ * `<viewer>#v1/<rootCid>&d=<payload>`, then `&k=` for an open link. `viewer`
+ * is validated and normalized with {@link normalizeViewerUrl} (dropping any
+ * existing fragment). The root is written as CIDv1 in base32, the only form
+ * {@link parseShareLink} and the viewer read, so a CIDv0 root works too.
  *
- * @param viewer - The viewer's URL.
+ * @param viewer - The viewer's URL (`https:`, or `http:` on loopback).
  * @param rootCid - The encrypted root CID.
  * @param payload - The piece Grant's CBOR.
  * @param accessKey - T's private key, for an open link.
- * @throws {ShareLinkError} `bad-part` when the link would be one the viewer can't read: an empty payload, a payload over 8,192 characters, or a root CID too long. `wrong-access-key` for an Access key that isn't `0x` and 64 hex digits of a valid secp256k1 key.
+ * @throws {ShareLinkError} `bad-viewer-url` for an unsafe or malformed viewer URL; `bad-part` when the link would be one the viewer can't read: an empty payload, a payload over 8,192 characters, or a root CID too long; `wrong-access-key` for an Access key that isn't `0x` and 64 hex digits of a valid secp256k1 key.
  */
 export function formatShareLink(
   viewer: string,
@@ -202,7 +210,7 @@ export function formatShareLink(
   payload: Uint8Array,
   accessKey?: Hex
 ): string {
-  const base = viewer.split('#')[0] ?? viewer
+  const base = normalizeViewerUrl(viewer)
   if (payload.length === 0)
     throw new ShareLinkError('bad-part', 'The share payload is empty')
   let fragment = `${SHARE_FRAGMENT_PREFIX}${rootCid.toV1().toString()}&d=${toBase64url(payload)}`
@@ -301,7 +309,7 @@ export interface CreateShareInput {
   labels: PieceMetadata
   /** Whether the link carries its Access key. */
   mode: ShareMode
-  /** The viewer's URL. Defaults to {@link DEFAULT_VIEWER_URL}. */
+  /** The viewer's URL. Defaults to {@link FILECOIN_VIEWER_URL}. */
   viewer?: string | undefined
   /**
    * For the owner wallet: the group key's recorded commitment (`foc/kc`).
@@ -321,11 +329,13 @@ export interface CreatedShare {
 
 /**
  * Make a share link for one upload, wrapped to a fresh key T. Read `labels`
- * from the upload's header with `readEnvelopeHeader`, after checking its
- * blocks against their CIDs: a dishonest gateway could return another
- * upload's header. Every key it derives or opens is zeroed before it returns.
+ * from the upload's header with `readAuthenticatedHeader` (or
+ * `readEnvelopeHeader` after checking blocks against their CIDs): a dishonest
+ * gateway could return another upload's header. Every key it derives or opens
+ * is zeroed before it returns.
  *
  * @param input - The sender, the upload, and the mode.
+ * @throws {ShareLinkError} `bad-viewer-url` for an unsafe or malformed viewer URL, before any key is derived or signed.
  * @throws {NotOwnerError} When the sender holds no key for the upload.
  * @throws {GrantError} When no Grant reaches the upload's group.
  * @throws {EncryptionError} `bad-address` for an owner address that isn't one, before the wallet is asked to sign. `share-failed`, naming only an error code, with the original as `cause`, when the wallet refuses to sign or Keysmith refuses a key.
@@ -333,6 +343,7 @@ export interface CreatedShare {
 export async function createShare(
   input: CreateShareInput
 ): Promise<CreatedShare> {
+  const viewer = normalizeViewerUrl(input.viewer ?? FILECOIN_VIEWER_URL)
   const { labels, sender } = input
   const view = readLabels(labels)
   if ('owner' in sender) checkAddress(sender.owner.address, 'owner')
@@ -350,7 +361,6 @@ export async function createShare(
     )
   }
 
-  const viewer = input.viewer ?? DEFAULT_VIEWER_URL
   if (input.mode === 'open')
     return { link: formatShareLink(viewer, input.rootCid, payload, T) }
   return {

@@ -5,7 +5,7 @@
  * and share links.
  *
  * Each part is also a subpath export: `/group-key`, `/grant`, `/envelope`,
- * `/car`, `/archive`, `/share`, and `/errors`.
+ * `/car`, `/archive`, `/share`, `/utils`, and `/errors`.
  *
  * @see https://github.com/FilOzone/synapse-sdk/issues/1040
  * @see https://github.com/filecoin-project/agents/blob/main/docs/filecoin/encryption.md
@@ -19,3 +19,4 @@ export * from './errors.ts'
 export * from './grant.ts'
 export * from './group-key.ts'
 export * from './share.ts'
+export * from './utils.ts'

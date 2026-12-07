@@ -32,7 +32,8 @@
     "./errors": "./src/errors.ts",
     "./grant": "./src/grant.ts",
     "./group-key": "./src/group-key.ts",
-    "./share": "./src/share.ts"
+    "./share": "./src/share.ts",
+    "./utils": "./src/utils.ts"
   },
   "files": [
     "dist",
@@ -104,6 +105,10 @@
       "./share": {
         "types": "./dist/share.d.ts",
         "default": "./dist/share.js"
+      },
+      "./utils": {
+        "types": "./dist/utils.d.ts",
+        "default": "./dist/utils.js"
       }
     }
   }
