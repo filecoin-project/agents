@@ -7,17 +7,17 @@
 
 import { type Grant, openDelivery, type VerifiedClaim } from '@filoz/keysmith'
 import type { Address } from 'viem'
-import { errorCode, GrantError } from '../errors.ts'
+import { errorCode } from '../errors.ts'
 import type { GrantExpectations, GrantInfo } from '../grant.ts'
 import { checkAddress } from '../group-key.ts'
-import { sameAddress } from './bytes.ts'
+import { expiryText, sameAddress } from './bytes.ts'
+import { GrantError } from './error-classes.ts'
 import {
   checkChainId,
   checkDecodedGrant,
   checkNow,
   decodeGrantText,
-  expiryText,
-  sessionAccount,
+  sessionAddress,
 } from './grant-text.ts'
 
 /**
@@ -61,10 +61,10 @@ export function checkExpectations(expected: GrantExpectations): {
       'The saved group key id is not 0x and 32 hex digits'
     )
   }
-  const sessionAddress = sessionAccount(expected.sessionKey).address
+  const address = sessionAddress(expected.sessionKey)
   const now = expected.now ?? Math.floor(Date.now() / 1000)
   checkNow(now)
-  return { sessionAddress, now }
+  return { sessionAddress: address, now }
 }
 
 /**

@@ -6,12 +6,11 @@
  */
 
 import { type PieceMetadataView, readPieceMetadata } from '@filoz/keysmith'
-import { DecryptError } from '../errors.ts'
-import { format1Message } from '../group-key.ts'
+import { NOT_ENCRYPTED } from './constants.ts'
+import { DecryptError } from './error-classes.ts'
+import { format1Message } from './format1.ts'
 
-/** Why an envelope isn't one this version reads. */
-export const NOT_ENCRYPTED =
-  'This is not an encrypted upload in the format this version reads'
+export { NOT_ENCRYPTED }
 
 /**
  * An envelope's Keysmith labels, parsed. Key resolvers call it before they

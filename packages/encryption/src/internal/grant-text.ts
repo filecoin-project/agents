@@ -8,15 +8,15 @@
 
 import { type ClaimChain, decodeDelivery, type Grant } from '@filoz/keysmith'
 import type { Address, Hex } from 'viem'
-import type { privateKeyToAccount } from 'viem/accounts'
-import { GrantError } from '../errors.ts'
-import { format1Message } from '../group-key.ts'
-import { accountOf, BASE64URL, fromBase64url, sameAddress } from './bytes.ts'
+import { BASE64URL, expiryText, fromBase64url, sameAddress } from './bytes.ts'
+import { GrantError } from './error-classes.ts'
+import { format1Message } from './format1.ts'
 import {
   ACCESS_KEY_PREFIX,
   GRANT_PREFIX,
   SHARE_FRAGMENT_PREFIX,
 } from './prefixes.ts'
+import { addressOf } from './secp256k1.ts'
 
 /**
  * The Grant text as pasted, minus every whitespace character: consoles and
@@ -101,23 +101,21 @@ export function decodeGrantText(rawText: string): DecodedGrantText {
 }
 
 /**
- * The session key's account, or a `bad-session-key` that names no part of the
+ * The session key's address, or a `bad-session-key` that names no part of the
  * key: viem's own error for a short key or a scalar off the curve repeats it.
  *
  * @internal
  * @param sessionKey - The session key's private key.
  * @throws {GrantError} `bad-session-key`.
  */
-export function sessionAccount(
-  sessionKey: Hex
-): ReturnType<typeof privateKeyToAccount> {
-  const account = accountOf(sessionKey)
-  if (account == null)
+export function sessionAddress(sessionKey: Hex): Address {
+  const address = addressOf(sessionKey)
+  if (address == null)
     throw new GrantError(
       'bad-session-key',
       'The session key is not a secp256k1 private key: 0x and 64 hex digits, not zero'
     )
-  return account
+  return address
 }
 
 /**
@@ -160,9 +158,9 @@ export function precheckGrant(
   sessionKey: Hex,
   now: number = Math.floor(Date.now() / 1000)
 ): void {
-  const sessionAddress = sessionAccount(sessionKey).address
+  const address = sessionAddress(sessionKey)
   checkNow(now)
-  checkDecodedGrant(decodeGrantText(rawText).delivery, sessionAddress, now)
+  checkDecodedGrant(decodeGrantText(rawText).delivery, address, now)
 }
 
 /**
@@ -176,20 +174,6 @@ export function precheckGrant(
 export function checkNow(now: number): void {
   if (!Number.isSafeInteger(now) || now < 0)
     throw new RangeError('now must be a whole number of Unix seconds')
-}
-
-/**
- * An expiry for a message: an ISO date, or Unix seconds past the last date a
- * JavaScript `Date` holds.
- *
- * @internal
- * @param seconds - Unix seconds.
- */
-export function expiryText(seconds: number): string {
-  const date = new Date(seconds * 1000)
-  return Number.isNaN(date.getTime())
-    ? `Unix second ${seconds}`
-    : date.toISOString()
 }
 
 /**
