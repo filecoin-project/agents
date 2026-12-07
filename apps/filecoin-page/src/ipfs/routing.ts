@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { Cid } from '@filecoin-project/unixfs'
+import type { Cid } from '@filecoin-project/unixfs/cid'
 
 /** The multicodec name of a trustless HTTP gateway in a routing record. */
 const GATEWAY_PROTOCOL = 'transport-ipfs-gateway-http'

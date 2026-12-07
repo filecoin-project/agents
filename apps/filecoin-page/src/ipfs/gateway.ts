@@ -6,7 +6,7 @@
  * @module
  */
 
-import { type Cid, DAG_PB_CODEC, RAW_CODEC } from '@filecoin-project/unixfs'
+import { type Cid, DAG_PB_CODEC, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { looksEncrypted, typeFromBytes, typeFromName } from '../shared/media.ts'
 import { type ByteRange, resolveRange } from '../shared/range.ts'
 import { RetrievalError } from './errors.ts'

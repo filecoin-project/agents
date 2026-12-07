@@ -13,9 +13,15 @@ import {
   findCommitment,
   findUpload,
   shareWithOwner,
+  toUnlockError,
   type UnlockErrorCode,
 } from '../src/app/owner.ts'
-import { rememberSignatures } from '../src/app/wallet.ts'
+import {
+  connectWallet,
+  rememberSignatures,
+  type Wallet,
+  walletSigner,
+} from '../src/app/wallet.ts'
 import { Gateway } from '../src/ipfs/gateway.ts'
 import { Network } from '../src/ipfs/network.ts'
 import {
@@ -300,6 +306,71 @@ describe('opening an upload with the owner wallet', async () => {
     expect(await opened(link, content.file, content.gateway)).toContain(
       'vault/notes.md'
     )
+  })
+
+  const walletFor = (
+    request: (args: { method: string; params?: unknown[] }) => Promise<unknown>
+  ): Wallet => ({
+    info: { uuid: 'u', name: 'Test', icon: '', rdns: 'test.wallet' },
+    provider: { request } as unknown as Wallet['provider'],
+  })
+
+  it('requests accounts and signs Keysmith typed data via eth_signTypedData_v4', async () => {
+    const calls: string[] = []
+    const wallet = walletFor(async ({ method, params }) => {
+      calls.push(method)
+      if (method === 'eth_requestAccounts') return [owner.address.toLowerCase()]
+      if (method === 'eth_signTypedData_v4') {
+        expect(params?.[0]).toBe(owner.address)
+        const parsed = JSON.parse(String(params?.[1])) as {
+          types: Record<string, unknown>
+          domain: Record<string, unknown>
+          primaryType: string
+          message: Record<string, unknown>
+        }
+        expect(parsed.types.EIP712Domain).toEqual([
+          { name: 'name', type: 'string' },
+          { name: 'version', type: 'string' },
+        ])
+        const { EIP712Domain: _, ...own } = parsed.types
+        return await owner.signTypedData({
+          ...parsed,
+          types: own,
+        } as Parameters<typeof owner.signTypedData>[0])
+      }
+      throw new Error(`unexpected ${method}`)
+    })
+
+    const accounts = await connectWallet(wallet)
+    expect(accounts).toEqual([owner.address])
+
+    const upload = await findUpload(content.gateway, content.file)
+    const link = await shareWithOwner(
+      upload,
+      rememberSignatures(walletSigner(wallet, accounts[0] as `0x${string}`)),
+      VIEWER,
+      content.commitment
+    )
+    expect(calls).toEqual(['eth_requestAccounts', 'eth_signTypedData_v4'])
+    expect(await opened(link, content.file, content.gateway)).toContain(
+      'vault/notes.md'
+    )
+  })
+
+  it('maps EIP-1193 code 4001 to declined', async () => {
+    const wallet = walletFor(async () => {
+      throw Object.assign(new Error('User rejected the request.'), {
+        code: 4001,
+      })
+    })
+    const upload = await findUpload(content.gateway, content.file)
+    const error = await shareWithOwner(
+      upload,
+      rememberSignatures(walletSigner(wallet, owner.address)),
+      VIEWER,
+      content.commitment
+    ).catch((caught: unknown) => toUnlockError(caught))
+    expect(error).toMatchObject({ code: 'declined' })
   })
 })
 

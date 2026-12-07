@@ -1,21 +1,21 @@
 /**
  * Browser wallets, for an owner who opens an encrypted upload with the
  * wallet that uploaded it. Wallets are found with EIP-6963, which every
- * current extension wallet answers, and asked through viem. Nothing here
- * talks to a chain: the signature Keysmith asks for names no chain, so the
+ * current extension wallet answers, and asked with EIP-1193 requests. Nothing
+ * here talks to a chain: the signature Keysmith asks for names no chain, so the
  * wallet's network doesn't matter.
  *
  * @see https://eips.ethereum.org/EIPS/eip-6963
  * @module
  */
 
-import type { OwnerSigner } from '@filecoin-project/encryption'
+import type { OwnerSigner } from '@filecoin-project/encryption/group-key'
 import {
   type Address,
-  createWalletClient,
-  custom,
   type EIP1193Provider,
   getAddress,
+  getTypesForEIP712Domain,
+  serializeTypedData,
 } from 'viem'
 
 /** What a wallet says about itself when it answers. */
@@ -120,8 +120,10 @@ export function watchWallets(
  * @returns The accounts the wallet shares, checksummed.
  */
 export async function connectWallet(wallet: Wallet): Promise<Address[]> {
-  const client = createWalletClient({ transport: custom(wallet.provider) })
-  return (await client.requestAddresses()).map((address) => getAddress(address))
+  const accounts = await wallet.provider.request({
+    method: 'eth_requestAccounts',
+  })
+  return accounts.map((address) => getAddress(address))
 }
 
 /**
@@ -131,20 +133,24 @@ export async function connectWallet(wallet: Wallet): Promise<Address[]> {
  * @param address - The account.
  */
 export function walletSigner(wallet: Wallet, address: Address): OwnerSigner {
-  const client = createWalletClient({
-    account: address,
-    transport: custom(wallet.provider),
-  })
   return {
     address,
-    signTypedData: async (args) =>
-      await client.signTypedData({
-        account: address,
-        ...(args as Omit<
-          Parameters<typeof client.signTypedData>[0],
-          'account'
-        >),
-      }),
+    signTypedData: async (args) => {
+      const types = {
+        EIP712Domain: getTypesForEIP712Domain({ domain: args.domain }),
+        ...args.types,
+      }
+      const typedData = serializeTypedData({
+        domain: args.domain,
+        message: args.message,
+        primaryType: args.primaryType,
+        types,
+      } as Parameters<typeof serializeTypedData>[0])
+      return (await wallet.provider.request({
+        method: 'eth_signTypedData_v4',
+        params: [address, typedData],
+      })) as `0x${string}`
+    },
   }
 }
 

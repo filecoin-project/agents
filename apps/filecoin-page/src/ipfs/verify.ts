@@ -10,9 +10,9 @@ import {
   canVerifyBlock,
   equalBytes,
   inlineBlockBytes,
-  UnixFSError,
   verifyBlock as verifyUnixfsBlock,
-} from '@filecoin-project/unixfs'
+} from '@filecoin-project/unixfs/cid'
+import { UnixFSError } from '@filecoin-project/unixfs/errors'
 import { RetrievalError } from './errors.ts'
 
 export {

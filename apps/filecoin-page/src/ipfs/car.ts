@@ -7,12 +7,10 @@
  * @module
  */
 
-import {
-  CarError,
-  DEFAULT_MAX_HEADER_BYTES,
-  readCar as readCarBlocks,
-} from '@filecoin-project/car'
-import type { Block } from '@filecoin-project/unixfs'
+import { CarError } from '@filecoin-project/car/errors'
+import { DEFAULT_MAX_HEADER_BYTES } from '@filecoin-project/car/header'
+import { readCar as readCarBlocks } from '@filecoin-project/car/reader'
+import type { Block } from '@filecoin-project/unixfs/cid'
 import { RetrievalError } from './errors.ts'
 
 /** The largest section the reader accepts: a 2 MiB block, the most a peer exchanges, and its CID. */

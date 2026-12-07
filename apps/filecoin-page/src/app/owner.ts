@@ -16,17 +16,19 @@
  * @module
  */
 
+import { openArchive } from '@filecoin-project/encryption/archive'
 import {
-  createShare,
-  type DataSetInfo,
-  ENCRYPTED_FILE_NAME,
   type EnvelopeHeader,
-  errorCode,
-  openArchive,
   ownerKeyResolver,
   readEnvelopeHeader,
+} from '@filecoin-project/encryption/envelope'
+import { errorCode } from '@filecoin-project/encryption/errors'
+import {
+  type DataSetInfo,
   validGroupKeys,
-} from '@filecoin-project/encryption'
+} from '@filecoin-project/encryption/group-key'
+import { createShare } from '@filecoin-project/encryption/share'
+import { ENCRYPTED_FILE_NAME } from '@filecoin-project/encryption/utils'
 import type { CID } from 'multiformats/cid'
 import type { Gateway, TreeEntry } from '../ipfs/gateway.ts'
 import type { RememberingSigner } from './wallet.ts'
