@@ -202,6 +202,16 @@ export default defineHandler(put, async (ctx) => {
             ? 'Download, verify, and decrypt the stored content with the session Grants'
             : 'Download and verify the stored content',
         },
+        ...(result.resource.encrypted
+          ? [
+              {
+                by: 'agent' as const,
+                command: `filecoin share ${result.resource.ref}`,
+                description:
+                  'Create a share link only if the user asks to share this upload (share links carry the decryption key and cannot be revoked)',
+              },
+            ]
+          : []),
         {
           by: 'agent',
           command: `filecoin inspect ${result.resource.ref} --check`,

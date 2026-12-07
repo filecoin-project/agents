@@ -754,7 +754,7 @@ export type GrantRequiredOptions = {
   /** The groups the held Grants cover, for `ambiguous-group`. */
   groups?: readonly string[] | undefined
   /** The command to run again once the user has a Grant; default `put`. */
-  command?: 'put' | 'get' | undefined
+  command?: 'put' | 'get' | 'share' | undefined
 }
 
 /**
@@ -927,19 +927,24 @@ export type GetGrants = {
 }
 
 /**
- * The session key and Grants that `get` decrypts with. Throws
- * `auth_required` without a session key, and `grant_required` when the
- * session holds no Grant, or only expired ones. Whether a
- * Grant opens the upload is known only from the envelope's labels, when the
- * decryption asks for its key.
+ * The session key and Grants that `get` or `share` opens an encrypted upload
+ * with. Throws `auth_required` without a session key, and `grant_required`
+ * when the session holds no Grant, or only expired ones. Whether a Grant
+ * opens the upload is known only from the envelope's labels, when the key
+ * resolver runs.
  */
-export async function grantsForGet(app: App): Promise<GetGrants> {
+export async function grantsForGet(
+  app: App,
+  command: 'get' | 'share' = 'get'
+): Promise<GetGrants> {
   const credentials = resolveCredentials(app)
   if (!credentials) {
     throw new CliError({
       code: ErrorCodes.authRequired,
       message:
-        'This is an encrypted upload. Decrypting it needs a session key with a group key Grant.',
+        command === 'share'
+          ? 'Sharing an encrypted upload needs a session key with a group key Grant.'
+          : 'This is an encrypted upload. Decrypting it needs a session key with a group key Grant.',
       next: [
         {
           by: 'agent',
@@ -964,7 +969,7 @@ export async function grantsForGet(app: App): Promise<GetGrants> {
         app.network,
         'expired',
         "FILECOIN_GRANT's group key Grants have expired.",
-        { source: 'env', command: 'get' }
+        { source: 'env', command }
       )
     }
     throw error
@@ -973,8 +978,10 @@ export async function grantsForGet(app: App): Promise<GetGrants> {
     throw grantRequired(
       app.network,
       'no-grant',
-      'This is an encrypted upload, and this session key holds no group key Grant to decrypt it with.',
-      { source, command: 'get' }
+      command === 'share'
+        ? 'This session key holds no group key Grant to share this upload with.'
+        : 'This is an encrypted upload, and this session key holds no group key Grant to decrypt it with.',
+      { source, command }
     )
   }
   // Saved Grants record their expiry, so expired ones fail before the
@@ -988,7 +995,7 @@ export async function grantsForGet(app: App): Promise<GetGrants> {
       app.network,
       'expired',
       "This session key's group key Grants have expired.",
-      { command: 'get' }
+      { command }
     )
   }
   return {

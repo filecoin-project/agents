@@ -1,4 +1,5 @@
 import type { Context, Mode } from 'clipact'
+import { CID } from 'multiformats/cid'
 import { type App, createApp } from '../app.ts'
 import type { ScopeId } from '../auth/scopes.ts'
 import {
@@ -7,12 +8,13 @@ import {
   resolveCredentials,
 } from '../auth/session.ts'
 import { store } from '../config.ts'
-import { notFound, resumeStep } from '../errors.ts'
+import { notFound, resumeStep, safeToEcho } from '../errors.ts'
 import { globals } from '../globals.ts'
 import type { Network } from '../network.ts'
 import { getOperation, type Operation } from '../state/operations.ts'
 import {
   type AccountScope,
+  findResourcesByCid,
   getResource,
   type Resource,
 } from '../state/resources.ts'
@@ -121,13 +123,54 @@ export async function jobContext(
 export function findResource(app: App, ref: string): Resource {
   const resource = getResource(app.db(), ref, accountScope(app))
   if (!resource) {
-    throw notFound(`No managed resource ${ref}.`, {
-      by: 'agent',
-      command: 'filecoin ls',
-      description: "List the wallet's stored pieces and their refs",
-    })
+    throw notFound(
+      safeToEcho(ref)
+        ? `No managed resource ${ref}.`
+        : 'No managed resource matches that target.',
+      {
+        by: 'agent',
+        command: 'filecoin ls',
+        description: "List the wallet's stored pieces and their refs",
+      }
+    )
   }
   return resource
+}
+
+/** A managed resource matched by target, plus whether the target named its PieceCID. */
+export type LocalResourceMatch = {
+  resource: Resource
+  /** True when the target matched `resource.pieceCid` in any CID encoding. */
+  byPieceCid: boolean
+}
+
+/**
+ * Resolve a managed resource by PieceCID or root CID in the current account
+ * scope, normalizing non-canonical CID encodings (such as CIDv0 or base58btc)
+ * to CIDv1 if no exact match exists. Only CID parse errors are caught;
+ * database decoding errors propagate.
+ */
+export function findResourceByCid(
+  app: App,
+  target: string
+): LocalResourceMatch | undefined {
+  const scope = accountScope(app)
+  const db = app.db()
+  const exact = findResourcesByCid(db, scope, target)[0]
+  if (exact) {
+    return { resource: exact, byPieceCid: target === exact.pieceCid }
+  }
+  let v1: string
+  try {
+    v1 = CID.parse(target).toV1().toString()
+  } catch {
+    return undefined
+  }
+  if (v1 === target) return undefined
+  const normalized = findResourcesByCid(db, scope, v1)[0]
+  return normalized
+    ? { resource: normalized, byPieceCid: v1 === normalized.pieceCid }
+    : undefined
 }
 
 /** Resolve an operation in the current account scope. */

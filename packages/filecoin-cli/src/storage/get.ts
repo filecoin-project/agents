@@ -1,12 +1,20 @@
 import { CliError } from 'clipact'
-import { ErrorCodes, notFound } from '../errors.ts'
+import { ErrorCodes, formatDisplayPath, notFound } from '../errors.ts'
+
+/** Context passed to {@link FetchContentOptions.notFound} on HTTP 404. */
+export type FetchNotFoundContext = {
+  /** Final URL that returned 404, after any redirects. */
+  url: string
+  /** True when `fetch` followed at least one redirect before the 404. */
+  redirected: boolean
+}
 
 /** Options for {@link fetchContent}. */
 export type FetchContentOptions = {
   /** `Accept` header to send; it is kept across redirects. */
   accept?: string | undefined
   /** Error for a 404; defaults to `not_found` naming the URL. */
-  notFound?: (() => CliError) | undefined
+  notFound?: ((context: FetchNotFoundContext) => CliError) | undefined
   fetch?: typeof globalThis.fetch | undefined
   signal?: AbortSignal | undefined
 }
@@ -41,7 +49,12 @@ export async function fetchContent(
   await response.body?.cancel()
   const at = response.url || url
   if (response.status === 404) {
-    throw options.notFound?.() ?? notFound(`${at} returned HTTP 404.`)
+    throw (
+      options.notFound?.({
+        url: at,
+        redirected: response.redirected || at !== url,
+      }) ?? notFound(`${at} returned HTTP 404.`)
+    )
   }
   if (response.status === 429) {
     const retryAfter = Number(response.headers.get('retry-after'))
@@ -63,7 +76,7 @@ export async function fetchContent(
 export function outputExists(path: string): CliError {
   return new CliError({
     code: ErrorCodes.outputExists,
-    message: `${path} already exists.`,
+    message: `${formatDisplayPath(path)} already exists.`,
     next: [
       {
         by: 'agent',

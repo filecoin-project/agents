@@ -1,3 +1,7 @@
+import {
+  ACCESS_KEY_PREFIX,
+  GRANT_PREFIX,
+} from '@filecoin-project/encryption/utils'
 import { CliError, type ErrorRegistry, isCliError, type Next } from 'clipact'
 import * as z from 'zod'
 
@@ -100,7 +104,7 @@ export const errors = {
   },
   [ErrorCodes.grantRequired]: {
     description:
-      'put --encrypt found no Grant that writes to the group, or get none that opens the encrypted upload: the session holds none, they expired, none covers the group, or they cover several groups and --group is missing.',
+      'put --encrypt found no Grant that writes to the group, or get or share none that opens the encrypted upload: the session holds none, they expired, none covers the group, or they cover several groups and --group is missing.',
     details: z.strictObject({
       reason: z
         .enum(['no-grant', 'expired', 'no-grant-for-group', 'ambiguous-group'])
@@ -113,12 +117,12 @@ export const errors = {
   },
   [ErrorCodes.decryptFailed]: {
     description:
-      'get could not decrypt an encrypted upload: it belongs to another owner or group key, the key is wrong, or the envelope or its content is damaged. Nothing was written.',
+      'get or share could not open an encrypted upload or share link: it belongs to another owner or group key, the key is wrong or missing, the link expired, or the envelope or its content is damaged. Nothing was written.',
     details: z.strictObject({
       reason: z
         .string()
         .describe(
-          'The encryption package code, such as not-owner, wrong-key-or-modified, truncated, format-1, not-encrypted, malformed-envelope, block-mismatch, or decrypt-failed'
+          'The encryption package code, such as not-owner, wrong-key-or-modified, truncated, format-1, needs-access-key, wrong-access-key, share-expired, other-upload, damaged-link, not-encrypted, malformed-envelope, block-mismatch, or decrypt-failed'
         ),
     }),
   },
@@ -271,6 +275,52 @@ export function invalidInput(message: string, path?: string): CliError {
     code: 'invalid_input',
     message,
     ...(path ? { details: [{ path, message }] } : {}),
+  })
+}
+
+/**
+ * Control characters (C0/C1/DEL), Unicode line/paragraph separators,
+ * zero-width characters, and bidirectional controls unsafe to render raw in a
+ * terminal.
+ */
+const DISPLAY_UNSAFE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally matching control and invisible formatting characters
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/
+
+/** Global version of {@link DISPLAY_UNSAFE} for `String.prototype.replace`. */
+const DISPLAY_UNSAFE_GLOBAL =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally matching control and invisible formatting characters
+  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g
+
+/**
+ * Whether `target` is safe to echo in a `not_found` message: contains no URL
+ * punctuation, whitespace, control/bidi/zero-width characters, or
+ * `fak1_`/`fgr1_` credential prefix.
+ */
+export function safeToEcho(target: string): boolean {
+  return (
+    !/[#:/?&=\s]/.test(target) &&
+    !target.includes(ACCESS_KEY_PREFIX) &&
+    !target.includes(GRANT_PREFIX) &&
+    !DISPLAY_UNSAFE.test(target)
+  )
+}
+
+/**
+ * Escape C0/C1/DEL control characters, Unicode line/paragraph separators,
+ * zero-width characters, and bidirectional controls when displaying a path in
+ * human output or `output_exists` errors, leaving normal printable text (and
+ * Windows path separators) untouched.
+ */
+export function formatDisplayPath(path: string): string {
+  return path.replace(DISPLAY_UNSAFE_GLOBAL, (ch) => {
+    if (ch === '\n') return '\\n'
+    if (ch === '\r') return '\\r'
+    if (ch === '\t') return '\\t'
+    const code = ch.charCodeAt(0)
+    return code < 0x100
+      ? `\\x${code.toString(16).padStart(2, '0')}`
+      : `\\u${code.toString(16).padStart(4, '0')}`
   })
 }
 

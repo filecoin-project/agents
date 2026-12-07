@@ -12,6 +12,7 @@ import { inspect as inspectOperation } from './operations/inspect.ts'
 import { ls as listOperations } from './operations/ls.ts'
 import { resume } from './operations/resume.ts'
 import { put } from './put.ts'
+import { share } from './share.ts'
 import { status } from './status.ts'
 
 /** `filecoin operations`: find, inspect, and resume saved put and delete jobs. */
@@ -36,6 +37,7 @@ export const commands: CommandNode[] = [
   doctor,
   put,
   get,
+  share,
   ls,
   inspect,
   remove,

@@ -3,7 +3,6 @@ import {
   mkdir,
   mkdtemp,
   open,
-  rename,
   rm,
   statfs,
 } from 'node:fs/promises'
@@ -12,37 +11,51 @@ import type { UnpackSink, UnpackTree } from '@filecoin-project/encryption/car'
 import {
   credentialKeyResolver,
   decryptToSink,
+  type EnvelopeHeader,
   type KeyResolver,
+  readAuthenticatedHeader,
 } from '@filecoin-project/encryption/envelope'
 import {
   EncryptionError,
   GrantError,
   NotOwnerError,
+  ShareLinkError,
 } from '@filecoin-project/encryption/errors'
+import {
+  type ParsedShare,
+  shareKeyResolver,
+} from '@filecoin-project/encryption/share'
 import { CliError } from 'clipact'
+import type { Hex } from 'viem'
 import { type GetGrants, grantRefused, grantRequired } from '../auth/grants.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
 import type { StagedDecryption } from './dag.ts'
-import { claimOutput } from './files.ts'
+import { claimOutput, publishStaged } from './files.ts'
 
 /**
- * Decryption for `filecoin get`: the outer DAG's walk streams the bytes of
- * `encrypted.fee` here, and the encryption package decrypts them and unpacks
- * the inner CAR into a staging directory of this run, which is renamed into
- * place only once every check, the download's included, has passed.
+ * Decryption for `filecoin get` and envelope prefix authentication for
+ * `filecoin share`: the outer DAG's walk streams the bytes of `encrypted.fee`
+ * here, and the encryption package decrypts them and unpacks the inner CAR
+ * into a staging directory of this run, which is published into place with
+ * {@link publishStaged} only once every check, the download's included, has
+ * passed.
  *
  * @see ../../../../docs/filecoin/encryption.md#how-get-decrypts
  * @module
  */
 
+/** Key material that opens an encrypted upload: session Grants, or a share link. */
+export type DecryptKey =
+  | { kind: 'grants'; grants: GetGrants; network: Network }
+  | { kind: 'share'; share: ParsedShare; accessKey: Hex }
+
 /** Options for {@link decryptTo}. */
 export type DecryptToOptions = {
   /** The bytes of `encrypted.fee`, as the outer DAG's walk checks them. */
   envelope: ReadableStream<Uint8Array>
-  /** The session key and Grants to decrypt with. */
-  grants: GetGrants
-  network: Network
+  /** Session Grants or a parsed share link with its Access key. */
+  key: DecryptKey
   /**
    * The file or directory to write. Undefined writes `./<name>`, the name
    * the input had when it was encrypted, which only the decryption reveals.
@@ -51,6 +64,34 @@ export type DecryptToOptions = {
   /** Replace an existing file; a directory is never replaced. */
   overwrite: boolean
   signal?: AbortSignal | undefined
+}
+
+/**
+ * Wrap a {@link KeyResolver} to capture the envelope's public `foc/group` and
+ * the resolver's original error before FEE flattens it into a `DecryptError`.
+ */
+function wrapKeyResolver(resolver: KeyResolver): {
+  resolveKey: KeyResolver
+  state: {
+    error?: unknown
+    group?: string
+  }
+} {
+  const state: {
+    error?: unknown
+    group?: string
+  } = {}
+  const resolveKey: KeyResolver = async (info, keySignal) => {
+    const rawGroup = info.appMetadata?.['foc/group']
+    if (typeof rawGroup === 'string') state.group = rawGroup
+    try {
+      return await resolver(info, keySignal)
+    } catch (error) {
+      state.error = error
+      throw error
+    }
+  }
+  return { resolveKey, state }
 }
 
 /**
@@ -64,18 +105,11 @@ export async function decryptTo(
   options: DecryptToOptions
 ): Promise<StagedDecryption> {
   const { signal } = options
-  // The resolver's own error, before the encryption package flattens it
-  // into a DecryptError with the same code.
-  let keyError: unknown
-  const resolver = credentialKeyResolver({ session: options.grants.session })
-  const resolveKey: KeyResolver = async (info, keySignal) => {
-    try {
-      return await resolver(info, keySignal)
-    } catch (error) {
-      keyError = error
-      throw error
-    }
-  }
+  const { resolveKey, state } = wrapKeyResolver(
+    options.key.kind === 'grants'
+      ? credentialKeyResolver({ session: options.key.grants.session })
+      : shareKeyResolver(options.key.share, options.key.accessKey)
+  )
   const sink = new PartialOutput(options.output, options.overwrite, signal)
   try {
     const result = await decryptToSink(options.envelope, resolveKey, sink, {
@@ -95,7 +129,79 @@ export async function decryptTo(
   } catch (error) {
     await sink.discard()
     signal?.throwIfAborted()
-    throw decryptFailure(keyError ?? error, options)
+    throw decryptFailure(state.error ?? error, {
+      key: options.key,
+      group: state.group,
+      command: 'get',
+    })
+  }
+}
+
+/** Options for {@link verifyEnvelopePrefix}. */
+export type VerifyEnvelopePrefixOptions = {
+  /** Verified bytes of `encrypted.fee` from the outer DAG walk. */
+  envelope: ReadableStream<Uint8Array>
+  grants: GetGrants
+  network: Network
+  /**
+   * Drain the rest of `envelope` after chunk 0 authenticates (used when the
+   * caller must hash the full piece against a bare PieceCID). When `false`,
+   * cancels `envelope` immediately so the HTTP download stops after chunk 0.
+   */
+  drainRest?: boolean | undefined
+  signal?: AbortSignal | undefined
+}
+
+/**
+ * Read and authenticate the FEE header and first chunk of `envelope` with the
+ * session's Grants, returning the authenticated Keysmith piece labels.
+ *
+ * Authenticating chunk 0's AEAD tag proves that a holder of the upload's key
+ * wrote those labels and chunk 0, catching wrong-key, wrong-owner, tampered,
+ * and header-only swaps before minting a link. It does not prove an untrusted
+ * third-party CID is safe to share, because ciphertext is public and another
+ * upload's prefix can be re-wrapped under a new CID.
+ */
+export async function verifyEnvelopePrefix(
+  options: VerifyEnvelopePrefixOptions
+): Promise<EnvelopeHeader['labels']> {
+  const { signal, drainRest = false } = options
+  const { resolveKey, state } = wrapKeyResolver(
+    credentialKeyResolver({ session: options.grants.session })
+  )
+  const source = drainRest ? options.envelope.getReader() : undefined
+  const feed = source
+    ? new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const next = await source.read()
+          if (next.done) controller.close()
+          else controller.enqueue(next.value)
+        },
+        cancel() {
+          // Leave `source` open so the drain loop can finish hashing the piece.
+        },
+      })
+    : options.envelope
+  try {
+    const header = await readAuthenticatedHeader(feed, resolveKey, { signal })
+    if (source) {
+      for (;;) {
+        signal?.throwIfAborted()
+        const next = await source.read()
+        if (next.done) break
+      }
+    }
+    return header.labels
+  } catch (error) {
+    await source?.cancel(error).catch(() => undefined)
+    signal?.throwIfAborted()
+    throw decryptFailure(state.error ?? error, {
+      key: { kind: 'grants', grants: options.grants, network: options.network },
+      group: state.group,
+      command: 'share',
+    })
+  } finally {
+    source?.releaseLock()
   }
 }
 
@@ -103,8 +209,8 @@ export async function decryptTo(
  * An {@link UnpackSink} over the file system. `begin` checks the output and
  * the free space, then creates the tree, empty, in a new staging directory
  * beside the output, which only this run uses. Plaintext stays owner-only:
- * directories get mode 0700 and files 0600, and the rename keeps them.
- * {@link publish} renames the tree into place.
+ * directories get mode 0700 and files 0600, preserved when {@link publish}
+ * publishes the tree into place with {@link publishStaged}.
  */
 class PartialOutput implements UnpackSink {
   readonly #given: string | undefined
@@ -204,16 +310,19 @@ class PartialOutput implements UnpackSink {
   }
 
   /**
-   * Rename the finished tree into place, and return where it went. The
-   * output is checked again, since the download may have taken a while. A
-   * file is replaced by the rename itself, so a failed rename keeps it. An
-   * interrupt before the rename publishes nothing.
+   * Publish the finished tree into place, and return where it went. Without
+   * `--force`, regular files use an atomic hard link so concurrent runs
+   * cannot overwrite each other. With `--force`, the rename replaces a
+   * regular file atomically. An interrupt before publishing leaves nothing.
    */
   async publish(): Promise<string> {
     try {
-      await this.#claim(this.#output, this.#tree?.kind ?? 'file')
       this.#signal?.throwIfAborted()
-      await rename(this.#root, this.#output)
+      await publishStaged(this.#root, this.#output, {
+        kind: this.#tree?.kind === 'directory' ? 'folder' : 'file',
+        overwrite: this.#overwrite,
+        shown: this.#given ?? this.#output,
+      })
       await rm(this.#staging, { recursive: true, force: true })
       return this.#output
     } catch (error) {
@@ -255,33 +364,126 @@ class PartialOutput implements UnpackSink {
   }
 }
 
+/** `ShareLinkError` codes that mean the link or Access key text is malformed. */
+const SHARE_INPUT_CODES: ReadonlySet<string> = new Set([
+  'not-a-share-link',
+  'access-key-pasted',
+  'grant-pasted',
+  'share-link-pasted',
+  'not-an-access-key',
+  'bad-cid',
+  'bad-part',
+  'bad-viewer-url',
+  'incomplete',
+])
+
 /**
- * The CLI error for a failed decryption. A sink's own error, such as
- * `output_exists`, passes through. Grants that are missing or expired are
- * `grant_required`; any other refused Grant is `grant_refused`. An upload of
- * another owner or group key, a wrong key, and a broken envelope or inner
- * CAR are `decrypt_failed`, with the encryption package's code as `reason`;
- * its messages never name anything inside the envelope.
+ * Map a {@link ShareLinkError} to a CLI error whose message never echoes the
+ * link, its fragment, or an Access key. Malformed text is `invalid_input`;
+ * missing/wrong Access keys, expired Deliveries, format 1 links, and tampered
+ * or mismatched shares are `decrypt_failed` with `details.reason`.
  */
-function decryptFailure(
+export function shareLinkError(
+  error: ShareLinkError,
+  field?: 'target' | 'accessKey'
+): CliError {
+  if (SHARE_INPUT_CODES.has(error.code)) {
+    const path =
+      field ??
+      (error.code === 'not-an-access-key' || error.code === 'share-link-pasted'
+        ? 'accessKey'
+        : 'target')
+    return invalidInput(`${error.message}.`, path)
+  }
+  const next =
+    error.code === 'needs-access-key'
+      ? [
+          {
+            by: 'user' as const,
+            description:
+              'Set FILECOIN_ACCESS_KEY to the Access key (fak1_…) the sender gave you, then run filecoin get again',
+          },
+        ]
+      : error.code === 'wrong-access-key'
+        ? [
+            {
+              by: 'user' as const,
+              description:
+                field === 'target'
+                  ? 'Copy the share link again or ask the sender for a new one'
+                  : 'Check FILECOIN_ACCESS_KEY against the Access key (fak1_…) the sender gave you, then run filecoin get again',
+            },
+          ]
+        : error.code === 'share-expired'
+          ? [
+              {
+                by: 'user' as const,
+                description: 'Ask the sender for a new share link',
+              },
+            ]
+          : undefined
+  return new CliError({
+    code: ErrorCodes.decryptFailed,
+    message: `Can't decrypt: ${error.message}.`,
+    details: { reason: error.code },
+    ...(next ? { next } : {}),
+  })
+}
+
+/**
+ * The CLI error for a failed decryption or share check. A sink's own error,
+ * such as `output_exists`, passes through. Grants that are missing or expired
+ * are `grant_required`; any other refused Grant is `grant_refused`. Share
+ * link errors go through {@link shareLinkError}. An upload of another owner
+ * or group key, a wrong key, and a broken envelope or inner CAR are
+ * `decrypt_failed`, with the encryption package's code as `reason`; its
+ * messages never name anything inside the envelope.
+ */
+export function decryptFailure(
   error: unknown,
-  options: { grants: GetGrants; network: Network }
+  options: {
+    key: DecryptKey
+    group?: string | undefined
+    command: 'get' | 'share'
+  }
 ): unknown {
-  const { network } = options
-  const source = options.grants.source
+  const { command } = options
+  const verb = command === 'share' ? "Can't share" : "Can't decrypt"
   if (error instanceof CliError) return error
   if (error instanceof Error && error.cause instanceof CliError) {
     return error.cause
   }
-  if (error instanceof GrantError) {
+  if (error instanceof ShareLinkError) {
+    if (command === 'share') {
+      return new CliError({
+        code: ErrorCodes.decryptFailed,
+        message: `${verb}: ${error.message}.`,
+        details: { reason: error.code },
+      })
+    }
+    return shareLinkError(
+      error,
+      options.key.kind === 'share'
+        ? options.key.share.accessKey == null
+          ? 'accessKey'
+          : 'target'
+        : undefined
+    )
+  }
+  if (error instanceof GrantError && options.key.kind === 'grants') {
+    const { network, grants } = options.key
+    const source = grants.source
     if (
       error.code === 'no-grant' ||
       error.code === 'expired' ||
       error.code === 'no-grant-for-group'
     ) {
       return grantRequired(network, error.code, error.message, {
+        ...(error.code === 'no-grant-for-group' && options.group != null
+          ? { group: options.group }
+          : {}),
         source,
-        command: 'get',
+        command,
       })
     }
     return grantRefused(error, network, {
@@ -291,13 +493,15 @@ function decryptFailure(
   if (error instanceof NotOwnerError) {
     return new CliError({
       code: ErrorCodes.decryptFailed,
-      message: `Can't decrypt: ${error.message}.`,
+      message: `${verb}: ${error.message}.`,
       details: { reason: error.code },
       next: [
         {
           by: 'user',
           description:
-            'Log in with a session key of the wallet that owns this upload, or ask its owner for a share link',
+            command === 'share'
+              ? 'Log in with a session key of the wallet that owns this upload'
+              : 'Log in with a session key of the wallet that owns this upload, or ask its owner for a share link',
         },
       ],
     })
@@ -311,7 +515,7 @@ function decryptFailure(
   }
   return new CliError({
     code: ErrorCodes.decryptFailed,
-    message: `Can't decrypt: ${error.message}.`,
+    message: `${verb}: ${error.message}.`,
     details: { reason: error.code },
   })
 }

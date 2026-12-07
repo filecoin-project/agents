@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { CarIndexer } from '@filecoin-project/car'
 import { type Cid, sameCid, toCidV1 } from '@filecoin-project/unixfs'
@@ -16,7 +16,7 @@ import {
   PlainRoot,
   readCar,
 } from './dag.ts'
-import { claimOutput, writeAll } from './files.ts'
+import { publishStaged, writeAll } from './files.ts'
 import { fetchContent } from './get.ts'
 import { describe } from './pack.ts'
 
@@ -35,8 +35,21 @@ export type GetPieceOptions = {
   overwrite: boolean
   /** The IPFS root CID local state records for the piece, if any. */
   rootCid?: string | undefined
+  /**
+   * Directory for temporary piece copies when `output` is omitted (such as
+   * `filecoin share`). Defaults to the directory beside `output`, or the
+   * current working directory.
+   */
+  stagingDir?: string | undefined
+  /**
+   * Skip streaming DFS decryption and download straight to disk (used when a
+   * prefix walk already hit `OutOfOrder`).
+   */
+  diskFirst?: boolean | undefined
   /** Decrypt a piece that holds an encrypted upload. */
   decrypt?: DecryptRoot | undefined
+  /** Error when the root is a folder instead of one file (with `mode: 'require'`). */
+  notFile?: (() => Error) | undefined
   notFound?: () => CliError
   fetch?: typeof globalThis.fetch
   signal?: AbortSignal
@@ -126,22 +139,29 @@ type Stage = () => Promise<string>
  * `require`, the piece is downloaded again to disk for that. Any other
  * piece is kept as stored at `output`, unless `decrypt.mode` is `require`.
  *
- * Copies are staged in a `.filecoin-partial-XXXXXX` directory beside
- * `output`, which is removed whatever happens. It and any missing parent
- * folder are created only once a response has passed its checks, so a
- * failed request leaves nothing behind.
+ * Copies are staged in a `.filecoin-partial-XXXXXX` directory in
+ * `stagingDir`, or else beside `output`, which is removed whatever happens.
+ * It and any missing parent folder are created only once a response has
+ * passed its checks, so a failed request leaves nothing behind.
  */
 export async function getPiece(
   options: GetPieceOptions
 ): Promise<GetPieceResult> {
   const dir =
-    options.output === undefined
-      ? resolve('.')
-      : dirname(resolve(options.output))
+    options.stagingDir === undefined
+      ? options.output === undefined
+        ? resolve('.')
+        : dirname(resolve(options.output))
+      : resolve(options.stagingDir)
   let staging: string | undefined
   const stage: Stage = async () => {
     if (staging) return staging
-    await mkdir(dir, { recursive: true })
+    await mkdir(
+      dir,
+      options.stagingDir === undefined
+        ? { recursive: true }
+        : { recursive: true, mode: 0o700 }
+    )
     staging = await mkdtemp(join(dir, '.filecoin-partial-'))
     return staging
   }
@@ -149,6 +169,9 @@ export async function getPiece(
     const { decrypt } = options
     // Awaited here, so the copy is published before `finally` removes it.
     if (!decrypt) return await keep(options, await download(options, stage))
+    if (options.diskFirst) {
+      return await fromDisk(options, decrypt, await download(options, stage))
+    }
     const streamed = await stream(options, decrypt, stage)
     if ('decrypted' in streamed) return streamed
     if ('keep' in streamed) return await keep(options, streamed.keep)
@@ -348,6 +371,7 @@ async function stream(
     const decrypted = await decryptCarStream({
       root,
       decrypt: tracked,
+      notFile: options.notFile,
       url,
       next: () => reader.next(),
       verify: () => pump,
@@ -418,6 +442,7 @@ async function fromDisk(
         complete: indexer.complete,
         root,
         decrypt,
+        notFile: options.notFile,
         url: copy.url,
         signal: options.signal,
       }),
@@ -438,14 +463,13 @@ async function keep(
     throw new Error('A piece kept as stored needs an output.')
   }
   const output = resolve(options.output)
-  // An interrupt before the rename publishes nothing. A file is replaced by
-  // the rename itself, so a failed rename keeps it.
-  await claimOutput(output, {
+  // An interrupt before publishing leaves nothing. Without `--force`,
+  // `publishStaged` links atomically so concurrent runs cannot overwrite.
+  options.signal?.throwIfAborted()
+  await publishStaged(copy.car, output, {
     kind: 'file',
     overwrite: options.overwrite,
     shown: options.output,
   })
-  options.signal?.throwIfAborted()
-  await rename(copy.car, output)
   return { output, size: copy.size, url: copy.url }
 }
