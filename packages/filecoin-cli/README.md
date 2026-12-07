@@ -45,13 +45,13 @@ Encrypted uploads (`put --encrypt`) need a group key Grant from the wallet owner
 filecoin login --encrypt
 ```
 
-`--encrypt` adds the Grant request to the same console setup link. `--group <path>` asks for one group instead of the whole group key, and implies `--encrypt`. A key you already approved asks for a Grant without `--fresh`. After the owner approves, the console shows the Grant as one line that starts with `fgr1_`. In a terminal, `filecoin login` asks you to paste it. An agent gets `login_pending` instead, with a step for the user to copy the Grant and a step to import it:
+`--encrypt` adds the Grant request to the same console setup link. `--group <path>` asks for one group instead of the whole group key, and implies `--encrypt`. A key you already approved asks for a Grant without `--fresh`. After the owner approves, the console shows the Grant as one line that starts with `fgr1_`. In a terminal, `filecoin login` asks you to paste it. An agent gets `login_pending` instead, with a step for the user to copy the Grant and a step to run `filecoin login` with `FILECOIN_GRANT` set in the environment:
 
 ```sh
-filecoin login --grant fgr1_…
+FILECOIN_GRANT=fgr1_… filecoin login
 ```
 
-`--grant` confirms the saved key and checks that the Grant is for this key, its owner, this network, and the group key of any Grant already saved, and that it hasn't expired. A Grant that fails a check returns `grant_refused`. `filecoin` saves the Grant text next to the session key, one per group, and never the key it opens. For CI, set `FILECOIN_GRANT` to one or more comma-separated Grants. `filecoin status` lists the Grants under `session.encryption`.
+`filecoin login` reads the Grant only from `FILECOIN_GRANT`, rejects `--grant` as a flag, and redacts the value in `--debug` and `schema`. It confirms the saved key and checks that the Grant is for this key, its owner, this network, and the group key of any Grant already saved, and that it hasn't expired. A Grant that fails a check returns `grant_refused`. `filecoin` saves the Grant text next to the session key, one per group, and never saves the key it opens. For CI, set `FILECOIN_GRANT` to one or more comma-separated Grants on `put`, `get`, `share`, and `status`. `filecoin status` lists the Grants under `session.encryption`.
 
 The production console doesn't issue these Grants yet. Until it does, set `FILECOIN_CONSOLE_URL` to the staging console.
 
@@ -230,7 +230,7 @@ Ctrl+C, SIGTERM, or SIGHUP stops the work at the next step. `filecoin` returns a
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `FILECOIN_NETWORK`                              | `mainnet` or `calibration`. `--network` takes precedence, then `FILECOIN_NETWORK`, then the config file, then `calibration`                                                                                                                                           |
 | `FILECOIN_SESSION_KEY`, `FILECOIN_ROOT_ADDRESS` | Session key and wallet address, used instead of `filecoin login`                                                                                                                                                                                                      |
-| `FILECOIN_GRANT`                                | One or comma-separated group key Grants (`fgr1_…`) for the session key, used instead of the Grants `filecoin login --grant` saved                                                                                                                                     |
+| `FILECOIN_GRANT`                                | One group key Grant (`fgr1_…`) for `filecoin login` to import into `config.json`, or one or comma-separated Grants for `put`, `get`, `share`, and `status` instead of the saved ones. Read only from the environment and redacted in `--debug` and `schema`           |
 | `FILECOIN_ACCESS_KEY`                           | Access key (`fak1_…`) for opening a restricted `#v1/` share link with `filecoin get`. Read only from the environment and redacted in `--debug`                                                                                                                        |
 | `FILECOIN_VIEWER_URL`                           | Share link viewer URL for `filecoin share`, overridden by `--viewer-url`. Default: `https://filecoin.page/`                                                                                                                                                           |
 | `FILECOIN_CONFIG_DIR`                           | Absolute path of the folder that holds `config.json` and `state.db`. Default: `~/Library/Application Support/filecoin` on macOS, `%LOCALAPPDATA%\filecoin` on Windows, and `$XDG_DATA_HOME/filecoin` (`~/.local/share/filecoin`) elsewhere                            |

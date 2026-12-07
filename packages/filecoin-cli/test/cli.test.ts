@@ -87,6 +87,19 @@ test('schemas cover every command', async () => {
   assert.deepEqual(getSchema.data.secrets, ['accessKey', 'sessionKey', 'grant'])
   const shareSchema = await run(['schema', 'share'])
   assert.deepEqual(shareSchema.data.secrets, ['sessionKey', 'grant'])
+  const loginSchema = await run(['schema', 'login'])
+  assert.deepEqual(loginSchema.data.secrets, ['sessionKey', 'grant'])
+  assert.equal(
+    (loginSchema.data.env as Record<string, string>).grant,
+    'FILECOIN_GRANT'
+  )
+  const loginGrantSchema = (
+    loginSchema.data.input as {
+      properties: Record<string, Record<string, unknown>>
+    }
+  ).properties.grant
+  assert.equal(loginGrantSchema?.default, undefined)
+  assert.equal(loginGrantSchema?.examples, undefined)
 })
 
 test('root help and schema list the globals', async () => {
@@ -236,6 +249,16 @@ test('secrets are rejected as flags', async () => {
   const { json } = await run(['ls', '--session-key', SESSION_KEY])
   assert.equal(code(json), 'invalid_input')
   assert.ok(!JSON.stringify(json).includes(SESSION_KEY.slice(2)))
+
+  const grantSecret = 'fgr1_secret_grant_value_123'
+  const loginGrant = await run(['login', '--grant', grantSecret])
+  assert.equal(code(loginGrant.json), 'invalid_input')
+  assert.match(
+    String((loginGrant.json.error as { message?: string })?.message),
+    /FILECOIN_GRANT/
+  )
+  assert.ok(!JSON.stringify(loginGrant.json).includes(grantSecret))
+  assert.ok(!loginGrant.stderr.includes(grantSecret))
 })
 
 test('login rejects unknown scopes and environment credentials', async () => {

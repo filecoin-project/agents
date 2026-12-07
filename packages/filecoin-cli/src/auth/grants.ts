@@ -99,11 +99,11 @@ export async function requestGrant(
 }
 
 /**
- * The `filecoin login` command that imports a Grant the user copied, with a
- * placeholder the agent replaces with the Grant text.
+ * The `filecoin login` command that imports a Grant from `FILECOIN_GRANT`
+ * without putting the Grant text in the command line.
  */
 export function grantCommand(network: Network): string {
-  return `filecoin login --network ${network} --grant <fgr1_…>`
+  return `filecoin login --network ${network}`
 }
 
 /**
@@ -172,7 +172,7 @@ export function grantSteps(network: Network, url: string): Next[] {
       by: 'agent',
       command: grantCommand(network),
       description:
-        'Import the Grant the user copied; this also confirms the approval',
+        'Set FILECOIN_GRANT in the environment to the Grant the user copied, then run this command; this also confirms the approval',
     },
   ]
 }
@@ -255,7 +255,8 @@ export function grantRefused(
               {
                 by: 'agent',
                 command: grantCommand(network),
-                description: 'Import the Grant the user copied',
+                description:
+                  'Set FILECOIN_GRANT in the environment to the Grant the user copied, then run this command',
               },
             ]
           : scopes
@@ -635,7 +636,7 @@ async function openEnvGrant(
       chainId: app.chain.id,
       groupKeyId,
     })
-    // Refused here too, so `resolveGrants` and `status` agree with --grant.
+    // Refused here too, so `resolveGrants` and `status` agree with `login`.
     if (isoDate(info.expires) === undefined) return { error: badExpires() }
     return { info }
   } catch (error) {

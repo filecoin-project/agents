@@ -2,7 +2,7 @@ import { defineCommand } from 'clipact'
 import * as z from 'zod'
 import { DEFAULT_KEY_NAME, SCOPE_IDS } from '../auth/scope-ids.ts'
 import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
-import { account, accountEnv } from './shared.ts'
+import { account, accountEnv, encryptionAccountEnv } from './shared.ts'
 
 /**
  * `filecoin login`: authorize a session key in the Filecoin Pay console. A human
@@ -13,9 +13,8 @@ import { account, accountEnv } from './shared.ts'
  *
  * `--encrypt` (or `--group`) also asks the console for a group key Grant,
  * which `put --encrypt` needs. The owner copies the Grant the console shows
- * (`fgr1_…`): a human pastes it at a prompt, and an agent passes it back with
- * `filecoin login --grant`. An approved key asks for a Grant without
- * `--fresh`.
+ * (`fgr1_…`): a human pastes it at a prompt, and an agent passes it back in
+ * `FILECOIN_GRANT`. An approved key asks for a Grant without `--fresh`.
  *
  * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
  */
@@ -30,7 +29,7 @@ export const login = defineCommand({
     'filecoin login --network mainnet --fresh',
     'filecoin login --encrypt',
     'filecoin login --group photos/2026',
-    'filecoin login --grant fgr1_…',
+    'FILECOIN_GRANT=fgr1_… filecoin login',
   ],
   input: z.strictObject({
     network: account.network,
@@ -102,11 +101,15 @@ export const login = defineCommand({
       .min(1)
       .optional()
       .describe(
-        'Import the Grant (fgr1_…) the console showed, and confirm the saved key'
+        'Import the Grant (fgr1_…) the console showed and confirm the saved key; read only from FILECOIN_GRANT'
       ),
   }),
-  env: { network: accountEnv.network, sessionKey: accountEnv.sessionKey },
-  secrets: ['sessionKey'],
+  env: {
+    network: accountEnv.network,
+    sessionKey: accountEnv.sessionKey,
+    ...encryptionAccountEnv,
+  },
+  secrets: ['sessionKey', 'grant'],
   output: z.object({
     network: z.string(),
     address: z.string().describe('Session key address'),

@@ -325,7 +325,8 @@ type FinishWithGrantOptions = {
   /**
    * The prompt's console link and the Grant node it asked for. A pasted
    * Grant answers that request, so a Grant that doesn't is saved, and the
-   * login stays `login_pending` with this link. `--grant` imports any group.
+   * login stays `login_pending` with this link. `FILECOIN_GRANT` imports any
+   * group.
    */
   prompt?: { url: string; asked: string } | undefined
 }
@@ -423,9 +424,9 @@ type AwaitGrantOptions = {
 /**
  * Get the Grant an approved session asked for: a human pastes it at a
  * prompt; anyone else gets the console link as `login_pending`, whose steps
- * end with `filecoin login --grant`. A prompt closed without an answer, as
- * by Ctrl+D or the end of stdin, also gives `login_pending`, so the user can
- * finish with `--grant` later.
+ * end with `filecoin login` reading `FILECOIN_GRANT`. A prompt closed without
+ * an answer, as by Ctrl+D or the end of stdin, also gives `login_pending`, so
+ * the user can finish with `FILECOIN_GRANT` later.
  */
 async function awaitGrant(options: AwaitGrantOptions): Promise<LoginResult> {
   const { app, session, url } = options
@@ -489,9 +490,9 @@ async function askForGrant(
 }
 
 /**
- * `filecoin login --grant`: check a Grant against the saved key, confirm the
- * key's approval as `--check` does, waiting only for a human, and import the
- * Grant.
+ * `FILECOIN_GRANT` on `filecoin login`: check a Grant against the saved key,
+ * confirm the key's approval as `--check` does, waiting only for a human, and
+ * import the Grant.
  */
 async function importGrant(
   flow: Flow,
@@ -524,7 +525,7 @@ async function importGrant(
     : await checkAuthorization(check)
   if (state.status === 'pending') {
     // A link without Grant parameters issues no Grant: once the owner
-    // approves, the same --grant finishes the login.
+    // approves, running login with the same FILECOIN_GRANT finishes it.
     throw loginPending(
       app.network,
       authorizeUrl(app, saved),
@@ -616,9 +617,9 @@ async function reuseApproved(
 }
 
 /**
- * Error returned by `--grant` when no session key is saved: a Grant
- * opens only with the key it was made for, so the agent starts a login that
- * asks for one.
+ * Error returned when `FILECOIN_GRANT` is set and no session key is saved: a
+ * Grant opens only with the key it was made for, so the agent starts a login
+ * that asks for one.
  */
 function noKeyForGrant(network: Network): CliError {
   return new CliError({
@@ -957,9 +958,9 @@ export default defineHandler(login, async (ctx) => {
 })
 
 /**
- * Refuse flags that `--check` or `--grant` can't honor: `--check` confirms
- * the saved key as it is, and `--grant` imports a Grant as the console issued
- * it for the saved key.
+ * Refuse flags that `--check` or `FILECOIN_GRANT` can't honor: `--check`
+ * confirms the saved key as it is, and `FILECOIN_GRANT` imports a Grant as the
+ * console issued it for the saved key.
  */
 function refuseConflictingFlags(input: {
   check: boolean
@@ -975,7 +976,7 @@ function refuseConflictingFlags(input: {
   const given = (field: (typeof flags)[number] | 'grant') =>
     input[field] !== undefined && input[field] !== false
   if (input.check) {
-    for (const field of [...flags, 'grant'] as const) {
+    for (const field of flags) {
       if (given(field)) {
         throw invalidInput(
           `--check confirms the saved key as it is; drop --${field}.`,
@@ -983,12 +984,18 @@ function refuseConflictingFlags(input: {
         )
       }
     }
+    if (given('grant')) {
+      throw invalidInput(
+        '--check confirms the saved key as it is; unset FILECOIN_GRANT.',
+        'grant'
+      )
+    }
   }
   if (input.grant !== undefined) {
     for (const field of flags) {
       if (given(field)) {
         throw invalidInput(
-          `--grant imports the Grant as the console issued it for the saved key; drop --${field}.`,
+          `FILECOIN_GRANT imports the Grant as the console issued it for the saved key; drop --${field}.`,
           field
         )
       }

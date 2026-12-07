@@ -1,7 +1,7 @@
 /**
- * Runs `filecoin login --encrypt`, `--group`, and `--grant` in process against
- * the fake session-key registry, with Grants issued as the Filecoin Pay
- * console issues them. Also covers the Grants of `FILECOIN_GRANT`.
+ * Runs `filecoin login --encrypt`, `--group`, and `FILECOIN_GRANT` in process
+ * against the fake session-key registry, with Grants issued as the Filecoin Pay
+ * console issues them. Also covers runtime `FILECOIN_GRANT` overrides.
  */
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
@@ -97,20 +97,30 @@ type Result = {
     }
   }
   error?: { code: string; message: string; details?: Record<string, unknown> }
-  next?: { by: string; command?: string }[]
+  next?: { by: string; command?: string; description?: string }[]
 }
 
-/** Runs `filecoin login` with `args` and returns the asserted JSON result. */
-async function login(args: string[] = []): Promise<Result> {
-  const result = await invoke(cli, ['login', ...args], { env })
+/** Runs `filecoin login` with `args` and optional extra environment variables. */
+async function login(
+  args: string[] = [],
+  extraEnv: Record<string, string> = {}
+): Promise<Result> {
+  const result = await invoke(cli, ['login', ...args], {
+    env: { ...env, ...extraEnv },
+  })
   return assertContract(result) as Result
+}
+
+/** Runs `filecoin login` with `FILECOIN_GRANT` set to `grant`. */
+function loginGrant(grant: string, args: string[] = []): Promise<Result> {
+  return login(args, { FILECOIN_GRANT: grant })
 }
 
 /** The steps of a result, as `[by, command]` pairs. */
 const steps = (result: Result) =>
   result.next?.map((step) => [step.by, step.command])
 
-const IMPORT = 'filecoin login --network calibration --grant <fgr1_…>'
+const IMPORT = 'filecoin login --network calibration'
 
 /** Start a login that asks for a Grant, approve it, and return its key. */
 async function approvedAsking(args = ['--encrypt']): Promise<StoredSession> {
@@ -146,6 +156,7 @@ describe('login --encrypt', () => {
       ['user', undefined],
       ['agent', IMPORT],
     ])
+    assert.match(result.next?.[1]?.description ?? '', /FILECOIN_GRANT/)
     assert.equal(key.grantRequest?.node, 'groupKey')
   })
 
@@ -169,11 +180,14 @@ describe('login --encrypt', () => {
     assert.match(result.error?.message ?? '', /addPieces/)
   })
 
-  test('refuses --check with --encrypt, --group, or --grant', async () => {
-    for (const args of [['--encrypt'], ['--group', 'a'], ['--grant', 'x']]) {
+  test('refuses --check with --encrypt, --group, or FILECOIN_GRANT', async () => {
+    for (const args of [['--encrypt'], ['--group', 'a']]) {
       const result = await login(['--check', ...args])
       assert.equal(result.error?.code, 'invalid_input', args.join(' '))
     }
+    const withGrant = await loginGrant('x', ['--check'])
+    assert.equal(withGrant.error?.code, 'invalid_input')
+    assert.match(withGrant.error?.message ?? '', /FILECOIN_GRANT/)
   })
 
   test('a bare login while pending keeps asking for the Grant', async () => {
@@ -241,11 +255,11 @@ describe('login --encrypt', () => {
   })
 })
 
-describe('login --grant', () => {
+describe('login with FILECOIN_GRANT', () => {
   test('imports the Grant, confirms the key, and saves no key it opens', async () => {
     const key = await approvedAsking()
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error, undefined, String(result.error?.message))
     assert.equal(result.data?.address, key.address)
     assert.equal(result.data?.rootAddress, OWNER)
@@ -270,27 +284,25 @@ describe('login --grant', () => {
     await login(['--encrypt'])
     const key = saved()
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.code, 'login_pending')
     assert.deepEqual(steps(result), [
       ['user', undefined],
       ['agent', IMPORT],
     ])
+    assert.match(result.next?.[1]?.description ?? '', /FILECOIN_GRANT/)
     assert.equal(saved().grants, undefined)
   })
 
   test('adds a second group Grant to the same key', async () => {
     const key = await approvedAsking(['--group', 'a'])
     const sessionKey = key.privateKey as Hex
-    await login(['--grant', await makeGrant({ sessionKey, group: 'a' })])
+    await loginGrant(await makeGrant({ sessionKey, group: 'a' }))
 
     const more = await login(['--group', 'b'])
     assert.equal(more.error?.code, 'login_pending')
     assert.equal(saved().grantRequest?.node, 'group:b')
-    const result = await login([
-      '--grant',
-      await makeGrant({ sessionKey, group: 'b' }),
-    ])
+    const result = await loginGrant(await makeGrant({ sessionKey, group: 'b' }))
     assert.deepEqual(
       result.data?.encryption?.grants.map((g) => g.group),
       ['a', 'b']
@@ -299,16 +311,16 @@ describe('login --grant', () => {
     assert.equal(saved().grantRequest, undefined)
 
     // A new Grant of a group replaces the saved one.
-    await login(['--grant', await makeGrant({ sessionKey, group: 'a' })])
+    await loginGrant(await makeGrant({ sessionKey, group: 'a' }))
     assert.deepEqual(
       saved().grants?.map((g) => g.node),
       ['group:b', 'group:a']
     )
   })
 
-  /** Assert that `--grant` refuses `grant` as `reason`. */
+  /** Assert that `FILECOIN_GRANT` refuses `grant` as `reason`. */
   async function refuses(grant: string, reason: string): Promise<Result> {
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(
       result.error?.code,
       'grant_refused',
@@ -350,13 +362,14 @@ describe('login --grant', () => {
       ['user', undefined],
       ['agent', IMPORT],
     ])
+    assert.match(cut.next?.[1]?.description ?? '', /FILECOIN_GRANT/)
     await refuses('fak1_c2VjcmV0', 'access-key-pasted')
   })
 
   test('refuses a Grant of another group key than the saved ones', async () => {
     const key = await approvedAsking()
     const sessionKey = key.privateKey as Hex
-    await login(['--grant', await makeGrant({ sessionKey })])
+    await loginGrant(await makeGrant({ sessionKey }))
     await refuses(
       await makeGrant({ sessionKey, groupKey: OTHER_GROUP_KEY, group: 'x' }),
       'wrong-group-key'
@@ -365,15 +378,71 @@ describe('login --grant', () => {
 
   test('needs a saved key and takes no request flags', async () => {
     const grant = await makeGrant({ sessionKey: generatePrivateKey() })
-    const none = await login(['--grant', grant])
+    const none = await loginGrant(grant)
     assert.equal(none.error?.code, 'auth_required')
     assert.deepEqual(steps(none), [
       ['agent', 'filecoin login --network calibration --encrypt'],
     ])
-    for (const args of [['--fresh'], ['--encrypt'], ['--group', 'a']]) {
-      const result = await login(['--grant', grant, ...args])
+    for (const args of [
+      ['--fresh'],
+      ['--encrypt'],
+      ['--group', 'a'],
+      ['--scopes', 'addPieces'],
+      ['--name', 'laptop'],
+      ['--days', '7'],
+    ]) {
+      const result = await loginGrant(grant, args)
       assert.equal(result.error?.code, 'invalid_input', args.join(' '))
+      assert.match(result.error?.message ?? '', /FILECOIN_GRANT/)
     }
+  })
+
+  test('rejects --grant flag and --input grant, and redacts --debug', async () => {
+    const key = await approvedAsking()
+    const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
+
+    // --grant flag is rejected as a secret and never echoed.
+    const asFlag = await invoke(cli, ['login', '--grant', grant], { env })
+    const asFlagJson = assertContract(asFlag) as Result
+    assert.equal(asFlagJson.error?.code, 'invalid_input')
+    assert.match(asFlagJson.error?.message ?? '', /FILECOIN_GRANT/)
+    assert.ok(!JSON.stringify(asFlagJson).includes(grant))
+    assert.ok(!asFlag.stderr.includes(grant))
+
+    // --input cannot supply a secret either.
+    const asInput = await invoke(cli, ['login', '--input', '-'], {
+      env,
+      stdin: JSON.stringify({ grant }),
+    })
+    const asInputJson = assertContract(asInput) as Result
+    assert.equal(asInputJson.error?.code, 'invalid_input')
+    assert.ok(!JSON.stringify(asInputJson).includes(grant))
+    assert.ok(!asInput.stderr.includes(grant))
+
+    // Refused FILECOIN_GRANT with --debug never leaks the Grant text.
+    const badGrant = 'fgr1_BAD_SECRET_GRANT_999'
+    const badDebug = await invoke(cli, ['login', '--debug'], {
+      env: { ...env, FILECOIN_GRANT: badGrant },
+    })
+    const badDebugJson = assertContract(badDebug) as Result
+    assert.equal(badDebugJson.error?.code, 'grant_refused')
+    assert.match(badDebug.stderr, /grant = <redacted> \(env:FILECOIN_GRANT\)/)
+    assert.ok(!JSON.stringify(badDebugJson).includes(badGrant))
+    assert.ok(!badDebug.stderr.includes(badGrant))
+
+    // Successful FILECOIN_GRANT with --debug redacts the Grant on stderr.
+    const okDebug = await invoke(cli, ['login', '--debug'], {
+      env: { ...env, FILECOIN_GRANT: grant },
+    })
+    const okDebugJson = assertContract(okDebug) as Result
+    assert.equal(
+      okDebugJson.error,
+      undefined,
+      String(okDebugJson.error?.message)
+    )
+    assert.match(okDebug.stderr, /grant = <redacted> \(env:FILECOIN_GRANT\)/)
+    assert.ok(!JSON.stringify(okDebugJson).includes(grant))
+    assert.ok(!okDebug.stderr.includes(grant))
   })
 })
 
@@ -384,7 +453,7 @@ describe('review round 1', () => {
       sessionKey: key.privateKey as Hex,
       group: 'photos/2026',
     })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error, undefined, String(result.error?.message))
     assert.equal(saved().grantRequest, undefined)
     // A bare login asks the console for nothing more.
@@ -413,17 +482,17 @@ describe('review round 1', () => {
     assert.equal(result.error?.code, 'permission_denied')
 
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    const imported = await login(['--grant', grant])
+    const imported = await loginGrant(grant)
     assert.equal(imported.error?.code, 'permission_denied')
     assert.equal(saved().grants, undefined, 'the Grant is not saved')
   })
 
-  test('--grant on a key that holds no scope saves nothing', async () => {
+  test('FILECOIN_GRANT on a key that holds no scope saves nothing', async () => {
     await login(['--encrypt'])
     const key = saved()
     approve(key.address, ['terminateService'])
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.code, 'session_expired')
     assert.equal(saved().grants, undefined)
   })
@@ -446,7 +515,7 @@ describe('review round 1', () => {
       sessionKey: key.privateKey as Hex,
       ownerKey: STRANGER_KEY,
     })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.code, 'grant_refused')
     assert.deepEqual(steps(result), [
       [
@@ -466,7 +535,7 @@ describe('review round 1', () => {
       sessionKey: key.privateKey as Hex,
       expires: 9_000_000_000_000,
     })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.code, 'grant_refused')
     assert.equal(result.error?.details?.reason, 'bad-expires')
   })
@@ -606,7 +675,7 @@ describe('review round 2', () => {
   test('expired Grants of an old group key give way to a new one', async () => {
     const key = await approvedAsking()
     const sessionKey = key.privateKey as Hex
-    await login(['--grant', await makeGrant({ sessionKey, group: 'a' })])
+    await loginGrant(await makeGrant({ sessionKey, group: 'a' }))
     const session = saved()
     config().set('sessions.calibration', {
       ...session,
@@ -616,7 +685,7 @@ describe('review round 2', () => {
       })),
     })
     const next = await makeGrant({ sessionKey, groupKey: OTHER_GROUP_KEY })
-    const result = await login(['--grant', next])
+    const result = await loginGrant(next)
     assert.equal(result.error, undefined, String(result.error?.message))
     assert.equal(saved().groupKeyId, OTHER_GROUP_KEY)
     assert.deepEqual(
@@ -628,13 +697,13 @@ describe('review round 2', () => {
   test('a live Grant of another group key asks the user before --fresh', async () => {
     const key = await approvedAsking()
     const sessionKey = key.privateKey as Hex
-    await login(['--grant', await makeGrant({ sessionKey })])
+    await loginGrant(await makeGrant({ sessionKey }))
     const other = await makeGrant({
       sessionKey,
       groupKey: OTHER_GROUP_KEY,
       group: 'x',
     })
-    const result = await login(['--grant', other])
+    const result = await loginGrant(other)
     assert.equal(result.error?.details?.reason, 'wrong-group-key')
     assert.deepEqual(steps(result), [
       ['user', undefined],
@@ -664,9 +733,7 @@ describe('review round 2', () => {
     const grants = await Promise.all(
       groups.map((group) => makeGrant({ sessionKey, group }))
     )
-    const results = await Promise.all(
-      grants.map((grant) => login(['--grant', grant]))
-    )
+    const results = await Promise.all(grants.map((grant) => loginGrant(grant)))
     for (const result of results) {
       assert.equal(result.error, undefined, String(result.error?.message))
     }
@@ -689,25 +756,25 @@ describe('review round 2', () => {
     assert.match(result.error?.message ?? '', /group docs.*group photos/)
     assert.equal(saved().grants?.[0]?.node, 'group:docs')
     assert.equal(saved().grantRequest?.node, 'group:photos')
-    // --grant imports any group.
+    // FILECOIN_GRANT imports any group.
     const other = await makeGrant({
       sessionKey: key.privateKey as Hex,
       group: 'music',
     })
-    assert.equal((await login(['--grant', other])).error, undefined)
+    assert.equal((await loginGrant(other)).error, undefined)
   })
 
   test('a refused renewal keeps the group of the Grant it renews', async () => {
     const key = await approvedAsking(['--group', 'photos'])
     const sessionKey = key.privateKey as Hex
-    await login(['--grant', await makeGrant({ sessionKey, group: 'photos' })])
+    await loginGrant(await makeGrant({ sessionKey, group: 'photos' }))
     assert.equal(saved().grantRequest, undefined)
     const expired = await makeGrant({
       sessionKey,
       group: 'photos',
       expires: NOW - 60,
     })
-    const result = await login(['--grant', expired])
+    const result = await loginGrant(expired)
     assert.equal(result.error?.details?.reason, 'expired')
     assert.deepEqual(steps(result), [
       ['agent', 'filecoin login --network calibration --group photos'],
@@ -816,7 +883,7 @@ describe('review round 3', () => {
     let imported: Result | undefined
     // The import runs while --check waits for its scope read.
     hooks.beforeCall = async () => {
-      imported = await login(['--grant', grant])
+      imported = await loginGrant(grant)
     }
     const checked = await login(['--check'])
     assert.equal(checked.error, undefined, String(checked.error?.message))
@@ -871,12 +938,12 @@ describe('review round 3', () => {
     )
   })
 
-  test('--grant on a pending key that holds no scope steps to --fresh', async () => {
+  test('FILECOIN_GRANT on a pending key that holds no scope steps to --fresh', async () => {
     await login(['--encrypt'])
     const key = saved()
     approve(key.address, ['terminateService'])
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.code, 'session_expired')
     assert.equal(
       steps(result)?.at(-1)?.[1],
@@ -884,11 +951,11 @@ describe('review round 3', () => {
     )
   })
 
-  test('--grant on a pending key that asked for no Grant runs again after approval', async () => {
+  test('FILECOIN_GRANT on a pending key that asked for no Grant runs again after approval', async () => {
     await login()
     const key = saved()
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.code, 'login_pending')
     assert.doesNotMatch(result.error?.message ?? '', /Grant/)
     const url = new URL(String(result.error?.details?.url))
@@ -897,8 +964,9 @@ describe('review round 3', () => {
       ['user', undefined],
       ['agent', IMPORT],
     ])
+    assert.match(result.next?.[1]?.description ?? '', /FILECOIN_GRANT/)
     approve(key.address, DEFAULT_SCOPES)
-    assert.equal((await login(['--grant', grant])).error, undefined)
+    assert.equal((await loginGrant(grant)).error, undefined)
   })
 })
 
@@ -927,7 +995,7 @@ describe('review round 4', () => {
     approve(key.address, DEFAULT_SCOPES)
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
     hooks.beforeCall = async () => {
-      await login(['--grant', grant])
+      await loginGrant(grant)
     }
     prompts.grant = () => Promise.reject(new Error('no prompt expected'))
     const done = await invoke(cli, ['login', '--no-open', '--json'], {
@@ -970,7 +1038,7 @@ describe('review round 4', () => {
       group: 'photos',
     })
     hooks.beforeCall = async () => {
-      await login(['--grant', grant])
+      await loginGrant(grant)
     }
     const result = await login(['--group', 'photos'])
     assert.equal(result.error, undefined, String(result.error?.message))
@@ -987,7 +1055,7 @@ describe('review round 4', () => {
       sessionKey: key.privateKey as Hex,
       chainId: MAINNET,
     })
-    const result = await login(['--grant', grant])
+    const result = await loginGrant(grant)
     assert.equal(result.error?.details?.reason, 'wrong-network')
     assert.deepEqual(steps(result), [
       ['user', undefined],
@@ -1118,7 +1186,7 @@ describe('Grants of a session', () => {
   test('a saved session reports its saved Grants', async () => {
     const key = await approvedAsking()
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    await login(['--grant', grant])
+    await loginGrant(grant)
     const app = createApp({
       config: config(),
       dir: await tempDir(),

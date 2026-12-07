@@ -82,9 +82,9 @@ export type LoginPendingOptions = {
   /** A message in place of the default one, for a Grant login. */
   message?: string | undefined
   /**
-   * `--grant` brought a Grant for a key that waits for approval without
-   * asking for one: the link issues no Grant, so the agent runs the same
-   * `--grant` again once the user approves.
+   * `FILECOIN_GRANT` brought a Grant for a key that waits for approval without
+   * asking for one: the link issues no Grant, so the agent runs `filecoin login`
+   * with `FILECOIN_GRANT` again once the user approves.
    */
   regrant?: boolean | undefined
 }
@@ -92,8 +92,8 @@ export type LoginPendingOptions = {
 /**
  * Error returned while the wallet owner has not approved the session key, or
  * has not yet issued the group key Grant a login asked for. When the login
- * asked for a Grant, the agent imports it with `filecoin login --grant`,
- * which also confirms the approval.
+ * asked for a Grant, the agent imports it by running `filecoin login` with
+ * `FILECOIN_GRANT`, which also confirms the approval.
  */
 export function loginPending(
   network: Network,
@@ -127,7 +127,7 @@ export function loginPending(
             by: 'agent',
             command: grantCommand(network),
             description:
-              'Import the same Grant again after the user approves; this also confirms the approval',
+              'Set FILECOIN_GRANT in the environment to the same Grant after the user approves, then run this command; this also confirms the approval',
           }
         : {
             by: 'agent',

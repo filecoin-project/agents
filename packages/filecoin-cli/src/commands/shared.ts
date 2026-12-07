@@ -45,7 +45,7 @@ export const encryptionAccount = {
     .string()
     .optional()
     .describe(
-      'Group key Grants (fgr1_…, comma-separated) for the session key, instead of the ones saved by filecoin login --grant'
+      'Group key Grants (fgr1_…, comma-separated) for the session key, instead of the ones saved by filecoin login'
     ),
 }
 

@@ -8,9 +8,8 @@ export const NetworkSchema = z.enum(NETWORKS)
 export type { Network } from './network.ts'
 
 /**
- * A group key Grant (`fgr1_…`) that `filecoin login --grant` checked and
- * saved. `text` opens only with the session key it was made for; the key it
- * opens is never saved. `node` and `expiresAt` repeat what the Grant says, so
+ * A group key Grant (`fgr1_…`) that `filecoin login` checked and saved. `text`
+ * opens only with the session key it was made for; the key it opens is never saved. `node` and `expiresAt` repeat what the Grant says, so
  * `filecoin login` can tell which nodes the session holds, and until when,
  * without opening every Grant. `filecoin status` opens them to check them.
  *
