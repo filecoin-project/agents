@@ -15,6 +15,7 @@ export const ErrorCodes = {
   sessionConflict: 'session_conflict',
   grantRefused: 'grant_refused',
   grantRequired: 'grant_required',
+  decryptFailed: 'decrypt_failed',
   insufficientFunds: 'insufficient_funds',
   notFound: 'not_found',
   outputExists: 'output_exists',
@@ -99,7 +100,7 @@ export const errors = {
   },
   [ErrorCodes.grantRequired]: {
     description:
-      'put --encrypt found no Grant that writes to the group: the session holds none, they expired, none covers --group, or they cover several groups and --group is missing.',
+      'put --encrypt found no Grant that writes to the group, or get none that opens the encrypted upload: the session holds none, they expired, none covers the group, or they cover several groups and --group is missing.',
     details: z.strictObject({
       reason: z
         .enum(['no-grant', 'expired', 'no-grant-for-group', 'ambiguous-group'])
@@ -108,6 +109,17 @@ export const errors = {
         .array(z.string())
         .optional()
         .describe('Groups the held Grants cover, for ambiguous-group'),
+    }),
+  },
+  [ErrorCodes.decryptFailed]: {
+    description:
+      'get could not decrypt an encrypted upload: it belongs to another owner or group key, the key is wrong, or the envelope or its content is damaged. Nothing was written.',
+    details: z.strictObject({
+      reason: z
+        .string()
+        .describe(
+          'The encryption package code, such as not-owner, wrong-key-or-modified, truncated, format-1, not-encrypted, malformed-envelope, block-mismatch, or decrypt-failed'
+        ),
     }),
   },
   [ErrorCodes.insufficientFunds]: {
