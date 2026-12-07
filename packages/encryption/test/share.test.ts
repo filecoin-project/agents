@@ -27,13 +27,18 @@ import { decodeGrantText } from '../src/grant.ts'
 import {
   accessKeyText,
   createShare,
+  FILECOIN_VIEWER_URL,
   formatShareLink,
+  isSafeViewerUrl,
+  looksLikeShareLink,
+  normalizeViewerUrl,
   parseAccessKey,
   parseShareLink,
   shareKey,
   shareKeyResolver,
   shareOwner,
 } from '../src/share.ts'
+import { isLoopbackHost } from '../src/utils.ts'
 import {
   CALIBRATION_CHAIN_ID,
   FAR_FUTURE,
@@ -222,7 +227,7 @@ describe('createShare', () => {
       labels: labelsFor('team/x'),
       mode: 'open',
     })
-    assert.ok(share.link.startsWith('https://viewer.filecoin.cloud/#v1/'))
+    assert.ok(share.link.startsWith(`${FILECOIN_VIEWER_URL}#v1/`))
   })
 
   test('the owner shares an upload with no foc/own, as filecoin-pin does', async () => {
@@ -936,5 +941,70 @@ describe('Delivery shares', () => {
 describe('Access keys', () => {
   test('an Access key with nothing after its prefix is incomplete', () => {
     assert.throws(() => parseAccessKey('fak1_'), { code: 'incomplete' })
+  })
+})
+
+describe('viewer URL safety and share link detection', () => {
+  test('normalizeViewerUrl and isSafeViewerUrl accept https and loopback http, strip fragments, and encode spaces', () => {
+    assert.equal(
+      normalizeViewerUrl('https://viewer.test/my app#old'),
+      'https://viewer.test/my%20app'
+    )
+    assert.equal(
+      normalizeViewerUrl('http://localhost:3000/view'),
+      'http://localhost:3000/view'
+    )
+    assert.equal(
+      normalizeViewerUrl(`http://${ROOT}.localhost:4173/_fp/share`),
+      `http://${ROOT}.localhost:4173/_fp/share`
+    )
+    assert.equal(
+      normalizeViewerUrl('http://127.0.0.1:8080/'),
+      'http://127.0.0.1:8080/'
+    )
+    assert.equal(normalizeViewerUrl('http://[::1]:8080/'), 'http://[::1]:8080/')
+    assert.equal(FILECOIN_VIEWER_URL, 'https://filecoin.page/')
+    assert.equal(isSafeViewerUrl(FILECOIN_VIEWER_URL), true)
+    assert.equal(isSafeViewerUrl('http://localhost:3000/'), true)
+    assert.equal(
+      isSafeViewerUrl(`http://${ROOT}.localhost:4173/_fp/share`),
+      true
+    )
+    assert.equal(isSafeViewerUrl('http://.localhost:4173/'), false)
+    assert.equal(isSafeViewerUrl('http://localhost.example/'), false)
+    assert.equal(isSafeViewerUrl('http://viewer.example/'), false)
+    assert.equal(isLoopbackHost('localhost'), true)
+    assert.equal(isLoopbackHost(`${ROOT}.localhost`), true)
+    assert.equal(isLoopbackHost('example.com'), false)
+    assert.equal(isSafeViewerUrl('javascript:alert(1)'), false)
+    assert.equal(isSafeViewerUrl('not a url'), false)
+
+    for (const bad of [
+      'http://viewer.example/',
+      'javascript:alert(1)',
+      'not-a-url',
+    ]) {
+      assert.throws(
+        () => formatShareLink(bad, ROOT, new Uint8Array([0x83])),
+        (error: unknown) =>
+          error instanceof ShareLinkError && error.code === 'bad-viewer-url'
+      )
+    }
+    const spaced = formatShareLink(
+      'https://viewer.test/my app',
+      ROOT,
+      new Uint8Array([0x83])
+    )
+    assert.ok(spaced.startsWith(`https://viewer.test/my%20app#v1/${ROOT}&d=`))
+  })
+
+  test('looksLikeShareLink detects URLs, fragments, and pasted credentials without matching CIDs', () => {
+    assert.equal(looksLikeShareLink(`${VIEWER}#v1/${ROOT}&d=gw`), true)
+    assert.equal(looksLikeShareLink('https://viewer.test/v1/abc'), true)
+    assert.equal(looksLikeShareLink('fak1_abc'), true)
+    assert.equal(looksLikeShareLink('fgr1_abc'), true)
+    assert.equal(looksLikeShareLink(`v1/${ROOT}&d=gw`), true)
+    assert.equal(looksLikeShareLink(ROOT.toString()), false)
+    assert.equal(looksLikeShareLink('res_abc123'), false)
   })
 })
