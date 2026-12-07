@@ -7,6 +7,7 @@
  * @module
  */
 
+import { ENCRYPTED_FILE_NAME } from './internal/constants.ts'
 import { ShareLinkError } from './internal/error-classes.ts'
 import {
   ACCESS_KEY_PREFIX,
@@ -14,7 +15,12 @@ import {
   SHARE_FRAGMENT_PREFIX,
 } from './internal/prefixes.ts'
 
-export { ACCESS_KEY_PREFIX, GRANT_PREFIX, SHARE_FRAGMENT_PREFIX }
+export {
+  ACCESS_KEY_PREFIX,
+  ENCRYPTED_FILE_NAME,
+  GRANT_PREFIX,
+  SHARE_FRAGMENT_PREFIX,
+}
 
 /** The default share link viewer (`https://filecoin.page/`). */
 export const FILECOIN_VIEWER_URL = 'https://filecoin.page/'

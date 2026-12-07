@@ -16,8 +16,6 @@
 
 import {
   groupPath,
-  COMMITMENT_KEY as KEYSMITH_COMMITMENT_KEY,
-  KeysmithError,
   dataSetMetadata as keysmithDataSetMetadata,
   type TypedDataSigner,
 } from '@filoz/keysmith'
@@ -30,7 +28,14 @@ import {
   slice,
   toHex,
 } from 'viem'
-import { EncryptionError, GroupKeyChoiceError } from './errors.ts'
+import { COMMITMENT_KEY } from './internal/constants.ts'
+import {
+  EncryptionError,
+  GroupKeyChoiceError,
+} from './internal/error-classes.ts'
+
+export { format1Message } from './internal/format1.ts'
+export { COMMITMENT_KEY }
 
 /**
  * A wallet that can sign Keysmith's `GroupKey` message: the owner's own key,
@@ -46,10 +51,6 @@ export const GROUP_KEY_ID_KEY = 'foc/gkid'
  * encrypted, but format 2 can't write to it.
  */
 export const LEGACY_GROUP_KEY_ID_KEY = 'foc/ks'
-
-/** Data set metadata key of the commitment to the group key, `v2.` and 32 hex digits. */
-export const COMMITMENT_KEY: typeof KEYSMITH_COMMITMENT_KEY =
-  KEYSMITH_COMMITMENT_KEY
 
 /** Data set metadata key that marks a data set as encrypted and versions its rules. */
 export const ENCRYPTION_VERSION_KEY = 'foc/enc'
@@ -361,25 +362,4 @@ export function chooseGroupKey(
     )
   }
   return { groupKeyId }
-}
-
-/** The refusal of format 1 data, in this package's words, so a resolver's error text never reaches the user. */
-const FORMAT_1_MESSAGE =
-  'keysmith 0.1.0 (format 1) data is not supported: this upload, Grant, or link uses Keysmith 0.1.0 (filecoin-pin 2.3 or 2.4)'
-
-/**
- * A message for Keysmith's refusal of format 1 data (Keysmith 0.1.0,
- * filecoin-pin 2.3 and 2.4), if `error` or one of its causes is a
- * `KeysmithError` with code `format-1`. Callers show it as it is rather than
- * a generic "not ours" or "corrupted".
- *
- * @param error - Any thrown value.
- * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/keysmith#errors
- */
-export function format1Message(error: unknown): string | undefined {
-  for (let e = error; e instanceof Error; e = e.cause) {
-    if (e instanceof KeysmithError && e.code === 'format-1')
-      return FORMAT_1_MESSAGE
-  }
-  return undefined
 }

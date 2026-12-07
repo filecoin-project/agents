@@ -1,15 +1,32 @@
 /**
- * Byte and stream helpers shared by the modules. Runtime-neutral: Web Streams
- * and WebCrypto only.
+ * Zero-dependency byte, hex, base64url, time, scalar, and Web Stream helpers
+ * shared across modules. Runtime-neutral: Web Streams and WebCrypto only.
  *
  * @module
  */
 
-import { base64url } from 'multiformats/bases/base64'
-import { privateKeyToAccount } from 'viem/accounts'
-
 /** Unpadded base64url characters. */
 export const BASE64URL = /^[A-Za-z0-9_-]+$/
+
+/** RFC 4648 §5 base64url alphabet. */
+const B64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+/** Reverse lookup table from ASCII code point to 6-bit base64url value, or -1. */
+const B64_DECODE = /* @__PURE__ */ (() => {
+  const table = new Int8Array(128).fill(-1)
+  for (let i = 0; i < B64_ALPHABET.length; i++) {
+    table[B64_ALPHABET.charCodeAt(i)] = i
+  }
+  return table
+})()
+
+/** Order `n` of the secp256k1 curve (SEC 2 v2, §2.4.1). */
+const SECP256K1_ORDER =
+  0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n
+
+/** Exact pattern for a 32-byte `0x`-prefixed hex scalar. */
+const HEX_KEY = /^0x[0-9a-fA-F]{64}$/
 
 /**
  * Unpadded base64url of `bytes`, as Grants, share links, and Access keys
@@ -19,22 +36,113 @@ export const BASE64URL = /^[A-Za-z0-9_-]+$/
  * @see https://www.rfc-editor.org/rfc/rfc4648#section-5
  */
 export function toBase64url(bytes: Uint8Array): string {
-  return base64url.baseEncode(bytes)
+  const len = bytes.length
+  let out = ''
+  let i = 0
+  for (; i + 2 < len; i += 3) {
+    const a = bytes[i] as number
+    const b = bytes[i + 1] as number
+    const c = bytes[i + 2] as number
+    out +=
+      B64_ALPHABET[a >> 2] +
+      B64_ALPHABET[((a & 3) << 4) | (b >> 4)] +
+      B64_ALPHABET[((b & 15) << 2) | (c >> 6)] +
+      B64_ALPHABET[c & 63]
+  }
+  if (i < len) {
+    const a = bytes[i] as number
+    out += B64_ALPHABET[a >> 2]
+    if (i + 1 < len) {
+      const b = bytes[i + 1] as number
+      out +=
+        B64_ALPHABET[((a & 3) << 4) | (b >> 4)] + B64_ALPHABET[(b & 15) << 2]
+    } else {
+      out += B64_ALPHABET[(a & 3) << 4]
+    }
+  }
+  return out
 }
 
 /**
- * The bytes of unpadded base64url text, or undefined when the text holds any
- * other character or has a length no encoding gives (4k + 1).
+ * The bytes of canonical unpadded base64url text, or undefined when the text
+ * holds any other character, has a length no encoding gives (`4k + 1`), or
+ * carries non-zero unused trailing bits.
  *
  * @param text - Unpadded base64url.
+ * @see https://www.rfc-editor.org/rfc/rfc4648#section-5
  */
 export function fromBase64url(text: string): Uint8Array | undefined {
   if (!BASE64URL.test(text)) return undefined
-  try {
-    return base64url.baseDecode(text)
-  } catch {
-    return undefined
+  const rem = text.length & 3
+  if (rem === 1) return undefined
+  const groups = text.length >>> 2
+  const out = new Uint8Array(groups * 3 + (rem === 0 ? 0 : rem - 1))
+  let p = 0
+  let o = 0
+  for (let g = 0; g < groups; g++) {
+    const v0 = B64_DECODE[text.charCodeAt(p++)] as number
+    const v1 = B64_DECODE[text.charCodeAt(p++)] as number
+    const v2 = B64_DECODE[text.charCodeAt(p++)] as number
+    const v3 = B64_DECODE[text.charCodeAt(p++)] as number
+    out[o++] = (v0 << 2) | (v1 >> 4)
+    out[o++] = ((v1 & 15) << 4) | (v2 >> 2)
+    out[o++] = ((v2 & 3) << 6) | v3
   }
+  if (rem === 2) {
+    const v0 = B64_DECODE[text.charCodeAt(p++)] as number
+    const v1 = B64_DECODE[text.charCodeAt(p)] as number
+    if ((v1 & 0x0f) !== 0) return undefined
+    out[o] = (v0 << 2) | (v1 >> 4)
+  } else if (rem === 3) {
+    const v0 = B64_DECODE[text.charCodeAt(p++)] as number
+    const v1 = B64_DECODE[text.charCodeAt(p++)] as number
+    const v2 = B64_DECODE[text.charCodeAt(p)] as number
+    if ((v2 & 0x03) !== 0) return undefined
+    out[o++] = (v0 << 2) | (v1 >> 4)
+    out[o] = ((v1 & 15) << 4) | (v2 >> 2)
+  }
+  return out
+}
+
+/**
+ * Whether `key` is a valid secp256k1 private key: `0x` and 64 hex digits
+ * representing an integer in `[1, n - 1]`. Pure `BigInt` check with no crypto
+ * dependencies.
+ *
+ * @param key - The candidate private key string.
+ * @see https://www.secg.org/sec2-v2.pdf
+ */
+export function isValidPrivateKey(key: string): key is `0x${string}` {
+  if (!HEX_KEY.test(key)) return false
+  const scalar = BigInt(key)
+  return scalar >= 1n && scalar < SECP256K1_ORDER
+}
+
+/**
+ * Encode `bytes` as lowercase `0x`-prefixed hex.
+ *
+ * @param bytes - Bytes to encode.
+ */
+export function bytesToHex(bytes: Uint8Array): `0x${string}` {
+  let hex = '0x'
+  for (let i = 0; i < bytes.length; i++) {
+    hex += (bytes[i] as number).toString(16).padStart(2, '0')
+  }
+  return hex as `0x${string}`
+}
+
+/**
+ * Decode an even-length `0x`-prefixed hex string into bytes.
+ *
+ * @param hex - A validated `0x`-prefixed hex string of even length.
+ */
+export function hexToBytes(hex: `0x${string}`): Uint8Array {
+  const len = (hex.length - 2) >>> 1
+  const out = new Uint8Array(len)
+  for (let i = 0; i < len; i++) {
+    out[i] = Number.parseInt(hex.slice(2 + i * 2, 4 + i * 2), 16)
+  }
+  return out
 }
 
 /**
@@ -45,6 +153,19 @@ export function fromBase64url(text: string): Uint8Array | undefined {
  */
 export const sameAddress = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase()
+
+/**
+ * An expiry for a message: an ISO date, or Unix seconds past the last date a
+ * JavaScript `Date` holds.
+ *
+ * @param seconds - Unix seconds.
+ */
+export function expiryText(seconds: number): string {
+  const date = new Date(seconds * 1000)
+  return Number.isNaN(date.getTime())
+    ? `Unix second ${seconds}`
+    : date.toISOString()
+}
 
 /** A byte source this package reads: a Web stream, any async or sync iterable of chunks, or the bytes themselves. */
 export type ByteSource =
@@ -103,25 +224,6 @@ export function toStream(source: ByteSource): ReadableStream<Uint8Array> {
     },
     { highWaterMark: 0 }
   )
-}
-
-/**
- * The account of a secp256k1 private key written as `0x` and 64 hex digits,
- * or undefined for anything else, a zero key or one past the curve order
- * included. viem itself drops a key's first two characters unchecked, and
- * its errors repeat the key.
- *
- * @param key - The private key.
- */
-export function accountOf(
-  key: string
-): ReturnType<typeof privateKeyToAccount> | undefined {
-  if (!/^0x[0-9a-fA-F]{64}$/.test(key)) return undefined
-  try {
-    return privateKeyToAccount(key as `0x${string}`)
-  } catch {
-    return undefined
-  }
 }
 
 /**

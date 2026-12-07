@@ -36,8 +36,6 @@ import {
   type MetadataNode,
   RAW_CODEC,
 } from './car/layout.ts'
-import { CAR_CONTENT_TYPE, toDecryptError } from './envelope.ts'
-import { DecryptError, InnerCarError } from './errors.ts'
 import { equalBytes } from './internal/bytes.ts'
 import {
   checkHeaderLength,
@@ -46,6 +44,9 @@ import {
   verifyBlock,
   wrappedEntry,
 } from './internal/car-blocks.ts'
+import { CAR_CONTENT_TYPE } from './internal/constants.ts'
+import { toDecryptError } from './internal/decrypt-error.ts'
+import { DecryptError, InnerCarError } from './internal/error-classes.ts'
 
 /** The first prefix window. It doubles until the first raw leaf is in it. */
 const FIRST_WINDOW_BYTES = 256 * 1024

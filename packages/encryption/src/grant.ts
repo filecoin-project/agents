@@ -29,25 +29,23 @@ import {
   encodeDelivery,
   type GrantNode,
   grantDescriptor,
-  MAX_CHAIN_LENGTH,
   publicKeyOf,
   rootClaim,
   wrapTo,
 } from '@filoz/keysmith'
 import { type Address, type Hex, verifyMessage } from 'viem'
-import { EncryptionError, errorCode, GrantError } from './errors.ts'
+import { privateKeyToAccount } from 'viem/accounts'
+import { errorCode } from './errors.ts'
 import {
   checkAddress,
   checkGroup,
   isCommitment,
   type OwnerSigner,
 } from './group-key.ts'
-import { toBase64url } from './internal/bytes.ts'
-import {
-  checkChainId,
-  normalizeGrantText,
-  sessionAccount,
-} from './internal/grant-text.ts'
+import { isValidPrivateKey, toBase64url } from './internal/bytes.ts'
+import { MAX_GRANT_DEPTH } from './internal/constants.ts'
+import { EncryptionError, GrantError } from './internal/error-classes.ts'
+import { checkChainId, normalizeGrantText } from './internal/grant-text.ts'
 import { openGrantWithKey } from './internal/opened-grant.ts'
 import { GRANT_PREFIX } from './internal/prefixes.ts'
 
@@ -57,17 +55,10 @@ export {
   normalizeGrantText,
   precheckGrant,
 } from './internal/grant-text.ts'
-export { GRANT_PREFIX }
+export { GRANT_PREFIX, MAX_GRANT_DEPTH }
 
 /** The prefix a session key signs, with EIP-191, to bind its key-agreement public key to its address. */
 export const KEY_AGREEMENT_PREFIX = 'Keysmith key agreement key: '
-
-/**
- * The most onward links a Grant may allow (`maxdepth` in the console link):
- * Keysmith's chain limit less the root claim. This package defaults to 0,
- * because neither the CLI nor the package delegates onward.
- */
-export const MAX_GRANT_DEPTH: number = MAX_CHAIN_LENGTH - 1
 
 /** Separator between Grants in a stored list. Base64url never contains it. */
 const GRANT_SEPARATOR = ','
@@ -92,7 +83,13 @@ export const keyAgreementMessage = (pubkey: Hex): string =>
 export async function keyAgreementParams(
   sessionKey: Hex
 ): Promise<{ pubkey: Hex; pubkeysig: Hex }> {
-  const account = sessionAccount(sessionKey)
+  if (!isValidPrivateKey(sessionKey)) {
+    throw new GrantError(
+      'bad-session-key',
+      'The session key is not a secp256k1 private key: 0x and 64 hex digits, not zero'
+    )
+  }
+  const account = privateKeyToAccount(sessionKey)
   const pubkey = publicKeyOf(sessionKey).toLowerCase() as Hex
   const pubkeysig = await account.signMessage({
     message: keyAgreementMessage(pubkey),

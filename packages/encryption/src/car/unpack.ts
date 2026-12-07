@@ -20,7 +20,6 @@
  */
 
 import { CID } from 'multiformats/cid'
-import { InnerCarError } from '../errors.ts'
 import { type ByteSource, iterate } from '../internal/bytes.ts'
 import {
   checkHeaderLength,
@@ -29,6 +28,7 @@ import {
   verifyBlock,
   wrappedEntry,
 } from '../internal/car-blocks.ts'
+import { InnerCarError } from '../internal/error-classes.ts'
 import {
   type CarLayout,
   DAG_PB_CODEC,

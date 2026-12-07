@@ -27,11 +27,18 @@ import {
   type ImportOptions,
   importUnixfs,
   type WritableBlockstore,
-} from '@filecoin-project/unixfs'
-import * as fee from 'filecoin-encryption-envelope'
+} from '@filecoin-project/unixfs/importer'
 import { CID } from 'multiformats/cid'
-import { errorCode, InnerCarError, InputError } from '../errors.ts'
+import { errorCode } from '../errors.ts'
 import { equalBytes, sha256 } from '../internal/bytes.ts'
+import {
+  CHUNK_SIZE,
+  ENVELOPE_PROBE_BYTES,
+  FEE_MAX_CHUNK_COUNT,
+  FEE_MAX_ENCODED_OBJECT_SIZE,
+  FEE_TAG_SIZE,
+} from '../internal/constants.ts'
+import { InnerCarError, InputError } from '../internal/error-classes.ts'
 import {
   type CarLayout,
   DAG_PB_CODEC,
@@ -276,23 +283,13 @@ const changedError = (position: number): InputError =>
  * @see https://github.com/filecoin-project/FIPs/blob/master/FRCs/frc-0120.md
  */
 export function feeFits(carBytes: number): boolean {
-  let ciphertext: number
-  try {
-    ciphertext = fee.ciphertextLengthForPlaintext(
-      carBytes,
-      fee.constants.DEFAULT_CHUNK_SIZE
-    )
-  } catch (error) {
-    if (
-      error instanceof fee.errors.InvalidPlaintextLengthError ||
-      error instanceof fee.errors.ChunkCountExceededError
-    )
-      return false
-    throw error
-  }
+  if (!Number.isSafeInteger(carBytes) || carBytes < 0) return false
+  const chunks = carBytes === 0 ? 1 : Math.ceil(carBytes / CHUNK_SIZE)
+  if (chunks > FEE_MAX_CHUNK_COUNT) return false
+  const ciphertext = carBytes + chunks * FEE_TAG_SIZE
   return (
-    ciphertext + fee.constants.MAX_ENVELOPE_SIZE <=
-    fee.constants.MAX_ENCODED_OBJECT_SIZE
+    Number.isSafeInteger(ciphertext) &&
+    ciphertext + ENVELOPE_PROBE_BYTES <= FEE_MAX_ENCODED_OBJECT_SIZE
   )
 }
 
@@ -488,7 +485,7 @@ export async function planInnerCar(
   if (!feeFits(lay.total)) {
     throw new InputError(
       'too-large',
-      `The packed input is ${lay.total} bytes, more than FEE encodes in one upload: ${fee.constants.MAX_ENCODED_OBJECT_SIZE} bytes, its header and chunk tags included`
+      `The packed input is ${lay.total} bytes, more than FEE encodes in one upload: ${FEE_MAX_ENCODED_OBJECT_SIZE} bytes, its header and chunk tags included`
     )
   }
   const last = lay.metadata.at(-1)

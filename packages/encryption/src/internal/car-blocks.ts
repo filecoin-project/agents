@@ -6,20 +6,18 @@
  * @module
  */
 
-import {
-  CarError,
-  decodeCarHeaderBody,
-  readCarVarint,
-} from '@filecoin-project/car'
+import { CarError } from '@filecoin-project/car/errors'
+import { decodeCarHeaderBody } from '@filecoin-project/car/header'
+import { readCarVarint } from '@filecoin-project/car/section'
 import {
   SHA256_CODE,
-  UnixFSError,
   verifyBlock as verifyUnixfsBlock,
-} from '@filecoin-project/unixfs'
+} from '@filecoin-project/unixfs/cid'
+import { UnixFSError } from '@filecoin-project/unixfs/errors'
 import { CID } from 'multiformats/cid'
 import { type CarLayout, carHeader } from '../car/layout.ts'
-import { InnerCarError } from '../errors.ts'
 import { equalBytes } from './bytes.ts'
+import { InnerCarError } from './error-classes.ts'
 
 /**
  * The most bytes a CAR header may take, its varint included. The profile's

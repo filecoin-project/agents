@@ -26,18 +26,20 @@
  * @module
  */
 
-import { carSectionLength, encodeCarHeader } from '@filecoin-project/car'
+import { encodeCarHeader } from '@filecoin-project/car/header'
+import { carSectionLength } from '@filecoin-project/car/section'
+import { decodeDagPb, type PBLink } from '@filecoin-project/unixfs/dag-pb'
 import {
   computedFileSize,
-  decodeDagPb,
   decodeUnixfs,
-  encodeVarint as encodeUnixfsVarint,
-  type PBLink,
   type UnixFSData,
+} from '@filecoin-project/unixfs/unixfs'
+import {
+  encodeVarint as encodeUnixfsVarint,
   varintLength,
-} from '@filecoin-project/unixfs'
+} from '@filecoin-project/unixfs/varint'
 import { CID } from 'multiformats/cid'
-import { InnerCarError } from '../errors.ts'
+import { InnerCarError } from '../internal/error-classes.ts'
 
 /** Multicodec of a raw leaf. */
 export const RAW_CODEC = 0x55
