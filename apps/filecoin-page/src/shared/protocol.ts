@@ -5,6 +5,7 @@
  * @module
  */
 
+import { ENCRYPTED_FILE_NAME } from '@filecoin-project/encryption/utils'
 import type { RetrievalCode } from '../ipfs/errors.ts'
 import type { Stat, TreeEntry } from '../ipfs/gateway.ts'
 import type { PieceStatus } from '../piece/piece.ts'
@@ -92,12 +93,8 @@ export type TreeLine =
  */
 export const SHARE_PATH = '/_fp/share'
 
-/**
- * The name an upload made as a folder gives its envelope. It is
- * `ENCRYPTED_FILE_NAME` of `@filecoin-project/encryption`, repeated here so
- * that the shell and the service worker do not load that package.
- */
-export const ENVELOPE_NAME = 'encrypted.fee'
+/** The name an upload made as a folder gives its envelope. */
+export const ENVELOPE_NAME = ENCRYPTED_FILE_NAME
 
 /** Page to service worker: gateways found before the worker started. */
 export interface ProvidersMessage {

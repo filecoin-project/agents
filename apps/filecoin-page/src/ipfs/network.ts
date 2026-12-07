@@ -17,7 +17,11 @@
  * @module
  */
 
-import { type Block, type Cid, DAG_PB_CODEC } from '@filecoin-project/unixfs'
+import {
+  type Block,
+  type Cid,
+  DAG_PB_CODEC,
+} from '@filecoin-project/unixfs/cid'
 import { base32 } from 'multiformats/bases/base32'
 import { MAX_SECTION_BYTES, readCar } from './car.ts'
 import { RetrievalError } from './errors.ts'

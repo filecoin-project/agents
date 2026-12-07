@@ -8,8 +8,9 @@
  * @module
  */
 
+import type { Cid } from '@filecoin-project/unixfs/cid'
+import { UnixFSError } from '@filecoin-project/unixfs/errors'
 import {
-  type Cid,
   decodeUnixfsNode,
   type ListDirectoryBudget,
   listDirectory,
@@ -18,10 +19,9 @@ import {
   resolveUnixfs,
   type UnixFSDirectoryEntry,
   type UnixFSDirectoryNode,
-  UnixFSError,
   type UnixFSFileNode,
   type UnixFSNode,
-} from '@filecoin-project/unixfs'
+} from '@filecoin-project/unixfs/exporter'
 import { RetrievalError } from './errors.ts'
 import { READ_AHEAD, type Retrieval } from './network.ts'
 

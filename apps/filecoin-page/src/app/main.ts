@@ -268,7 +268,10 @@ async function openContent(site: Site): Promise<void> {
   // Every outcome but a stored web page's first visit draws a screen, so the
   // screens load while the providers answer. That one visit fetches them unused.
   // The browser's HTTP cache keeps them for the next visit.
-  if (shareLink != null) import('./encrypted.tsx').catch(() => undefined)
+  if (shareLink != null) {
+    import('./encrypted.tsx').catch(() => undefined)
+    import('./share-archive.ts').catch(() => undefined)
+  }
   import('./explorer.tsx').catch(() => undefined)
   listenForReads()
   const message = await early

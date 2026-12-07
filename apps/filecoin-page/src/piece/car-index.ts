@@ -8,7 +8,7 @@
  * @module
  */
 
-import { CarIndexer as BaseCarIndexer } from '@filecoin-project/car'
+import { CarIndexer as BaseCarIndexer } from '@filecoin-project/car/indexer'
 import { CID } from 'multiformats/cid'
 import { MAX_SECTION_BYTES } from '../ipfs/car.ts'
 import { blockKey } from '../ipfs/network.ts'
