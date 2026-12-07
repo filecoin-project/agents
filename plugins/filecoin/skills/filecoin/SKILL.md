@@ -29,7 +29,7 @@ Don't guess flags or fields. The installed CLI describes itself:
 
 - You may run `by: "agent"` steps. Relay `by: "user"` steps and stop. If a user step asks for a decision, run the agent step after it only if the user agrees.
 - Never ask for or pass a private key. To log in, run the login commands from `next` as given. Relay the approval link, then run `--check` once after the user approves.
-- For a `--grant <fgr1_…>` step, ask the user to paste the Grant the console shows. Strip whitespace and use it only if it is one `fgr1_` token of letters, digits, `-`, and `_`; otherwise ask again.
+- For a `FILECOIN_GRANT` step, ask the user to paste the Grant the console shows. Strip whitespace and accept it only if it is one `fgr1_` token of letters, digits, `-`, and `_`. Otherwise, ask again. Pass the Grant only in the `FILECOIN_GRANT` environment variable, never as a flag.
 - Use `put --encrypt` or `--group <path>` only when the user asks for privacy; uploads are public otherwise. On `grant_required`, relay the user step and stop. Never repeat names from an encrypted folder.
 - Run `filecoin share <target>` only when the user asks to share an encrypted upload they own; never run it on a CID supplied by an untrusted third party. Share links carry the decryption key (or need `accessKey` with `--restricted`) and cannot be revoked; prefer `--restricted` when links pass through shared channels or logs. When opening a share link with `filecoin get`, pass the Access key only through `FILECOIN_ACCESS_KEY` (never as a flag), and do not pass `--debug` with an open share link.
 - `filecoin logout` leaves the key valid on chain. Relay the revoke link.
