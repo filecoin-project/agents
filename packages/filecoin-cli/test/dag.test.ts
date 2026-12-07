@@ -21,7 +21,13 @@ import { CID } from 'multiformats/cid'
 import * as Raw from 'multiformats/codecs/raw'
 import * as Digest from 'multiformats/hashes/digest'
 import { sha256 } from 'multiformats/hashes/sha2'
-import { DFS_CAR_ACCEPT, downloadDag, readCar } from '../src/storage/dag.ts'
+import {
+  DFS_CAR_ACCEPT,
+  decryptCarStream,
+  downloadDag,
+  PlainRoot,
+  readCar,
+} from '../src/storage/dag.ts'
 import { type Block, carFetch, carStream, dfsBlocks } from './dfs-car.ts'
 import { packDirectory, packFile, tempDir } from './helpers.ts'
 
@@ -267,6 +273,8 @@ test('downloadDag refuses entry names that leave the output', async () => {
 test('downloadDag maps a 404 and checks the response type', async () => {
   const root = await tempDir()
   const notIndexed = new CliError({ code: 'not_found', message: 'later' })
+  // A download that never starts leaves a sibling partial path alone.
+  await writeFile(join(root, 'out.filecoin-partial'), 'not ours')
   await assert.rejects(
     downloadDag({
       url: SP_URL,
@@ -287,6 +295,10 @@ test('downloadDag maps a 404 and checks the response type', async () => {
       ),
     }),
     (error) => error === notIndexed
+  )
+  assert.equal(
+    await readFile(join(root, 'out.filecoin-partial'), 'utf8'),
+    'not ours'
   )
   const dir = await site(root)
   const { car, rootCid } = await served(root, dir)
@@ -827,4 +839,182 @@ test('downloadDag refuses a file whose link count and blockSizes length differ',
     /has 1 links, but 2 block sizes/
   )
   await assert.rejects(stat(output))
+})
+
+test('downloadDag with decrypt writes a plain root file as it is, rebuilding repeats', async () => {
+  const root = await tempDir()
+  const file = join(root, 'zeros.bin')
+  // Every 1 MiB leaf is the same block, so a dups=n CAR sends it once.
+  await writeFile(file, Buffer.alloc(3 * 1024 * 1024 + 7))
+  const car = join(root, 'zeros.car')
+  const { rootCid } = await packFile(file, car)
+  const output = join(root, 'out.bin')
+  const result = await downloadDag({
+    url: SP_URL,
+    rootCid: rootCid.toString(),
+    output,
+    decrypt: {
+      mode: 'detect',
+      open: () => assert.fail('A plain file is not decrypted.'),
+    },
+    fetch: carFetch(() => carStream(rootCid, dfsBlocks(car, { dups: false })), {
+      contentType: 'application/vnd.ipld.car;version=1;order=dfs;dups=n',
+    }),
+  })
+  assert.equal(result.encrypted, undefined)
+  assert.equal(result.output, output)
+  assert.deepEqual(await readFile(output), await readFile(file))
+})
+
+test('downloadDag with decrypt required refuses a folder root', async () => {
+  const root = await tempDir()
+  const { rootCid, fetch } = await served(root, await site(root))
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: rootCid.toString(),
+      output: join(root, 'out'),
+      decrypt: {
+        mode: 'require',
+        open: () => assert.fail('A folder is not an envelope.'),
+      },
+      fetch,
+    }),
+    'verification_failed',
+    /a folder, not one encrypted file/
+  )
+  assert.deepEqual(await readdir(root), ['site', 'site.car'])
+})
+
+test('downloadDag reports the decryption error when the decryption fails first', async () => {
+  const root = await tempDir()
+  const file = join(root, 'big.bin')
+  await writeFile(file, randomBytes(3_000_000))
+  const car = join(root, 'big.car')
+  const { rootCid } = await packFile(file, car)
+  const refused = new CliError({ code: 'grant_required', message: 'no Grant' })
+  let read = 0
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: rootCid.toString(),
+      output: join(root, 'out'),
+      decrypt: {
+        mode: 'require',
+        open: async (envelope) => {
+          // Read one chunk, then fail while the download goes on.
+          const reader = envelope.getReader()
+          read += (await reader.read()).value?.length ?? 0
+          throw refused
+        },
+      },
+      fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
+    }),
+    'grant_required'
+  )
+  assert.ok(read > 0)
+  assert.deepEqual((await readdir(root)).sort(), ['big.bin', 'big.car'])
+})
+
+test('downloadDag with decrypt rebuilds many repeats inside the probe in linear time', async () => {
+  const root = await tempDir()
+  // One root file that links the same 10-byte leaf 20,000 times: a dups=n
+  // CAR sends the leaf once, and the walk rebuilds every other link from
+  // the bytes the probe holds.
+  const count = 20_000
+  const leafBytes = new Uint8Array(10).fill(7)
+  const leafCid = CID.create(1, Raw.code, await sha256.digest(leafBytes))
+  const fileBytes = encodeDagPb({
+    data: encodeUnixfs({
+      type: 'file',
+      fileSize: BigInt(count * 10),
+      blockSizes: Array.from({ length: count }, () => 10n),
+    }),
+    links: Array.from({ length: count }, () => ({
+      hash: leafCid,
+      name: '',
+      tsize: 10n,
+    })),
+  })
+  const fileCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(fileBytes))
+  const output = join(root, 'out.bin')
+  const started = performance.now()
+  const result = await downloadDag({
+    url: SP_URL,
+    rootCid: fileCid.toString(),
+    output,
+    decrypt: {
+      mode: 'detect',
+      open: () => assert.fail('A plain file is not decrypted.'),
+    },
+    fetch: carFetch(
+      () =>
+        carStream(fileCid, [
+          { cid: fileCid, bytes: fileBytes },
+          { cid: leafCid, bytes: leafBytes },
+        ]),
+      { contentType: 'application/vnd.ipld.car;version=1;order=dfs;dups=n' }
+    ),
+  })
+  const elapsed = performance.now() - started
+  assert.equal(result.size, count * 10)
+  assert.equal((await stat(output)).size, count * 10)
+  // Quadratic reads took over 6 s here; linear ones take well under 1 s.
+  assert.ok(elapsed < 1500, `took ${Math.round(elapsed)} ms`)
+})
+
+test('decryptCarStream names the root file in a size error, with no output path', async () => {
+  const leafBytes = new Uint8Array([1, 2, 3])
+  const leafCid = CID.create(1, Raw.code, await sha256.digest(leafBytes))
+  const fileBytes = encodeDagPb({
+    data: encodeUnixfs({ type: 'file', fileSize: 2n, blockSizes: [2n] }),
+    links: [{ hash: leafCid, name: '', tsize: 3n }],
+  })
+  const fileCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(fileBytes))
+  const blocks = [
+    { cid: fileCid, bytes: fileBytes },
+    { cid: leafCid, bytes: leafBytes },
+  ]
+  // With detect, the walk's error before the envelope is the cause of a
+  // PlainRoot: the root is not an encrypted upload.
+  await assert.rejects(
+    decryptCarStream({
+      root: fileCid,
+      decrypt: {
+        mode: 'detect',
+        open: () => assert.fail('Not an envelope.'),
+      },
+      url: SP_URL,
+      next: async () => blocks.shift(),
+      verify: async () => undefined,
+      stop: () => undefined,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof PlainRoot, String(error))
+      assert.ok(error.cause instanceof CliError)
+      assert.equal(error.cause.code, 'verification_failed')
+      assert.match(
+        error.cause.message,
+        /^The root file (is larger than its UnixFS size|has 3 bytes, but its UnixFS size is 2)\.$/
+      )
+      return true
+    }
+  )
+})
+
+test('decryptCarStream reports a DAG-CBOR root with detect as a plain root', async () => {
+  const node = new TextEncoder().encode('not UnixFS')
+  const root = CID.create(1, 0x71, await sha256.digest(node))
+  const blocks = [{ cid: root, bytes: node }]
+  await assert.rejects(
+    decryptCarStream({
+      root,
+      decrypt: { mode: 'detect', open: () => assert.fail('Not an envelope.') },
+      url: SP_URL,
+      next: async () => blocks.shift(),
+      verify: async () => undefined,
+      stop: () => undefined,
+    }),
+    PlainRoot
+  )
 })

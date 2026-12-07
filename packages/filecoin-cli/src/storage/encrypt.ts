@@ -1,12 +1,5 @@
 import { createReadStream } from 'node:fs'
-import {
-  type FileHandle,
-  lstat,
-  mkdir,
-  open,
-  rm,
-  statfs,
-} from 'node:fs/promises'
+import { lstat, mkdir, open, rm, statfs } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import {
   type InnerCarInput,
@@ -30,7 +23,11 @@ import { CliError } from 'clipact'
 import { grantRefused, grantRequired } from '../auth/grants.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
+import { writeAll } from './files.ts'
 import { listEntries } from './pack.ts'
+
+// A short write would stage an envelope that fails to decrypt.
+export { writeAll }
 
 /**
  * `put --encrypt`: walk the input with the same rules as a plain put, plan
@@ -271,24 +268,6 @@ export type StagedEnvelope = {
   group: string | undefined
   /** `foc/enc`, `foc/gkid`, and `foc/kc` for both copies' data sets. */
   dataSetMetadata: Record<string, string>
-}
-
-/**
- * Write all of `chunk`: `FileHandle.write` may write fewer bytes than given,
- * and a short write would stage an envelope that fails to decrypt.
- */
-export async function writeAll(
-  handle: FileHandle,
-  chunk: Uint8Array
-): Promise<void> {
-  let offset = 0
-  while (offset < chunk.byteLength) {
-    const { bytesWritten } = await handle.write(chunk, offset)
-    if (bytesWritten === 0) {
-      throw new Error('Writing the encrypted file wrote no bytes.')
-    }
-    offset += bytesWritten
-  }
 }
 
 /**

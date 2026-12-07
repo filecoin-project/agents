@@ -199,7 +199,7 @@ export default defineHandler(put, async (ctx) => {
           by: 'agent',
           command: `filecoin get ${result.resource.ref}`,
           description: result.resource.encrypted
-            ? `Download and verify the stored ciphertext as ${result.resource.name}; it stays encrypted`
+            ? 'Download, verify, and decrypt the stored content with the session Grants'
             : 'Download and verify the stored content',
         },
         {
