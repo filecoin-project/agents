@@ -1,4 +1,4 @@
-import { type FileHandle, lstat } from 'node:fs/promises'
+import { type FileHandle, link, lstat, rename, rm } from 'node:fs/promises'
 import { outputExists } from './get.ts'
 
 /**
@@ -61,4 +61,59 @@ export async function claimOutput(
     return true
   }
   throw outputExists(options.shown ?? path)
+}
+
+/**
+ * Publish a staged file or folder at `source` to `destination` on the same
+ * filesystem. For a regular file without `overwrite`, uses an atomic hard
+ * `link` (`EEXIST` maps to `output_exists`) followed by best-effort unlink of
+ * `source`, so concurrent downloads cannot overwrite each other's file. If
+ * `link` fails with another error (such as `ENOTSUP` on FAT/exFAT volumes
+ * without hard links), falls back to `claimOutput` + `rename`, which surfaces
+ * real errors like `ENOENT`, `EACCES`, or `EROFS`. With `overwrite` or for a
+ * folder, checks `claimOutput` and renames into place, mapping folder
+ * collision errors to `output_exists`.
+ */
+export async function publishStaged(
+  source: string,
+  destination: string,
+  options: {
+    kind: 'file' | 'folder'
+    overwrite: boolean
+    shown?: string
+    /** Injectable link implementation for testing filesystems without hard links. */
+    link?: typeof link
+  }
+): Promise<void> {
+  const shown = options.shown ?? destination
+  const linkFn = options.link ?? link
+  if (options.kind === 'file' && !options.overwrite) {
+    let linked = false
+    try {
+      await linkFn(source, destination)
+      linked = true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw outputExists(shown)
+      }
+    }
+    if (linked) {
+      await rm(source, { force: true }).catch(() => undefined)
+      return
+    }
+  }
+  await claimOutput(destination, options)
+  try {
+    await rename(source, destination)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (
+      code === 'EISDIR' ||
+      code === 'ENOTEMPTY' ||
+      (options.kind === 'folder' && (code === 'EEXIST' || code === 'ENOTDIR'))
+    ) {
+      throw outputExists(shown)
+    }
+    throw error
+  }
 }

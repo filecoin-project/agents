@@ -107,7 +107,7 @@ test('downloadDag extracts a folder from a depth-first CAR stream', async () => 
     )
   }
   assert.deepEqual(await readdir(join(output, 'empty')), [])
-  await assert.rejects(stat(`${output}.filecoin-partial`))
+  await assertNoStaging(root)
 })
 
 test('downloadDag extracts a single file, raw or chunked', async () => {
@@ -180,7 +180,7 @@ test('downloadDag rejects a CAR in another order, such as leaves first', async (
     'verification_failed'
   )
   await assert.rejects(stat(output))
-  await assert.rejects(stat(`${output}.filecoin-partial`))
+  await assertNoStaging(root)
 })
 
 test('downloadDag rejects a block whose bytes do not match its CID', async () => {
@@ -510,25 +510,45 @@ test('downloadDag rejects a CAR that declares dups=y but leaves repeats out', as
     }),
     'verification_failed'
   )
-  await assert.rejects(stat(`${output}.filecoin-partial`))
+  await assertNoStaging(root)
 })
+
+/** Assert that no `.filecoin-partial-*` staging directory remains in `dir`. */
+async function assertNoStaging(dir: string): Promise<void> {
+  const leftover = (await readdir(dir)).filter((name) =>
+    name.startsWith('.filecoin-partial-')
+  )
+  assert.deepEqual(leftover, [])
+}
 
 /** `n` as the varint that prefixes a CAR header or section. */
 function length(n: number): Uint8Array {
   return varint.encodeTo(n, new Uint8Array(varint.encodingLength(n)))
 }
 
-/** Resolve once `path` exists. Fails after 5 seconds or when `signal` aborts. */
-async function appears(path: string, signal: AbortSignal): Promise<void> {
+/**
+ * Resolve once `rel` exists inside any `.filecoin-partial-*` staging directory
+ * under `dir`. Fails after 5 seconds or when `signal` aborts.
+ */
+async function appearsInStaging(
+  dir: string,
+  rel: string,
+  signal: AbortSignal
+): Promise<void> {
   for (let i = 0; i < 500; i++) {
-    const found = await stat(path).then(
-      () => true,
-      () => false
+    const dirs = (await readdir(dir)).filter((name) =>
+      name.startsWith('.filecoin-partial-')
     )
-    if (found) return
+    for (const staging of dirs) {
+      const found = await stat(join(dir, staging, 'entry', rel)).then(
+        () => true,
+        () => false
+      )
+      if (found) return
+    }
     await delay(10, undefined, { signal })
   }
-  throw new Error(`${path} never appeared.`)
+  throw new Error(`${rel} never appeared in staging under ${dir}.`)
 }
 
 /**
@@ -592,7 +612,7 @@ async function refuses(
   assert.equal(fetch.signals.length, 1)
   assert.ok(fetch.signals[0]?.aborted, 'the request is aborted')
   await assert.rejects(stat(output))
-  await assert.rejects(stat(`${output}.filecoin-partial`))
+  await assertNoStaging(join(output, '..'))
 }
 
 const RAW_ROOT = 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'
@@ -667,10 +687,7 @@ test('downloadDag refuses a CAR section over 8 MiB during extraction', {
       bytes: Buffer.concat([length(8 * 1024 * 1024 + 1), new Uint8Array(64)]),
       // Send the oversized section only once big.bin is being written.
       ready: (signal) =>
-        appears(
-          join(`${output}.filecoin-partial`, 'assets', 'img', 'big.bin'),
-          signal
-        ),
+        appearsInStaging(root, join('assets', 'img', 'big.bin'), signal),
     }),
     rootCid.toString(),
     output,
@@ -697,8 +714,9 @@ test('downloadDag passes an error of the response body through', {
     async pull(controller) {
       if (pulls++ === 0)
         return controller.enqueue(all.subarray(0, all.length / 2))
-      await appears(
-        join(`${output}.filecoin-partial`, 'assets', 'img', 'big.bin'),
+      await appearsInStaging(
+        root,
+        join('assets', 'img', 'big.bin'),
         AbortSignal.timeout(5000)
       )
       controller.error(reset)
@@ -717,7 +735,52 @@ test('downloadDag passes an error of the response body through', {
     (error) => error === reset
   )
   await assert.rejects(stat(output))
-  await assert.rejects(stat(`${output}.filecoin-partial`))
+  await assertNoStaging(root)
+})
+
+test('concurrent plain downloadDag calls stage separately and never overwrite each other', async () => {
+  const root = await tempDir()
+  const fileA = join(root, 'a.txt')
+  const fileB = join(root, 'b.txt')
+  await writeFile(fileA, 'content-from-download-A')
+  await writeFile(fileB, 'content-from-download-B-longer')
+  const carA = join(root, 'a.car')
+  const carB = join(root, 'b.car')
+  const packedA = await packFile(fileA, carA)
+  const packedB = await packFile(fileB, carB)
+  const output = join(root, 'shared-output.txt')
+
+  const results = await Promise.allSettled([
+    downloadDag({
+      url: SP_URL,
+      rootCid: packedA.rootCid.toString(),
+      output,
+      fetch: carFetch(() => carStream(packedA.rootCid, dfsBlocks(carA))),
+    }),
+    downloadDag({
+      url: SP_URL,
+      rootCid: packedB.rootCid.toString(),
+      output,
+      fetch: carFetch(() => carStream(packedB.rootCid, dfsBlocks(carB))),
+    }),
+  ])
+  const fulfilled = results.filter((r) => r.status === 'fulfilled')
+  const rejected = results.filter((r) => r.status === 'rejected')
+  assert.equal(fulfilled.length, 1)
+  assert.equal(rejected.length, 1)
+  assert.equal(
+    ((rejected[0] as PromiseRejectedResult).reason as { code?: string }).code,
+    'output_exists'
+  )
+  const winner = (fulfilled[0] as PromiseFulfilledResult<{ size: number }>)
+    .value
+  const bytes = await readFile(output, 'utf8')
+  assert.equal(bytes.length, winner.size)
+  assert.ok(
+    bytes === 'content-from-download-A' ||
+      bytes === 'content-from-download-B-longer'
+  )
+  await assertNoStaging(root)
 })
 
 /** Split `bytes` into chunks of `size` bytes, as copies. */

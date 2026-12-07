@@ -74,6 +74,7 @@ test('schemas cover every command', async () => {
     'operations ls',
     'operations resume',
     'put',
+    'share',
     'skills install',
     'skills status',
     'skills uninstall',
@@ -82,6 +83,10 @@ test('schemas cover every command', async () => {
   const { data } = await run(['schema', 'put'])
   assert.equal(data.command, 'put')
   assert.deepEqual(data.secrets, ['sessionKey', 'grant'])
+  const getSchema = await run(['schema', 'get'])
+  assert.deepEqual(getSchema.data.secrets, ['accessKey', 'sessionKey', 'grant'])
+  const shareSchema = await run(['schema', 'share'])
+  assert.deepEqual(shareSchema.data.secrets, ['sessionKey', 'grant'])
 })
 
 test('root help and schema list the globals', async () => {

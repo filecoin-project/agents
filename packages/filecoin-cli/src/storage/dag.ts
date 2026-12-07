@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, mkdir, open, rename, rm } from 'node:fs/promises'
-import { dirname, resolve, sep } from 'node:path'
+import { copyFile, mkdir, open, rm } from 'node:fs/promises'
+import { dirname, join, resolve, sep } from 'node:path'
 import {
   CarError,
   DEFAULT_MAX_HEADER_BYTES,
@@ -26,8 +27,8 @@ import {
 import { CliError } from 'clipact'
 import { CID } from 'multiformats/cid'
 import { ErrorCodes } from '../errors.ts'
-import { claimOutput, readFully, writeAll } from './files.ts'
-import { fetchContent } from './get.ts'
+import { claimOutput, publishStaged, readFully, writeAll } from './files.ts'
+import { type FetchContentOptions, fetchContent } from './get.ts'
 import { assertBlock, describe } from './pack.ts'
 
 /**
@@ -57,7 +58,7 @@ export type DownloadDagOptions = {
   /** Replace an existing file at `output`; a directory is never replaced. */
   overwrite?: boolean
   /** Error for a 404, such as content the provider has not indexed yet. */
-  notFound?: () => CliError
+  notFound?: FetchContentOptions['notFound']
   /** Decrypt a root file that is an encrypted upload, instead of writing it. */
   decrypt?: DecryptRoot
   fetch?: typeof globalThis.fetch
@@ -361,6 +362,28 @@ export async function readCar(
   }
 }
 
+/**
+ * Check that a trustless-gateway response carries a depth-first CAR content
+ * type, cancelling the body if not. Returns whether repeated blocks may be
+ * omitted (`dups!=y`) and must be rebuilt by the walk.
+ */
+async function checkCarResponse(
+  response: Response & { body: ReadableStream<Uint8Array> },
+  url: string
+): Promise<boolean> {
+  const type = response.headers.get('content-type') ?? ''
+  if (!type.startsWith('application/vnd.ipld.car')) {
+    await response.body.cancel()
+    throw invalid(`${url} returned ${type || 'no content type'}, not a CAR.`)
+  }
+  if (/order=(?!dfs)/.test(type)) {
+    await response.body.cancel()
+    throw invalid(`${url} returned ${type}, not a depth-first CAR.`)
+  }
+  // With `dups=y` every repeat arrives again, so there is nothing to keep.
+  return !/dups=y/.test(type)
+}
+
 /** An `unsafe_path` error. */
 function unsafe(message: string): CliError {
   return new CliError({ code: ErrorCodes.unsafePath, message })
@@ -372,7 +395,8 @@ function unsafe(message: string): CliError {
  * be the next one the walk from the root expects, and its bytes must hash
  * to its CID. The walk starts at `rootCid` and follows only links of blocks
  * already checked, so the extracted tree is exactly the root's. The tree is
- * written into `<output>.filecoin-partial`, then renamed into place.
+ * staged in a unique `.filecoin-partial-<uuid>` directory beside `output`,
+ * then published into place with {@link publishStaged}.
  *
  * A CAR may send a repeated block again (`dups=y`) or only once. Unless the
  * response declares `dups=y`, the walk rebuilds a block it already wrote
@@ -398,15 +422,16 @@ export async function downloadDag(
   const output = resolve(options.output)
   const overwrite = Boolean(options.overwrite)
   // `output` takes the download only when it is not decrypted: with
-  // `decrypt`, it is checked once the walk knows.
-  const tmp = `${output}.filecoin-partial`
-  // The plain download's partial path, cleared only once the download is
-  // known to be plain: a decryption stages elsewhere.
+  // `decrypt`, it is checked once the walk knows. Each run stages in its own
+  // sibling directory so concurrent downloads cannot interfere.
+  const staging = join(dirname(output), `.filecoin-partial-${randomUUID()}`)
+  const tmp = join(staging, 'entry')
   let prepared = false
   const prepare = async () => {
-    prepared = true
-    await rm(tmp, { recursive: true, force: true })
+    if (prepared) return
     await mkdir(dirname(output), { recursive: true })
+    await mkdir(staging, { mode: 0o700 })
+    prepared = true
   }
   const claim = async (kind: 'file' | 'folder') => {
     await claimOutput(output, { kind, overwrite, shown: options.output })
@@ -426,19 +451,7 @@ export async function downloadDag(
       : stop.signal,
   })
   const url = response.url || options.url
-  const type = response.headers.get('content-type') ?? ''
-  if (!type.startsWith('application/vnd.ipld.car')) {
-    await response.body.cancel()
-    throw invalid(`${url} returned ${type || 'no content type'}, not a CAR.`)
-  }
-  if (/order=(?!dfs)/.test(type)) {
-    await response.body.cancel()
-    throw invalid(`${url} returned ${type}, not a depth-first CAR.`)
-  }
-  // With `dups=y` every repeat arrives again, so there is nothing to keep.
-  const reuse = !/dups=y/.test(type)
-  // Only a response that passed those checks clears the partial path.
-  if (!decrypt) await prepare()
+  const reuse = await checkCarResponse(response, url)
 
   return await extract({
     root,
@@ -452,6 +465,8 @@ export async function downloadDag(
       stop: () => stop.abort(),
     },
     feed: async (walk) => {
+      // Create the staging directory inside extract so any mkdir error aborts the fetch.
+      if (!decrypt) await prepare()
       const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
       if (car.root && !sameCid(root, car.root)) {
         throw invalid(
@@ -464,15 +479,13 @@ export async function downloadDag(
     },
     publish: async (walk) => {
       if (!prepared) throw new Error('The walk ended without decrypting.')
-      // Checked again: the download may have taken a while. A file is
-      // replaced by the rename itself, so a failed rename keeps it.
-      await claimOutput(output, {
+      options.signal?.throwIfAborted()
+      await publishStaged(tmp, output, {
         kind: walk.kind,
         overwrite,
         shown: options.output,
       })
-      options.signal?.throwIfAborted()
-      await rename(tmp, output)
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined)
       return {
         kind: walk.kind,
         output,
@@ -483,7 +496,7 @@ export async function downloadDag(
     },
     cleanup: async () => {
       stop.abort()
-      if (prepared) await rm(tmp, { recursive: true, force: true })
+      if (prepared) await rm(staging, { recursive: true, force: true })
     },
   })
 }
@@ -559,10 +572,23 @@ export class PlainRoot extends Error {
   override name = 'PlainRoot'
 }
 
+/** A no-op {@link StagedDecryption} for callers that only verify a prefix or labels without writing output. */
+export function noopStaged(onPublish?: () => void): StagedDecryption {
+  return {
+    publish: () => {
+      onPublish?.()
+      return Promise.resolve({ kind: 'file', output: '', size: 0, files: 1 })
+    },
+    discard: () => Promise.resolve(),
+  }
+}
+
 /** Options for {@link decryptCarStream}. */
 export type DecryptCarStreamOptions = {
   root: Cid
   decrypt: DecryptRoot
+  /** Error when the root is a folder instead of one file (with `mode: 'require'`). */
+  notFile?: (() => Error) | undefined
   /** URL the CAR comes from, for the result. */
   url: string
   /** The CAR's next block, or undefined once it has ended. */
@@ -649,7 +675,12 @@ export async function decryptCarStream(
       tmp: '',
       reuse: true,
       url: options.url,
-      hooks: { claim: plain, decrypt, stop: options.stop },
+      hooks: {
+        claim: plain,
+        decrypt,
+        notFile: options.notFile,
+        stop: options.stop,
+      },
       feed: async (walk) => {
         walked = walk
         for (
@@ -690,6 +721,8 @@ export type DecryptPieceCarOptions = {
   complete: boolean
   root: Cid
   decrypt: DecryptRoot
+  /** Error when the root is a folder instead of one file (with `mode: 'require'`). */
+  notFile?: (() => Error) | undefined
   /** URL the CAR came from, for the result. */
   url: string
   signal?: AbortSignal | undefined
@@ -727,6 +760,7 @@ export async function decryptPieceCar(
       hooks: {
         claim: plain,
         decrypt,
+        notFile: options.notFile,
         // Nothing to stop: the next write to the decryption fails instead.
         stop: () => undefined,
       },
@@ -783,11 +817,127 @@ export async function decryptPieceCar(
   }
 }
 
+/** Options for {@link readRootFilePrefix}. */
+export type ReadRootPrefixOptions<T> = {
+  /** Provider `/ipfs/{rootCid}`, filecoin-api `/get/{rootCid}`, or `/public/{pieceCid}` URL. */
+  url: string
+  /** Expected root CID of the outer CAR. */
+  rootCid: string
+  /**
+   * Require a depth-first CAR `Content-Type` header (`true` for `/ipfs` and
+   * `/get`, `false` for `/public`).
+   */
+  requireCarType?: boolean | undefined
+  notFound?: FetchContentOptions['notFound']
+  /** Error when the root is not a single file (such as a folder or symlink). */
+  notFile?: (() => Error) | undefined
+  /**
+   * Consume verified bytes of the root file until enough have arrived (such
+   * as the FEE header and first chunk), cancel `envelope`, and return `T`.
+   */
+  read(envelope: ReadableStream<Uint8Array>): Promise<T>
+  fetch?: typeof globalThis.fetch | undefined
+  signal?: AbortSignal | undefined
+}
+
+/**
+ * Fetch and verify only the leading blocks of a single-file root DAG from a
+ * depth-first CAR stream, stopping the HTTP transfer as soon as `read`
+ * resolves. Every block pushed to `read` is checked against `rootCid` and its
+ * verified links, so a dishonest gateway cannot swap in another upload's
+ * header. Used by `filecoin share` to read and authenticate an envelope
+ * prefix without downloading the full upload.
+ */
+export async function readRootFilePrefix<T>(
+  options: ReadRootPrefixOptions<T>
+): Promise<{ value: T; url: string }> {
+  const root = CID.parse(options.rootCid)
+  const stop = new AbortController()
+  const response = await fetchContent(options.url, {
+    ...(options.requireCarType ? { accept: DFS_CAR_ACCEPT } : {}),
+    notFound: options.notFound,
+    fetch: options.fetch,
+    signal: options.signal
+      ? AbortSignal.any([options.signal, stop.signal])
+      : stop.signal,
+  })
+  const url = response.url || options.url
+  const reuse = options.requireCarType
+    ? await checkCarResponse(response, url)
+    : true
+  let finished: { value: T } | undefined
+  const decrypt: DecryptRoot = {
+    mode: 'require',
+    open: async (envelope) => {
+      const value = await options.read(envelope)
+      finished = { value }
+      stop.abort()
+      return noopStaged()
+    },
+  }
+  const walk = new DagWalk(root, '', reuse, {
+    claim: () => Promise.reject(new Error('Not reached.')),
+    decrypt,
+    notFile: options.notFile,
+    stop: () => stop.abort(),
+  })
+  try {
+    const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
+    if (!options.requireCarType && (!car.root || car.roots !== 1)) {
+      throw invalid(
+        `${url} is not a CAR with one root, so it holds no encrypted upload.`
+      )
+    }
+    if (car.root && !sameCid(root, car.root)) {
+      throw invalid(
+        `CAR root is ${describe(car.root)}, expected ${describe(root)}.`
+      )
+    }
+    for (let block = await car.next(); block; block = await car.next()) {
+      await walk.next(block.cid, block.bytes)
+      if (finished) break
+    }
+    if (!finished) {
+      await walk.end()
+      if (!walk.decrypting) {
+        throw new Error('The walk ended without reading the root file.')
+      }
+      await walk.decrypting
+    }
+    options.signal?.throwIfAborted()
+    if (!finished) {
+      throw new Error('The prefix reader ended without a result.')
+    }
+    return { value: finished.value, url }
+  } catch (error) {
+    stop.abort()
+    await walk.abort(error)
+    const settled = await walk.decrypting?.then(
+      () => ({ ok: true as const }),
+      (reason: unknown) => ({ reason })
+    )
+    options.signal?.throwIfAborted()
+    if (finished) return { value: finished.value, url }
+    if (
+      settled &&
+      'reason' in settled &&
+      (walk.decryptFailedFirst || error instanceof DecryptionClosed)
+    ) {
+      throw settled.reason
+    }
+    throw error
+  } finally {
+    stop.abort()
+  }
+}
+
 /** What {@link DagWalk} calls out to. */
 type WalkHooks = {
   /** Check that the output can take a plain root of this kind. */
   claim(kind: 'file' | 'folder'): Promise<void>
   decrypt?: DecryptRoot | undefined
+  /** Error for a folder root when `decrypt.mode` is `require`. */
+  notFile?: (() => Error) | undefined
   /** Called when the decryption fails before the walk does. */
   stop(): void
 }
@@ -1004,6 +1154,9 @@ class DagWalk {
       throw invalid(`File chunk ${describe(cid)} is a ${node.kind}.`)
     }
     if (node.kind === 'symlink') {
+      if (role.kind === 'entry' && role.root && this.#hooks.notFile) {
+        throw this.#hooks.notFile()
+      }
       throw unsafe(`Refusing to write the symlink ${describe(cid)}.`)
     }
     if (node.fanout === undefined) {
@@ -1060,7 +1213,10 @@ class DagWalk {
     const { decrypt } = this.#hooks
     if (kind === 'file' && decrypt) return
     if (decrypt?.mode === 'require') {
-      throw invalid('The encrypted upload is a folder, not one encrypted file.')
+      throw (
+        this.#hooks.notFile?.() ??
+        invalid('The encrypted upload is a folder, not one encrypted file.')
+      )
     }
     await this.#hooks.claim(kind)
   }
