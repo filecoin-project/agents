@@ -1,6 +1,6 @@
 import { createReadStream } from 'node:fs'
-import { lstat, rm, stat } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   ENCRYPTED_FILE_NAME,
@@ -27,6 +27,7 @@ import {
   type Checkpoint,
   createOperation,
   getOperation,
+  isAlive,
   type LegacyCommit,
   type Operation,
   type Removal,
@@ -45,6 +46,7 @@ import {
   encryptedSize,
   inspectEncrypted,
   planEncrypted,
+  STAGING_PID_FILE,
   stageEncrypted,
 } from './encrypt.ts'
 import { listEntries } from './pack.ts'
@@ -263,6 +265,43 @@ export async function startPut(
   return result
 }
 
+/** Staging directories currently being written by this process. */
+const activeStaging = new Set<string>()
+
+/**
+ * Remove orphaned `staging/op_*` directories left behind by a hard crash
+ * (such as SIGKILL or power loss) during staging before `createOperation`
+ * saved the row. Saved operations and directories held by a live sibling
+ * process are left untouched.
+ */
+async function sweepOrphanedStaging(ctx: JobContext): Promise<void> {
+  const root = dirname(ctx.stagingDir('op_probe'))
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('op_')) continue
+    const dir = join(root, entry.name)
+    if (activeStaging.has(dir)) continue
+    if (getOperation(ctx.db, entry.name)) continue
+    const rawPid = await readFile(join(dir, STAGING_PID_FILE), 'utf8').catch(
+      () => undefined
+    )
+    const pid = rawPid == null ? Number.NaN : Number(rawPid.trim())
+    if (
+      Number.isInteger(pid) &&
+      pid > 0 &&
+      pid !== process.pid &&
+      isAlive(pid)
+    ) {
+      continue
+    }
+    // Recheck `state.db` right before deletion: a sibling commits its
+    // operation row before deleting `.staging-pid`, so a row created during
+    // our `readFile` await is guaranteed to be visible here.
+    if (getOperation(ctx.db, entry.name)) continue
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 /** Options for {@link startEncryptedPut}. */
 export type StartEncryptedPutOptions = {
   path: string
@@ -274,16 +313,19 @@ export type StartEncryptedPutOptions = {
   group?: string | undefined
   /** The session key and its Grants, for the encryption package. */
   credentials: EncryptionSession
+  /** `foc/enc`, `foc/gkid`, and `foc/kc` for the Grant's group key. */
+  dataSetMetadata: Record<string, string>
   /** For `grant_required` and `grant_refused` steps. */
   network: Network
 }
 
 /**
  * Encrypt a file or folder and store it like a plain put. The input is
- * walked, planned, encrypted, and staged as `encrypted.fee` before the
- * operation is saved, so nothing paid runs until the staged file exists, and
- * the saved operation never records where the input was. The rest is a put
- * of the staged file, which a resume uploads as it is.
+ * walked, planned, preflight-quoted against the inner CAR lower bound,
+ * encrypted, and staged as `encrypted.fee` before the operation is saved, so
+ * nothing paid runs and no large file is staged when funds are short, and the
+ * saved operation never records where the input was. The rest is a put of the
+ * staged file, which a resume uploads as it is.
  *
  * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
  */
@@ -291,49 +333,99 @@ export async function startEncryptedPut(
   ctx: JobContext,
   options: StartEncryptedPutOptions
 ): Promise<PutResult> {
-  const source = await inspectEncrypted(options.path, options)
+  const source = await inspectEncrypted(options.path, {
+    includeHidden: options.includeHidden,
+    signal: ctx.signal,
+  })
   ctx.progress?.({ phase: 'encrypting', message: 'Planning the encryption' })
-  const plan = await planEncrypted(
-    source,
-    options.group,
-    options.network,
-    ctx.signal
-  )
+  const plan = await planEncrypted(source, options.group, options.network, {
+    signal: ctx.signal,
+  })
+  ctx.signal?.throwIfAborted()
+  const metadata = { ...CAR_DATA_SET_METADATA, ...options.dataSetMetadata }
+  ctx.progress?.({
+    phase: 'encrypting',
+    message: 'Checking funds',
+  })
+  const primary = await ctx.backend.selectPlacement({
+    metadata,
+    providerId: options.providerId,
+  })
+  // secondary-copy: remove to go back to one copy, and quote [primary].
+  let secondary: Placement | undefined
+  try {
+    secondary = await selectSecondary(ctx.backend, { metadata, primary })
+  } catch (error) {
+    if (ctx.signal?.aborted) throw error
+  }
+  const placements = secondary ? [primary, secondary] : [primary]
+  // Gate on `plan.contentLength`, a strict lower bound of the outer CAR, so a
+  // wallet funded for the exact outer CAR is never rejected early. When that
+  // check fails, report the deposit for `encryptedSize` (the upper bound,
+  // matching `--dry-run`) so one deposit covers the outer CAR after staging.
+  const quote = await ctx.backend.quote({
+    size: plan.contentLength,
+    placements,
+  })
+  if (!quote.ready) {
+    const upper = await ctx.backend.quote({
+      size: encryptedSize(plan, options.group),
+      placements,
+    })
+    throw insufficientFunds(upper.ready ? quote : upper)
+  }
   ctx.signal?.throwIfAborted()
   const id = createId('op')
   const dataSets = await ctx.backend.listDataSets()
+  ctx.signal?.throwIfAborted()
+  await sweepOrphanedStaging(ctx)
   ctx.progress?.({
     phase: 'encrypting',
     message: `Encrypting ${source.kind === 'folder' ? `${source.files} file(s)` : 'the file'}`,
   })
-  const staged = await stageEncrypted({
-    source,
-    plan,
-    dir: ctx.stagingDir(id),
-    credentials: options.credentials,
-    dataSets,
-    group: options.group,
-    network: options.network,
-    signal: ctx.signal,
-  })
-  const op = createOperation(ctx.db, {
-    id,
-    action: 'put',
-    resourceRef: createId('res'),
-    chainId: ctx.chainId,
-    payer: ctx.payer,
-    input: {
-      name: options.name ?? ENCRYPTED_FILE_NAME,
-      kind: source.kind,
-      format: 'car',
-      encrypted: true,
-      ...(staged.group == null ? {} : { group: staged.group }),
-      dataSetMetadata: staged.dataSetMetadata,
-      providerId: options.providerId?.toString(),
-      // secondary-copy: remove to go back to one copy.
-      copies: REQUESTED_COPIES,
-    },
-  })
+  const dir = ctx.stagingDir(id)
+  activeStaging.add(dir)
+  let op: Operation
+  try {
+    const staged = await stageEncrypted({
+      source,
+      plan,
+      dir,
+      credentials: options.credentials,
+      dataSets,
+      group: options.group,
+      network: options.network,
+      signal: ctx.signal,
+    })
+    try {
+      op = createOperation(ctx.db, {
+        id,
+        action: 'put',
+        resourceRef: createId('res'),
+        chainId: ctx.chainId,
+        payer: ctx.payer,
+        input: {
+          name: options.name ?? ENCRYPTED_FILE_NAME,
+          kind: source.kind,
+          format: 'car',
+          encrypted: true,
+          ...(staged.group == null ? {} : { group: staged.group }),
+          dataSetMetadata: staged.dataSetMetadata,
+          providerId: options.providerId?.toString(),
+          // secondary-copy: remove to go back to one copy.
+          copies: REQUESTED_COPIES,
+        },
+      })
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+      throw error
+    }
+    await rm(join(dir, STAGING_PID_FILE), { force: true }).catch(
+      () => undefined
+    )
+  } finally {
+    activeStaging.delete(dir)
+  }
   const result = await runOperation(ctx, op.id)
   if (result.state !== 'ready') {
     throw new Error(`Operation ${op.id} is not a put.`)
@@ -363,6 +455,8 @@ export type PutEstimate = {
 export type EstimatePutOptions = StartPutOptions & {
   /** Prices the upload; omitted when not logged in. */
   backend?: StorageBackend | undefined
+  /** Stops reading the input. */
+  signal?: AbortSignal | undefined
 }
 
 /**
@@ -388,6 +482,7 @@ export async function estimatePut(
     const packed = await plan(source.sourcePath, {
       ...PACK_OPTIONS,
       includeHidden: options.includeHidden,
+      signal: options.signal,
     })
     assertPieceSize(packed.size)
     estimate = {
@@ -437,13 +532,13 @@ export type EstimateEncryptedPutOptions = {
 export async function estimateEncryptedPut(
   options: EstimateEncryptedPutOptions
 ): Promise<PutEstimate> {
-  const source = await inspectEncrypted(options.path, options)
-  const plan = await planEncrypted(
-    source,
-    options.group,
-    options.network,
-    options.signal
-  )
+  const source = await inspectEncrypted(options.path, {
+    includeHidden: options.includeHidden,
+    signal: options.signal,
+  })
+  const plan = await planEncrypted(source, options.group, options.network, {
+    signal: options.signal,
+  })
   const estimate: PutEstimate = {
     kind: source.kind,
     name: options.name ?? ENCRYPTED_FILE_NAME,
@@ -687,13 +782,16 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     if (!stored) {
       op = save(ctx, op, {}, 'packing')
       ctx.progress?.({ phase: 'packing', message: `Packing ${label}` })
+      signal?.throwIfAborted()
       if (encrypted) await assertStaged(op, sourcePath)
       await lstatSource(sourcePath, symlinked)
       const plan = kind === 'folder' && !encrypted ? planDirectory : planFile
       car = await plan(sourcePath, {
         ...PACK_OPTIONS,
         includeHidden: input.includeHidden,
+        signal,
       })
+      signal?.throwIfAborted()
       const rootCid = car.rootCid.toString()
       if (op.checkpoint.rootCid && op.checkpoint.rootCid !== rootCid) {
         throw encrypted

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import fsPromises, {
   mkdir,
   open,
@@ -13,16 +14,24 @@ import fsPromises, {
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { describe, mock, test } from 'node:test'
-import type { UnpackSink, UnpackTree } from '@filecoin-project/encryption/car'
+import type {
+  InnerCarPlan,
+  UnpackSink,
+  UnpackTree,
+} from '@filecoin-project/encryption/car'
 import {
   credentialKeyResolver,
   decryptToSink,
   type SessionCredentials,
+  wrapOverhead,
 } from '@filecoin-project/encryption/envelope'
 import {
   issueGrant,
   keyAgreementParams,
+  openGrant,
 } from '@filecoin-project/encryption/grant'
+import { encryptedDataSetMetadata } from '@filecoin-project/encryption/group-key'
+import { SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
 import { isCliError } from 'clipact'
 import { assertContract, invoke } from 'clipact/testing'
 import type { Hex } from 'viem'
@@ -33,18 +42,23 @@ import { DEFAULT_SCOPES } from '../src/auth/scopes.ts'
 import { cli } from '../src/cli.ts'
 import { putNextSteps } from '../src/handlers/put.ts'
 import { listOperations } from '../src/state/operations.ts'
+import { planFile } from '../src/storage/dfs-car.ts'
 import {
+  encryptedSize,
   inspectEncrypted,
+  MAX_ENCRYPTED_BYTES,
   planEncrypted,
   writeAll,
 } from '../src/storage/encrypt.ts'
 import {
   CAR_DATA_SET_METADATA,
+  estimateEncryptedPut,
   type JobContext,
   type PutResult,
   runOperation,
   startEncryptedPut,
 } from '../src/storage/jobs.ts'
+import { listEntries } from '../src/storage/pack.ts'
 import { context, fakeBackend } from './fake-backend.ts'
 import { extractCar, openConfig, POSIX_ONLY, tempDir } from './helpers.ts'
 import { approve, OWNER, OWNER_KEY, useRegistry } from './registry.ts'
@@ -174,15 +188,25 @@ async function decryptUpload(
 }
 
 /** Run an encrypted put of `path` in `ctx`. */
-function encryptedPut(
+async function encryptedPut(
   ctx: JobContext,
   credentials: SessionCredentials,
   path: string,
   options: { name?: string; group?: string; includeHidden?: boolean } = {}
 ): Promise<PutResult> {
+  const info = await openGrant(credentials.grants[0] as string, {
+    sessionKey: credentials.sessionKey,
+    walletAddress: credentials.walletAddress,
+    chainId: credentials.chainId,
+    groupKeyId: credentials.groupKeyId,
+  })
   return startEncryptedPut(ctx, {
     path,
     credentials,
+    dataSetMetadata: encryptedDataSetMetadata(
+      { owner: info.owner, groupKeyId: info.groupKeyId },
+      info.commitment
+    ),
     network: 'calibration',
     ...options,
   })
@@ -419,23 +443,543 @@ describe('put --encrypt', () => {
     }
   )
 
-  test('refuses input past 1 GiB before reading it', async () => {
+  test('refuses input past 63.5 GiB before reading it, in both put and dry-run', async () => {
+    assert.equal(MAX_ENCRYPTED_BYTES, SIZE_CONSTANTS.MAX_UPLOAD_SIZE)
     const credentials = await holder()
     const dir = await tempDir()
-    const big = join(dir, 'huge.bin')
-    await writeFile(big, '')
-    await truncate(big, 1024 * 1024 * 1024 + 1)
     const { backend, calls } = fakeBackend()
     const ctx = await context(backend)
-    await assert.rejects(encryptedPut(ctx, credentials, big), (error) => {
+    // Both sizes pass `MAX_ENCRYPTED_BYTES` once `wrapOverhead` is added: the
+    // first fits in a raw piece alone, and the second passes the piece limit.
+    for (const bytes of [MAX_ENCRYPTED_BYTES, MAX_ENCRYPTED_BYTES + 1]) {
+      const big = join(dir, `huge-${bytes}.bin`)
+      await writeFile(big, '')
+      await truncate(big, bytes)
+      for (const attempt of [
+        () => encryptedPut(ctx, credentials, big),
+        () => estimateEncryptedPut({ path: big, network: 'calibration' }),
+      ]) {
+        await assert.rejects(attempt, (error) => {
+          assert.ok(isCliError(error))
+          assert.equal(error.code, 'invalid_input')
+          assert.match(
+            error.message,
+            new RegExp(`more than the ${MAX_ENCRYPTED_BYTES} bytes`)
+          )
+          assert.ok(!error.message.includes('huge-'))
+          return true
+        })
+      }
+      await rm(big, { force: true })
+    }
+    // A missing file with size at the cap fails with `invalid_input` (not
+    // `source_changed` / `ENOENT`), proving planning never opens the stream.
+    const missingAtCap = {
+      root: join(dir, 'does-not-exist-cap.bin'),
+      kind: 'file' as const,
+      input: {
+        type: 'file' as const,
+        name: 'does-not-exist-cap.bin',
+        size: MAX_ENCRYPTED_BYTES,
+      },
+      files: 1,
+    }
+    await assert.rejects(
+      planEncrypted(missingAtCap, undefined, 'calibration'),
+      (error) => {
+        assert.ok(isCliError(error))
+        assert.equal(error.code, 'invalid_input')
+        assert.match(
+          error.message,
+          new RegExp(`more than the ${MAX_ENCRYPTED_BYTES} bytes`)
+        )
+        return true
+      }
+    )
+    assert.equal(calls.upload, 0)
+    assert.deepEqual(operations(ctx), [])
+  })
+
+  test('allows an input over 1 GiB past the pre-hash cap and budgets > 1 GiB uploads', async () => {
+    const dir = await tempDir()
+    const overOneGib = 1024 * 1024 * 1024 + 1
+    // A missing file over 1 GiB passes the pre-hash cap and attempts to open
+    // the file (failing with `ENOENT`, not `more than ... bytes`).
+    const missingOverOneGib = {
+      root: join(dir, 'does-not-exist-1gib.bin'),
+      kind: 'file' as const,
+      input: {
+        type: 'file' as const,
+        name: 'does-not-exist-1gib.bin',
+        size: overOneGib,
+      },
+      files: 1,
+    }
+    await assert.rejects(
+      planEncrypted(missingOverOneGib, undefined, 'calibration'),
+      (error) => {
+        assert.ok(isCliError(error))
+        assert.equal(error.code, 'invalid_input')
+        assert.match(error.message, /Cannot read an input entry: ENOENT/)
+        return true
+      }
+    )
+    // Verify encryptedSize budgets a > 1 GiB inner CAR within MAX_ENCRYPTED_BYTES.
+    const twoGib = 2 * 1024 * 1024 * 1024
+    const budget = encryptedSize(
+      { contentLength: twoGib } as InnerCarPlan,
+      'team/notes'
+    )
+    assert.equal(budget, twoGib + wrapOverhead(twoGib, 'team/notes'))
+    assert.ok(budget <= MAX_ENCRYPTED_BYTES)
+  })
+
+  test('checks funds before staging encrypted.fee so unfunded puts leave nothing on disk', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend, calls } = fakeBackend({ unfunded: true })
+    const ctx = await context(backend)
+    await assert.rejects(encryptedPut(ctx, credentials, root), (error) => {
       assert.ok(isCliError(error))
-      assert.equal(error.code, 'invalid_input')
-      assert.match(error.message, /more than the 1073741824 bytes/)
-      assert.ok(!error.message.includes('huge.bin'))
+      assert.equal(error.code, 'insufficient_funds')
       return true
     })
     assert.equal(calls.upload, 0)
     assert.deepEqual(operations(ctx), [])
+    const staging = join(ctx.stagingDir('x'), '..')
+    assert.deepEqual(await readdir(staging).catch(() => []), [])
+  })
+
+  test('reports ENOSPC while writing staged encrypted.fee as invalid_input, not source_changed', async (t) => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend } = fakeBackend()
+    const ctx = await context(backend)
+    const realOpen = fsPromises.open
+    t.after(() => {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    })
+    mock.method(
+      fsPromises,
+      'open',
+      async (
+        path: Parameters<typeof realOpen>[0],
+        flags: string,
+        mode?: number
+      ) => {
+        const handle = await realOpen(path, flags, mode)
+        if (flags === 'wx') {
+          handle.write = (() =>
+            Promise.reject(
+              Object.assign(new Error('no space left on device'), {
+                code: 'ENOSPC',
+              })
+            )) as typeof handle.write
+        }
+        return handle
+      }
+    )
+    syncBuiltinESMExports()
+    await assert.rejects(encryptedPut(ctx, credentials, root), (error) => {
+      assert.ok(isCliError(error))
+      assert.equal(error.code, 'invalid_input')
+      assert.match(error.message, /Not enough free disk space/)
+      assert.match(error.message, /ENOSPC/)
+      return true
+    })
+    assert.deepEqual(operations(ctx), [])
+    const staging = join(ctx.stagingDir('x'), '..')
+    assert.deepEqual(await readdir(staging).catch(() => []), [])
+  })
+
+  test('removes staged encrypted.fee when saving the operation fails', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend } = fakeBackend()
+    const ctx = await context(backend)
+    ctx.db.exec('PRAGMA query_only = ON')
+    await assert.rejects(encryptedPut(ctx, credentials, root), /readonly/i)
+    assert.deepEqual(operations(ctx), [])
+    const staging = join(ctx.stagingDir('x'), '..')
+    assert.deepEqual(await readdir(staging).catch(() => []), [])
+  })
+
+  test('stops outer CAR packing immediately when aborted, without reaching placement', async () => {
+    const credentials = await holder()
+    const dir = await tempDir()
+    const file = join(dir, 'cancel-pack.bin')
+    // 4 MiB so packing reads multiple 1 MiB chunks.
+    await writeFile(file, Buffer.alloc(4 * 1024 * 1024, 7))
+    const { backend, calls } = fakeBackend()
+    const ctx = await context(backend)
+    const controller = new AbortController()
+    ctx.signal = controller.signal
+    ctx.progress = (event) => {
+      if (event.phase === 'packing') controller.abort(new Error('cancelled'))
+    }
+    await assert.rejects(encryptedPut(ctx, credentials, file), {
+      message: 'cancelled',
+    })
+    // Pre-staging quote ran once; runPut must not call selectPlacement again after abort.
+    assert.equal(calls.select.length, 1)
+    assert.equal(calls.upload, 0)
+    const [op] = operations(ctx)
+    assert.equal(op?.executionStatus, 'failed')
+    assert.equal(op?.error, 'Interrupted')
+    // Staged file stays so the interrupted operation can resume.
+    assert.ok(
+      (await stat(join(ctx.stagingDir(op?.id ?? ''), 'encrypted.fee'))).isFile()
+    )
+  })
+
+  test('continues with one copy when optional secondary lookup fails during preflight, and refreshes placement after staging', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend, calls } = fakeBackend()
+    backend.selectSecondaryPlacement = () =>
+      Promise.reject(new Error('secondary discovery down'))
+    const ctx = await context(backend)
+    const phases: string[] = []
+    ctx.progress = (event) => phases.push(event.phase)
+
+    const result = await encryptedPut(ctx, credentials, root)
+    assert.equal(result.state, 'ready')
+    assert.equal(result.resource.copies.length, 1)
+    assert.equal(calls.select.length, 2)
+    assert.equal(phases.filter((phase) => phase === 'placing').length, 1)
+    assert.ok(
+      (result.copyFailures ?? []).some((f) =>
+        f.error.includes('secondary discovery down')
+      )
+    )
+  })
+
+  test('reports upper-bound depositNeeded on preflight insufficient_funds so one deposit covers the outer CAR', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const source = await inspectEncrypted(root)
+    const plan = await planEncrypted(source, undefined, 'calibration')
+    const upperBound = encryptedSize(plan, undefined)
+    const quotedSizes: number[] = []
+    const { backend } = fakeBackend()
+    const realQuote = backend.quote.bind(backend)
+    backend.quote = async (opts) => {
+      quotedSizes.push(opts.size)
+      const base = await realQuote(opts)
+      return {
+        ...base,
+        ready: false,
+        depositNeeded: BigInt(opts.size) * 100n,
+      }
+    }
+    const ctx = await context(backend)
+
+    await assert.rejects(encryptedPut(ctx, credentials, root), (error) => {
+      assert.ok(isCliError(error))
+      assert.equal(error.code, 'insufficient_funds')
+      // Preflight gates on `plan.contentLength`, then quotes `upperBound` for the deposit.
+      assert.deepEqual(quotedSizes, [plan.contentLength, upperBound])
+      assert.equal(
+        (error.details as { depositNeeded?: string }).depositNeeded,
+        (BigInt(upperBound) * 100n).toString()
+      )
+      return true
+    })
+    assert.deepEqual(operations(ctx), [])
+  })
+
+  test('re-selects providers after staging so a secondary data set terminated during staging does not block upload', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend } = fakeBackend({ secondaryProviders: [8n, 9n] })
+    let secondaryCalls = 0
+    const realSecondary = backend.selectSecondaryPlacement.bind(backend)
+    backend.selectSecondaryPlacement = async (opts) => {
+      secondaryCalls++
+      if (secondaryCalls === 1) {
+        // Preflight sees provider 8 with an existing data set that later terminates.
+        return {
+          providerId: 8n,
+          serviceURL: 'https://sp8.example',
+          payee: '0x0000000000000000000000000000000000000008',
+          dataSetId: 55n,
+          clientDataSetId: 55n,
+        }
+      }
+      return await realSecondary(opts)
+    }
+    const realQuote = backend.quote.bind(backend)
+    backend.quote = async (opts) => {
+      // After preflight (size > plan.contentLength), data set 55 is terminated.
+      if (
+        secondaryCalls >= 2 &&
+        opts.placements.some((p) => p.dataSetId === 55n)
+      ) {
+        throw new Error('data set 55 terminated')
+      }
+      return await realQuote(opts)
+    }
+    const ctx = await context(backend)
+
+    const result = await encryptedPut(ctx, credentials, root)
+    assert.equal(result.state, 'ready')
+    assert.equal(result.resource.copies.length, 2)
+  })
+
+  test('preflight uses the inner CAR lower bound so wallets funded for the exact outer CAR succeed', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const source = await inspectEncrypted(root)
+    const plan = await planEncrypted(source, undefined, 'calibration')
+    const upperBound = encryptedSize(plan, undefined)
+    const quotedSizes: number[] = []
+    const { backend } = fakeBackend()
+    const realQuote = backend.quote.bind(backend)
+    backend.quote = async (opts) => {
+      quotedSizes.push(opts.size)
+      const base = await realQuote(opts)
+      // Affordable for anything strictly below the wrapOverhead upper bound
+      // (including the actual outer CAR), unaffordable at the upper bound.
+      const ready = opts.size < upperBound
+      return { ...base, ready, depositNeeded: ready ? 0n : 10n ** 18n }
+    }
+    const ctx = await context(backend)
+
+    const result = await encryptedPut(ctx, credentials, root)
+    assert.equal(result.state, 'ready')
+    assert.equal(quotedSizes.length, 2)
+    assert.equal(quotedSizes[0], plan.contentLength)
+    assert.ok(
+      (quotedSizes[1] ?? 0) > plan.contentLength &&
+        (quotedSizes[1] ?? 0) < upperBound
+    )
+  })
+
+  test('sweeps orphaned staging directories from crashed runs before staging, keeping saved operations', async () => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend } = fakeBackend({ failUploadOnce: true })
+    const ctx = await context(backend)
+    // Create one real failed operation whose staged file must be kept.
+    await assert.rejects(encryptedPut(ctx, credentials, root))
+    const [savedOp] = operations(ctx)
+    assert.ok(savedOp)
+
+    // Create two orphaned staging directories with no state.db row: one with
+    // no PID marker and one with a dead PID.
+    const orphanNoPid = ctx.stagingDir('op_orphan_nopid')
+    const orphanDeadPid = ctx.stagingDir('op_orphan_dead')
+    await mkdir(orphanNoPid, { recursive: true })
+    await writeFile(join(orphanNoPid, 'encrypted.fee'), 'stale')
+    await mkdir(orphanDeadPid, { recursive: true })
+    await writeFile(join(orphanDeadPid, '.staging-pid'), '999999999')
+    await writeFile(join(orphanDeadPid, 'encrypted.fee'), 'stale')
+
+    const result = await encryptedPut(ctx, credentials, root)
+    assert.equal(result.state, 'ready')
+    await assert.rejects(stat(orphanNoPid), { code: 'ENOENT' })
+    await assert.rejects(stat(orphanDeadPid), { code: 'ENOENT' })
+    // Saved operation's staged file stays untouched so resume still works.
+    assert.ok(
+      (await stat(join(ctx.stagingDir(savedOp.id), 'encrypted.fee'))).isFile()
+    )
+
+    // A staging directory belonging to another live process (e.g. parent PID)
+    // is never swept.
+    if (process.ppid > 0 && process.ppid !== process.pid) {
+      const liveSibling = ctx.stagingDir('op_live_sibling')
+      await mkdir(liveSibling, { recursive: true })
+      await writeFile(join(liveSibling, '.staging-pid'), String(process.ppid))
+      await writeFile(join(liveSibling, 'encrypted.fee'), 'in-flight')
+      const next = await encryptedPut(ctx, credentials, root)
+      assert.equal(next.state, 'ready')
+      assert.ok((await stat(join(liveSibling, 'encrypted.fee'))).isFile())
+      await rm(liveSibling, { recursive: true, force: true })
+    }
+  })
+
+  test('maps statfs and close errors during staging to invalid_input, preserving write errors', async (t) => {
+    const credentials = await holder()
+    const { root } = await secretFolder()
+    const { backend } = fakeBackend()
+    const ctx = await context(backend)
+    const realStatfs = fsPromises.statfs
+    const realOpen = fsPromises.open
+    t.after(() => {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    })
+
+    // 1. statfs EIO -> invalid_input, never source_changed.
+    mock.method(fsPromises, 'statfs', () =>
+      Promise.reject(Object.assign(new Error('io error'), { code: 'EIO' }))
+    )
+    syncBuiltinESMExports()
+    await assert.rejects(encryptedPut(ctx, credentials, root), (error) => {
+      assert.ok(isCliError(error))
+      assert.equal(error.code, 'invalid_input')
+      assert.match(error.message, /EIO/)
+      return true
+    })
+
+    // 2. write ENOSPC followed by close EDQUOT -> keeps the ENOSPC invalid_input.
+    mock.restoreAll()
+    mock.method(fsPromises, 'statfs', realStatfs)
+    mock.method(
+      fsPromises,
+      'open',
+      async (
+        path: Parameters<typeof realOpen>[0],
+        flags: string,
+        mode?: number
+      ) => {
+        const handle = await realOpen(path, flags, mode)
+        if (flags === 'wx') {
+          const realClose = handle.close.bind(handle)
+          handle.write = (() =>
+            Promise.reject(
+              Object.assign(new Error('no space'), { code: 'ENOSPC' })
+            )) as typeof handle.write
+          handle.close = (async () => {
+            await realClose()
+            throw Object.assign(new Error('quota exceeded'), { code: 'EDQUOT' })
+          }) as typeof handle.close
+        }
+        return handle
+      }
+    )
+    syncBuiltinESMExports()
+    await assert.rejects(encryptedPut(ctx, credentials, root), (error) => {
+      assert.ok(isCliError(error))
+      assert.equal(error.code, 'invalid_input')
+      assert.match(error.message, /Not enough free disk space/)
+      assert.match(error.message, /ENOSPC/)
+      return true
+    })
+  })
+
+  test('stops listEntries directory walk immediately when aborted', async (t) => {
+    const dir = await tempDir()
+    for (let i = 0; i < 10; i++) {
+      await writeFile(join(dir, `file-${i}.txt`), 'x')
+    }
+    const controller = new AbortController()
+    let lstatCalls = 0
+    const realLstat = fsPromises.lstat
+    t.after(() => {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    })
+    mock.method(
+      fsPromises,
+      'lstat',
+      async (...args: Parameters<typeof realLstat>) => {
+        lstatCalls++
+        const result = await realLstat(...args)
+        if (!controller.signal.aborted) {
+          controller.abort(new Error('walk aborted'))
+        }
+        return result
+      }
+    )
+    syncBuiltinESMExports()
+    await assert.rejects(
+      listEntries(dir, {
+        hideNames: true,
+        signal: controller.signal,
+      }),
+      { message: 'walk aborted' }
+    )
+    assert.equal(lstatCalls, 1)
+
+    // Aborting on the final lstat of a single-file directory also rejects.
+    const singleDir = await tempDir()
+    await writeFile(join(singleDir, 'only.txt'), 'x')
+    const lastController = new AbortController()
+    mock.restoreAll()
+    mock.method(
+      fsPromises,
+      'lstat',
+      async (...args: Parameters<typeof realLstat>) => {
+        const result = await realLstat(...args)
+        lastController.abort(new Error('last lstat aborted'))
+        return result
+      }
+    )
+    syncBuiltinESMExports()
+    await assert.rejects(
+      listEntries(singleDir, {
+        hideNames: true,
+        signal: lastController.signal,
+      }),
+      { message: 'last lstat aborted' }
+    )
+  })
+
+  test('aborts planFile mid-stream on the first chunk without reading to EOF', async (t) => {
+    const dir = await tempDir()
+    const file = join(dir, 'mid-stream-abort.bin')
+    const total = 8 * 1024 * 1024
+    await writeFile(file, Buffer.alloc(total, 3))
+    const controller = new AbortController()
+    let bytesRead = 0
+    const realCreateReadStream = fs.createReadStream
+    t.after(() => {
+      mock.restoreAll()
+      syncBuiltinESMExports()
+    })
+    mock.method(
+      fs,
+      'createReadStream',
+      (...args: Parameters<typeof realCreateReadStream>) => {
+        const stream = realCreateReadStream(...args)
+        stream.on('data', (chunk: Buffer | string) => {
+          bytesRead +=
+            typeof chunk === 'string' ? chunk.length : chunk.byteLength
+          if (!controller.signal.aborted) {
+            controller.abort(new Error('mid-stream stop'))
+          }
+        })
+        return stream
+      }
+    )
+    syncBuiltinESMExports()
+    await assert.rejects(planFile(file, { signal: controller.signal }), {
+      message: 'mid-stream stop',
+    })
+    assert.ok(
+      bytesRead > 0 && bytesRead < total,
+      `read ${bytesRead} of ${total}`
+    )
+  })
+
+  test('refuses input whose packed inner CAR plus overhead passes the cap', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'boundary-secret.bin')
+    const rawSize = 10_000
+    await writeFile(file, 'a'.repeat(rawSize))
+    const source = await inspectEncrypted(file)
+    const full = await planEncrypted(source, undefined, 'calibration')
+    const packedBudget = encryptedSize(full, undefined)
+    const rawBudget = rawSize + wrapOverhead(rawSize)
+    // Choose a cap between raw+overhead and packed+overhead so the pre-hash
+    // check passes and the post-pack check rejects.
+    const cap = packedBudget - 1
+    assert.ok(rawBudget <= cap, `expected ${rawBudget} <= ${cap}`)
+    await assert.rejects(
+      planEncrypted(source, undefined, 'calibration', { maxBytes: cap }),
+      (error) => {
+        assert.ok(isCliError(error))
+        assert.equal(error.code, 'invalid_input')
+        assert.match(
+          error.message,
+          new RegExp(`The packed input is .* more than the ${cap} bytes`)
+        )
+        assert.ok(!error.message.includes('boundary-secret.bin'))
+        return true
+      }
+    )
   })
 
   test('checks free disk space before it encrypts, and saves nothing when short', async (t) => {
@@ -798,7 +1342,7 @@ describe('staging an encrypted put', () => {
     const stop = new AbortController()
     stop.abort()
     await assert.rejects(
-      planEncrypted(source, undefined, 'calibration', stop.signal),
+      planEncrypted(source, undefined, 'calibration', { signal: stop.signal }),
       { name: 'AbortError' }
     )
   })

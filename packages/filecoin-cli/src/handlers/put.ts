@@ -151,7 +151,7 @@ export default defineHandler(put, async (ctx) => {
         signal: ctx.signal,
       })
     } else {
-      estimate = await estimatePut({ ...options, backend })
+      estimate = await estimatePut({ ...options, backend, signal: ctx.signal })
     }
     const { placement, secondaryPlacement, quote } = estimate
     return ctx.ok({
@@ -222,6 +222,7 @@ export default defineHandler(put, async (ctx) => {
       providerId: options.providerId,
       includeHidden: options.includeHidden,
       group: grant.group,
+      dataSetMetadata: grant.dataSetMetadata,
       network: app.network,
       credentials: {
         sessionKey: credentials.privateKey,
