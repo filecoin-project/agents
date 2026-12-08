@@ -7,8 +7,10 @@ The [agent plugin](/agents/plugin) includes the skill. Install the skill on its 
 ## Install
 
 ```sh
-npx skills add filecoin-project/agents
+npx skills add filecoin-project/agents --skill filecoin
 ```
+
+To install the skill for your user instead of the current project, add `-g`.
 
 `npx skills add https://poc.filecoin.cloud` installs the same skill from this site. Agents that support [agent skills discovery](https://github.com/cloudflare/agent-skills-discovery-rfc) find the skill at [`/.well-known/agent-skills/index.json`](/.well-known/agent-skills/index.json).
 

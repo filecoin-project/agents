@@ -20,14 +20,14 @@ To install one part yourself, pick it here:
 
 <!-- cards -->
 
-- [Agent plugin](/agents/plugin): Install the agent skill and the MCP server together in Claude Code, Codex, or Cursor.
+- [Agent plugin](/agents/plugin): Install the agent skill and the MCP server together in supported agents, such as Claude Code, Codex, and Cursor.
 - [Skills](/agents/skills): Install the agent skill alone in any agent with a shell.
 - [MCP](/agents/mcp): Add read-only tools to a chat app or an editor.
 - [Markdown and agent discovery](/agents/discovery): Read the docs as Markdown, and find the files that describe the site to agents.
 
 <!-- /cards -->
 
-If yours is a cloud agent, a browser agent, or a chat app, start at [Agents](/agents).
+For a browser agent, a chat app, or manual cloud-agent setup, start at [Agents](/agents).
 
 ## Use the CLI
 

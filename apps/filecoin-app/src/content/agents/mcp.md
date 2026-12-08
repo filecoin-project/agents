@@ -18,7 +18,7 @@ https://mcp.filecoin.io
 
 Each link opens the app with the server filled in. The app adds the server after you confirm. The Claude link opens claude.ai. The Cursor and VS Code links need the app on your computer.
 
-The [agent plugin](/agents/plugin) adds the server in Claude Code, Codex, and Cursor, with the agent skill. To add the server alone, run a command:
+The [agent plugin](/agents/plugin) adds the server with the agent skill in supported agents, such as Claude Code, Codex, and Cursor. To add the server alone, run a command:
 
 <!-- tabs -->
 
@@ -50,14 +50,14 @@ In ChatGPT and other apps without an install link, add the URL as a custom conne
 
 The server offers one read-only tool for each [API](/docs/api) data route, plus `search_docs`. Each data tool requires a `network` argument.
 
-| Tool                                               | Reads                                                                                 |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `get_status`                                       | Indexer progress                                                                      |
-| `list_providers`, `get_provider`                   | Storage providers                                                                     |
-| `list_data_sets`, `get_data_set`                   | Data sets                                                                             |
-| `list_data_set_pieces`, `get_piece`, `list_pieces` | Pieces                                                                                |
-| `list_rails`, `get_rail`, `list_rail_settlements`  | Filecoin Pay rails and settlements                                                    |
-| `list_session_keys`, `list_session_key_events`     | Session keys and their history                                                        |
-| `search_docs`                                      | Page excerpts from the [Filecoin docs](https://docs.filecoin.io) that match a `query` |
+| Tool                                               | Reads                                                                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `get_status`                                       | Indexer progress                                                                                                    |
+| `list_providers`, `get_provider`                   | Storage providers                                                                                                   |
+| `list_data_sets`, `get_data_set`                   | Data sets                                                                                                           |
+| `list_data_set_pieces`, `get_piece`, `list_pieces` | Pieces                                                                                                              |
+| `list_rails`, `get_rail`, `list_rail_settlements`  | Filecoin Pay rails and settlements                                                                                  |
+| `list_session_keys`, `list_session_key_events`     | Session keys and their history                                                                                      |
+| `search_docs`                                      | Page excerpts from the [Filecoin docs](https://docs.filecoin.io) that match a `query`. Takes `query`, not `network` |
 
-The server allows 60 requests a minute per IP. [Limits](/docs/api#limits) describes the responses over the limit.
+The server allows 60 requests a minute per IP. [Limits](/docs/api#limits) describes the response over the limit.

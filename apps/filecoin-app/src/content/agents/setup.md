@@ -1,25 +1,18 @@
 # Agent setup guide
 
-Follow these steps to set up `filecoin` for your user. `filecoin` stores files and folders on Filecoin and returns links to share. It needs a shell and Node.js. If you have no shell, add the read-only [MCP server](https://poc.filecoin.cloud/agents/mcp.md) instead.
+Follow these steps to set up `filecoin` for your user. `filecoin` stores files and folders on Filecoin and returns links to share.
 
-A person owns the wallet and approves what you may do. Never ask for a private key or a seed phrase. Stay on the calibration test network unless the user asks for mainnet.
+A person owns the wallet and approves what you may do. Never ask for a wallet private key, a session key, or a seed phrase in the chat. The `filecoin` CLI uses a scoped, expiring session key that cannot move funds.
 
-1. Run `node --version`. If Node.js is missing, tell the user and stop. If it is older than 24, install the current LTS version and continue. If your disk is gone when the session ends, such as in a cloud sandbox, the Node.js that you install is gone too. In that case, also tell the user to set Node.js 24 or newer in the cloud agent's environment settings.
+Follow [Local computer](#local-computer) if your disk persists between sessions, or [Cloud sandbox](#cloud-sandbox) if your disk resets when the session ends. Then finish with [Check status](#check-status).
 
-2. If your disk is gone when the session ends, such as in a cloud sandbox, don't install anything. Files that you install are gone with the session. Instead, follow these steps, then go to step 5. Otherwise, go to step 3.
-   1. Tell the user to add `filecoin` in their cloud agent's account settings, so that every new session has it. If the agent supports plugins, they add the [agent plugin](https://poc.filecoin.cloud/agents/plugin.md) from `filecoin-project/agents`. Otherwise, they add the [agent skill](https://poc.filecoin.cloud/agents/skills.md) from `filecoin-project/agents`, and `https://mcp.filecoin.io` as an MCP server or connector.
+## Local computer
 
-   2. Tell the user how to give you a session key that outlives the session. On the Filecoin Pay console's [session keys page](https://pay.filecoin.cloud/console/session-keys), they select **New session key** and authorize the key with their wallet, on the network that you use. The console shows the key once, as `SESSION_KEY` and `WALLET_ADDRESS`. In the cloud agent's environment settings, they add the `SESSION_KEY` value as `FILECOIN_SESSION_KEY`, and the `WALLET_ADDRESS` value as `FILECOIN_ROOT_ADDRESS`. Both must be environment variables that your commands can read. A secret that only the setup script sees, or that you see as a placeholder, doesn't work. Tell them to keep `FILECOIN_SESSION_KEY` private. If teammates share the environment, they add it as a personal value, because a task that can read the key can store files that the wallet pays for. Tell them never to paste the key into the chat.
+1. Run `node --version`. Never install Node.js yourself. If Node.js is missing or older than 24, tell the user to install Node.js 24 or newer and stop.
 
-   3. Stop until the user says that they added the variables. Don't run `filecoin login`. In step 5, check the result of `filecoin status`:
-      - If `session.state` is `none`, the variables didn't reach your commands. Settings often reach only new sessions. Ask the user to start a new session in the environment that has the variables.
-      - If the error is `invalid_input` for `sessionKey` or `rootAddress`, a value is missing, is a placeholder, or has the wrong format. `FILECOIN_SESSION_KEY` is `0x` and 64 hex characters, and `FILECOIN_ROOT_ADDRESS` is `0x` and 40 hex characters. Ask the user to check both names and values in the settings. Don't print the values.
+2. Tell the user what you are about to install, then install it for your agent. You load what you installed in your next session, so follow the rest of this guide to finish setup in this session.
 
-      If the platform can't pass both values to your commands as private environment variables, offer the read-only MCP server instead. Never ask for the key in the chat.
-
-3. Tell the user what you are about to install, then install it for your agent.
-
-   If your agent is in this table, install the [agent plugin](https://poc.filecoin.cloud/agents/plugin.md):
+   If your agent is in this table, install the [agent plugin](https://poc.filecoin.cloud/agents/plugin). The plugin includes both the agent skill and the read-only MCP server:
 
    | Agent              | Target           |
    | ------------------ | ---------------- |
@@ -37,26 +30,48 @@ A person owns the wallet and approves what you may do. Never ask for a private k
    DO_NOT_TRACK=1 npx -y plugins add filecoin-project/agents --target <target> --yes
    ```
 
-   In any other agent, or if the command fails, install the agent skill into the project:
+   If the plugin install succeeds, go to step 3. Don't install the skill or MCP server separately.
+
+   Otherwise, or if `plugins add` fails, install the [agent skill](https://poc.filecoin.cloud/agents/skills) globally:
 
    ```sh
-   npx -y skills add filecoin-project/agents -y
+   npx -y skills add filecoin-project/agents --skill filecoin -g -y
    ```
 
-   Then add the read-only MCP server. Replace `<agent>` with your agent's name from `npx -y add-mcp list-agents`:
+   Then add the read-only [MCP server](https://poc.filecoin.cloud/agents/mcp). Replace `<agent>` with your agent's name from `npx -y add-mcp list-agents`:
 
    ```sh
    npx -y add-mcp https://mcp.filecoin.io -g -y -a <agent>
    ```
 
-   If your agent is not listed, or the command fails, add `https://mcp.filecoin.io` to the agent's MCP settings as a Streamable HTTP server. If you can't, give the user the URL.
+   If your agent is not listed, or the command fails, add `https://mcp.filecoin.io` to your agent's MCP settings as a Streamable HTTP server, or give the user the URL. If your agent can't use MCP, fall back to the read-only [REST API](https://poc.filecoin.cloud/docs/api.md) at `https://api.filecoin.io`.
 
-   The agent loads what you installed in its next session. To finish the setup in this session, follow the rest of this guide.
+3. Run `npx -y filecoin login`. If it returns an approval link, give the user the link and stop until they say that they approved it, then run `npx -y filecoin login --check` once. If `login` or `login --check` returns `permission_denied`, ignore its `next` steps and go to [Check status](#check-status).
 
-4. Run `npx -y filecoin login`. If it returns an approval link, give the user the link and stop until they say that they approved it. Then run `npx -y filecoin login --check`.
+## Cloud sandbox
 
-5. Run `npx -y filecoin status`. If a scope is `expired` or `not granted`, or `account.ready` is `false`, tell the user. If the output has `account.fundingUrl`, give the user that link.
+Files that you install on disk disappear when the session ends.
 
-6. When `createDataSet` and `addPieces` have an expiry date and `account.ready` is `true`, tell the user that the setup is done. Offer to store a file or a folder. Store only what the user names. Before you store it, check the size and the cost with `npx -y filecoin put <path> --dry-run`.
+1. Run `node --version`. If Node.js is missing or older than 24, install the current LTS version for this session. Also tell the user to set Node.js 24 or newer in the cloud agent's environment settings.
 
-Every command writes one JSON object, with `data` or `error`, then optional `next` steps. Give the user each step that is marked `by: "user"`. `npx -y filecoin --help` lists the commands, and the [CLI](https://poc.filecoin.cloud/docs/cli.md) page explains how they work.
+2. Run `npx -y filecoin status`. If `data.session.state` is `active`, or if the command returns `invalid_input` for `sessionKey` or `rootAddress`, go straight to [Check status](#check-status).
+
+3. Set up the skill and MCP access:
+   - **For this session.** If the sandbox can install tools, install the [agent skill](https://poc.filecoin.cloud/agents/skills) and add the [MCP server](https://poc.filecoin.cloud/agents/mcp) at `https://mcp.filecoin.io`, following step 2 of [Local computer](#local-computer). Otherwise, fetch the skill from `https://poc.filecoin.cloud/.well-known/agent-skills/filecoin/SKILL.md` for this session and use the read-only [REST API](https://poc.filecoin.cloud/docs/api.md) at `https://api.filecoin.io`.
+   - **For future sessions.** Tell the user to add the `filecoin` [agent plugin](https://poc.filecoin.cloud/agents/plugin) from `filecoin-project/agents` in their cloud agent's account settings. If the platform doesn't support plugins, they add the skill from `filecoin-project/agents` and `https://mcp.filecoin.io` as an MCP server or connector.
+
+4. Choose how to authorize the session key:
+   - **Persistent environment variables.** Ask whether the platform can pass private environment variables to your commands at runtime, not only to setup scripts or as placeholders. If it can, tell the user to open the Filecoin Pay console's [session keys page](https://pay.filecoin.cloud/console/session-keys), select **New session key**, and authorize it with their wallet. They grant `createDataSet` and `addPieces`, plus `schedulePieceRemovals` if you should delete files. The console shows `SESSION_KEY` and `WALLET_ADDRESS` once. They add `SESSION_KEY` as `FILECOIN_SESSION_KEY` and `WALLET_ADDRESS` as `FILECOIN_ROOT_ADDRESS`, plus `FILECOIN_NETWORK=mainnet` for mainnet. Tell them to keep `FILECOIN_SESSION_KEY` private, as a personal value if teammates share the environment, and never paste it into the chat. Stop until they add the variables or start a new session with them, then go to [Check status](#check-status).
+   - **Per-session login.** If the platform can't pass private runtime environment variables, tell the user that you will log in for this session only, and that the key resets when the sandbox ends. Run `npx -y filecoin login --name "<agent> temp cloud session" --days 1`, replacing `<agent>` with your agent's name. Give the user the approval link and stop until they say that they approved it, then run `npx -y filecoin login --check` once. If `login` or `login --check` returns `permission_denied`, ignore its `next` steps. Then go to [Check status](#check-status).
+
+## Check status
+
+1. Run `npx -y filecoin status`. Check that `data.session.scopes.createDataSet` and `data.session.scopes.addPieces` have expiry dates, ignoring `terminateService`, and that `data.account.ready` is `true`.
+   - If `data.session.state` is `none` or the error is `invalid_input` for `sessionKey` or `rootAddress`, ask the user to verify the cloud environment variables without printing them, or use per-session `npx -y filecoin login --name "<agent> temp cloud session" --days 1`.
+   - If `data.account.ready` is `false`, give the user `data.account.fundingUrl`, stop until they finish, and re-run `npx -y filecoin status`.
+
+2. Test read-only access. Call MCP `get_status` if loaded, or check `curl -sf https://mcp.filecoin.io/server-card`. If MCP isn't supported or fails, check `curl -sf https://api.filecoin.io/health` and use the read-only [REST API](https://poc.filecoin.cloud/docs/api.md) at `https://api.filecoin.io`.
+
+3. Once status is ready, tell the user setup is done and offer to store a file or a folder. Follow the `filecoin` skill at `https://poc.filecoin.cloud/.well-known/agent-skills/filecoin/SKILL.md` for storing, retrieving, and verifying.
+
+Every command writes one JSON object, with `data` or `error`, then optional `next` steps. Give the user each step that is marked `by: "user"`, unless a step above says otherwise. `npx -y filecoin --help` lists the commands, and `npx -y filecoin <command> --help` shows examples and flags. The [CLI](https://poc.filecoin.cloud/docs/cli.md) page explains how they work.
