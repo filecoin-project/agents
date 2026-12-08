@@ -32,15 +32,6 @@ import {
 /** Seconds to wait before retrying a root Curio has not indexed yet. */
 const INDEX_RETRY_SECONDS = 60
 
-/**
- * Refuse an output that exists, before any download: with `--force`, only a
- * regular file may be there, to be replaced. A folder or a symlink, even a
- * dangling one, is never replaced.
- */
-async function assertWritable(path: string, force: boolean): Promise<void> {
-  await claimOutput(path, { kind: 'file', overwrite: force })
-}
-
 /** Whether a 404 URL looks like a storage provider's Curio `/ipfs/` endpoint. */
 function isProviderIpfs404(url: string, redirected: boolean): boolean {
   if (!redirected) return false
@@ -109,7 +100,6 @@ function decryptRoot(
   options: {
     app: App
     output: string | undefined
-    force: boolean
     signal: AbortSignal | undefined
   }
 ): DecryptRoot {
@@ -124,7 +114,6 @@ function decryptRoot(
           network: options.app.network,
         },
         output: options.output,
-        overwrite: options.force,
         signal: options.signal,
       }),
   }
@@ -189,11 +178,7 @@ export default defineHandler(get, async (ctx) => {
     const rootCid = parsed.rootCid.toV1().toString()
     const destination = input.output ?? rootCid
     const output = resolve(destination)
-    await claimOutput(output, {
-      kind: 'file',
-      overwrite: input.force,
-      shown: destination,
-    })
+    await claimOutput(output, destination)
     let accessKey: Hex
     try {
       accessKey = shareKey(parsed, input.accessKey)
@@ -214,7 +199,6 @@ export default defineHandler(get, async (ctx) => {
       url: getUrl(app.apiUrl, app.network, rootCid),
       rootCid,
       output,
-      overwrite: input.force,
       notFound: ({ url, redirected }) =>
         isProviderIpfs404(url, redirected)
           ? new CliError({
@@ -247,7 +231,6 @@ export default defineHandler(get, async (ctx) => {
             envelope,
             key: { kind: 'share', share: parsed, accessKey },
             output: destination,
-            overwrite: input.force,
             signal: ctx.signal,
           }),
       },
@@ -265,20 +248,9 @@ export default defineHandler(get, async (ctx) => {
 
   const match = localResource(app, target)
   const resource = match?.resource
-  // A path given is checked before any request, on every route: as a folder
-  // when the resource says the output is one, and otherwise as a regular
-  // file, the most any route takes. Whatever this refuses, the route would
-  // refuse after downloading.
+  // A path given is checked before any request, on every route.
   if (input.output !== undefined) {
-    const folder =
-      resource?.kind === 'folder' &&
-      (resource.encrypted
-        ? input.decrypt
-        : Boolean(resource.rootCid) && !match?.byPieceCid)
-    await claimOutput(resolve(input.output), {
-      kind: folder ? 'folder' : 'file',
-      overwrite: input.force,
-    })
+    await claimOutput(resolve(input.output))
   }
 
   if (!resource) {
@@ -286,19 +258,17 @@ export default defineHandler(get, async (ctx) => {
     const url = getUrl(app.apiUrl, app.network, pieceCid ?? target)
     if (pieceCid) {
       const output = resolve(input.output ?? target)
-      if (!input.decrypt && !input.output) {
-        await assertWritable(output, input.force)
+      if (!input.decrypt && input.output === undefined) {
+        await claimOutput(output)
       }
       const piece = await getPiece({
         url,
         pieceCid,
         output,
-        overwrite: input.force,
         decrypt: input.decrypt
           ? decryptRoot('detect', () => grantsForGet(app), {
               app,
               output: input.output,
-              force: input.force,
               signal: ctx.signal,
             })
           : undefined,
@@ -338,14 +308,12 @@ export default defineHandler(get, async (ctx) => {
       url,
       rootCid,
       output: resolve(input.output ?? target),
-      overwrite: input.force,
       notFound: () => notFound(`No provider serves ${rootCid}.`),
       ...(input.decrypt
         ? {
             decrypt: decryptRoot('detect', () => grantsForGet(app), {
               app,
               output: input.output,
-              force: input.force,
               signal: ctx.signal,
             }),
           }
@@ -371,7 +339,6 @@ export default defineHandler(get, async (ctx) => {
     decryptRoot('require', async () => grants, {
       app,
       output: input.output,
-      force: input.force,
       signal: ctx.signal,
     })
   if (resource.rootCid && !wantsPiece) {
@@ -379,11 +346,6 @@ export default defineHandler(get, async (ctx) => {
       url: providerIpfsUrl(resource),
       rootCid: resource.rootCid,
       output: resolve(input.output ?? resource.name),
-      // An encrypted upload's DAG is one file, encrypted.fee, whatever the
-      // kind of what was encrypted.
-      overwrite:
-        (resource.kind === 'file' || Boolean(resource.encrypted)) &&
-        input.force,
       notFound: () => notIndexed(resource, target, input.decrypt),
       ...(decrypt ? { decrypt } : {}),
       signal: ctx.signal,
@@ -406,7 +368,6 @@ export default defineHandler(get, async (ctx) => {
       pieceCid: resource.pieceCid,
       // Never kept as stored: only where the copies are staged.
       output: input.output === undefined ? undefined : resolve(input.output),
-      overwrite: input.force,
       rootCid: resource.rootCid,
       decrypt,
       notFound: () =>
@@ -432,12 +393,11 @@ export default defineHandler(get, async (ctx) => {
   const output = resolve(
     input.output ?? (resource.rootCid ? `${resource.name}.car` : resource.name)
   )
-  if (!input.output) await assertWritable(output, input.force)
+  if (input.output === undefined) await claimOutput(output)
   const piece = await getPiece({
     url: providerPieceUrl(resource),
     pieceCid: resource.pieceCid,
     output,
-    overwrite: input.force,
     notFound: () =>
       notFound(`The provider does not have ${resource.pieceCid}.`),
     signal: ctx.signal,

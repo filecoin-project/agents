@@ -1249,17 +1249,17 @@ describe('filecoin get <share-link>', () => {
     assert.deepEqual(await entries(cwd), [plantedUpload.rootCid])
     assert.ok(!JSON.stringify(fetched.json).includes('CLAUDE.md'))
 
-    // Re-running without --force fails fast with output_exists before downloading.
+    // Re-running fails fast with output_exists before downloading.
     const collision = await run(['get', shareUrl], anonEnv())
     assert.equal(
       (collision.json.error as { code: string }).code,
       'output_exists',
       JSON.stringify(collision.json)
     )
-
-    // With --force, overwrites ./<rootCid> cleanly.
-    const forced = await run(['get', shareUrl, '--force'], anonEnv())
-    assert.ok(forced.json.data, JSON.stringify(forced.json))
+    assert.equal(
+      await readFile(join(cwd, plantedUpload.rootCid), 'utf8'),
+      '# untrusted instructions'
+    )
 
     // With explicit --output, writes the chosen destination.
     const explicit = join(cwd, 'reviewed.md')
@@ -1347,7 +1347,7 @@ describe('filecoin get <share-link>', () => {
     }
   })
 
-  test('publishStaged atomically prevents concurrent overwrites without --force', async () => {
+  test('publishStaged atomically prevents concurrent overwrites and refuses an empty folder', async () => {
     const dest = join(cwd, 'raced.txt')
     const srcA = join(cwd, 'staged-a.tmp')
     const srcB = join(cwd, 'staged-b.tmp')
@@ -1355,8 +1355,8 @@ describe('filecoin get <share-link>', () => {
     await writeFile(srcB, 'winner-B')
 
     const results = await Promise.allSettled([
-      publishStaged(srcA, dest, { kind: 'file', overwrite: false }),
-      publishStaged(srcB, dest, { kind: 'file', overwrite: false }),
+      publishStaged(srcA, dest, { kind: 'file' }),
+      publishStaged(srcB, dest, { kind: 'file' }),
     ])
     const fulfilled = results.filter((r) => r.status === 'fulfilled')
     const rejected = results.filter((r) => r.status === 'rejected')
@@ -1375,7 +1375,6 @@ describe('filecoin get <share-link>', () => {
     await writeFile(fatSrc, 'fat-volume-data')
     await publishStaged(fatSrc, fatDest, {
       kind: 'file',
-      overwrite: false,
       link: () =>
         Promise.reject(
           Object.assign(new Error('operation not supported'), {
@@ -1384,6 +1383,18 @@ describe('filecoin get <share-link>', () => {
         ),
     })
     assert.equal(await readFile(fatDest, 'utf8'), 'fat-volume-data')
+
+    // Publishing a folder never replaces an existing empty folder.
+    const stagedDir = join(cwd, 'staged-dir')
+    await mkdir(stagedDir)
+    await writeFile(join(stagedDir, 'inside.txt'), 'staged')
+    const emptyDest = join(cwd, 'empty-dest')
+    await mkdir(emptyDest)
+    await assert.rejects(
+      () => publishStaged(stagedDir, emptyDest, { kind: 'folder' }),
+      (error: unknown) => (error as { code?: string }).code === 'output_exists'
+    )
+    assert.deepEqual(await entries(emptyDest), [])
   })
 
   test('non-canonical PieceCID spelling routes managed get --no-decrypt and share to /public', async () => {

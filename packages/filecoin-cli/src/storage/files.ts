@@ -1,4 +1,4 @@
-import { type FileHandle, link, lstat, rename, rm } from 'node:fs/promises'
+import { type FileHandle, link, lstat, rename, unlink } from 'node:fs/promises'
 import { outputExists } from './get.ts'
 
 /**
@@ -42,44 +42,35 @@ export async function readFully(
 }
 
 /**
- * Check that `path` can take a new output of `kind`, and return whether a
- * file there will be replaced. Nothing may be there, or, with `overwrite`,
- * a regular file that a new file replaces. A symlink, even a dangling one,
- * a folder, or anything else is never replaced: `lstat` sees the entry
- * itself. Fails with `output_exists`, naming `shown`.
+ * Check that `path` does not exist. `lstat` sees every entry, including a
+ * dangling symlink. Fails with `output_exists`, naming `shown` (or `path`).
  */
-export async function claimOutput(
-  path: string,
-  options: { kind: 'file' | 'folder'; overwrite: boolean; shown?: string }
-): Promise<boolean> {
+export async function claimOutput(path: string, shown?: string): Promise<void> {
   const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined
     throw error
   })
-  if (!entry) return false
-  if (options.kind === 'file' && options.overwrite && entry.isFile()) {
-    return true
-  }
-  throw outputExists(options.shown ?? path)
+  if (!entry) return
+  throw outputExists(shown ?? path)
 }
 
 /**
  * Publish a staged file or folder at `source` to `destination` on the same
- * filesystem. For a regular file without `overwrite`, uses an atomic hard
- * `link` (`EEXIST` maps to `output_exists`) followed by best-effort unlink of
- * `source`, so concurrent downloads cannot overwrite each other's file. If
- * `link` fails with another error (such as `ENOTSUP` on FAT/exFAT volumes
- * without hard links), falls back to `claimOutput` + `rename`, which surfaces
- * real errors like `ENOENT`, `EACCES`, or `EROFS`. With `overwrite` or for a
- * folder, checks `claimOutput` and renames into place, mapping folder
- * collision errors to `output_exists`.
+ * filesystem without replacing an existing entry. For a regular file, uses an
+ * atomic hard `link` (`EEXIST` maps to `output_exists`) followed by
+ * best-effort `unlink` of `source`, so concurrent downloads cannot overwrite
+ * each other's file. If `link` fails with another error (such as `ENOTSUP` on
+ * FAT/exFAT volumes without hard links), falls back to {@link claimOutput} and
+ * `rename`, which surfaces real errors like `ENOENT`, `EACCES`, or `EROFS`.
+ * For a folder, checks {@link claimOutput} before `rename` (because POSIX
+ * `rename` replaces an empty directory) and maps collision errors to
+ * `output_exists`.
  */
 export async function publishStaged(
   source: string,
   destination: string,
   options: {
     kind: 'file' | 'folder'
-    overwrite: boolean
     shown?: string
     /** Injectable link implementation for testing filesystems without hard links. */
     link?: typeof link
@@ -87,7 +78,7 @@ export async function publishStaged(
 ): Promise<void> {
   const shown = options.shown ?? destination
   const linkFn = options.link ?? link
-  if (options.kind === 'file' && !options.overwrite) {
+  if (options.kind === 'file') {
     let linked = false
     try {
       await linkFn(source, destination)
@@ -98,11 +89,11 @@ export async function publishStaged(
       }
     }
     if (linked) {
-      await rm(source, { force: true }).catch(() => undefined)
+      await unlink(source).catch(() => undefined)
       return
     }
   }
-  await claimOutput(destination, options)
+  await claimOutput(destination, shown)
   try {
     await rename(source, destination)
   } catch (error) {

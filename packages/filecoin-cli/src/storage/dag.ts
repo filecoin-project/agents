@@ -55,8 +55,6 @@ export type DownloadDagOptions = {
   rootCid: string
   /** File or directory to extract the root into; must be absent. */
   output: string
-  /** Replace an existing file at `output`; a directory is never replaced. */
-  overwrite?: boolean
   /** Error for a 404, such as content the provider has not indexed yet. */
   notFound?: FetchContentOptions['notFound']
   /** Decrypt a root file that is an encrypted upload, instead of writing it. */
@@ -420,7 +418,6 @@ export async function downloadDag(
 ): Promise<DownloadDagResult> {
   const { decrypt } = options
   const output = resolve(options.output)
-  const overwrite = Boolean(options.overwrite)
   // `output` takes the download only when it is not decrypted: with
   // `decrypt`, it is checked once the walk knows. Each run stages in its own
   // sibling directory so concurrent downloads cannot interfere.
@@ -433,11 +430,11 @@ export async function downloadDag(
     await mkdir(staging, { mode: 0o700 })
     prepared = true
   }
-  const claim = async (kind: 'file' | 'folder') => {
-    await claimOutput(output, { kind, overwrite, shown: options.output })
+  const claim = async () => {
+    await claimOutput(output, options.output)
     if (decrypt) await prepare()
   }
-  if (!decrypt) await claim('file')
+  if (!decrypt) await claim()
   const root = CID.parse(options.rootCid)
   // Aborted when the walk fails, so the provider stops sending: leaving the
   // block loop does not cancel the body under the CAR reader.
@@ -482,7 +479,6 @@ export async function downloadDag(
       options.signal?.throwIfAborted()
       await publishStaged(tmp, output, {
         kind: walk.kind,
-        overwrite,
         shown: options.output,
       })
       await rm(staging, { recursive: true, force: true }).catch(() => undefined)
@@ -933,8 +929,8 @@ export async function readRootFilePrefix<T>(
 
 /** What {@link DagWalk} calls out to. */
 type WalkHooks = {
-  /** Check that the output can take a plain root of this kind. */
-  claim(kind: 'file' | 'folder'): Promise<void>
+  /** Check that the output path does not exist before writing a plain root. */
+  claim(): Promise<void>
   decrypt?: DecryptRoot | undefined
   /** Error for a folder root when `decrypt.mode` is `require`. */
   notFile?: (() => Error) | undefined
@@ -1218,7 +1214,7 @@ class DagWalk {
         invalid('The encrypted upload is a folder, not one encrypted file.')
       )
     }
-    await this.#hooks.claim(kind)
+    await this.#hooks.claim()
   }
 
   /**
@@ -1289,7 +1285,7 @@ class DagWalk {
       })
       return out
     }
-    await this.#hooks.claim('file')
+    await this.#hooks.claim()
     return await fileOut(path)
   }
 

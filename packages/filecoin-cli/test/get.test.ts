@@ -7,7 +7,16 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
@@ -237,4 +246,45 @@ test('get <unknown CID> is not_found when filecoin-api has no provider', async (
   const result = await run(['get', cid, '--output', join(work, 'missing')])
   assert.ok(result.error, JSON.stringify(result))
   assert.equal((result.error as { code: string }).code, 'not_found')
+})
+
+test('get refuses existing files, folders, and symlinks before any request', async () => {
+  const seen: string[] = []
+  server.use(...provider(seen))
+
+  const existingFile = join(work, 'existing-file')
+  await writeFile(existingFile, 'keep')
+  const existingDir = join(work, 'existing-dir')
+  await mkdir(existingDir)
+
+  for (const [target, output] of [
+    ['res_site', existingFile],
+    ['res_site', existingDir],
+    [site.pieceCid, existingFile],
+    [site.pieceCid, existingDir],
+  ]) {
+    const result = await run(['get', target, '--output', output])
+    assert.equal(
+      (result.error as { code: string }).code,
+      'output_exists',
+      `${target} -> ${output}: ${JSON.stringify(result)}`
+    )
+    const next = result.next as { description: string }[]
+    assert.equal(
+      next[0]?.description,
+      'Choose another path with --output, or delete the existing one'
+    )
+  }
+
+  if (process.platform !== 'win32') {
+    const dangling = join(work, 'dangling-link')
+    await symlink(join(work, 'does-not-exist'), dangling)
+    const linkResult = await run(['get', 'res_site', '--output', dangling])
+    assert.equal((linkResult.error as { code: string }).code, 'output_exists')
+    assert.ok((await lstat(dangling)).isSymbolicLink())
+  }
+
+  assert.deepEqual(seen, [])
+  assert.equal(await readFile(existingFile, 'utf8'), 'keep')
+  assert.deepEqual(await readdir(existingDir), [])
 })

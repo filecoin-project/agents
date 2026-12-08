@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import {
-  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -420,22 +419,15 @@ describe('get decrypts', () => {
     assert.equal((await readFile(join(cwd, 'big.bin'))).length, 1_100_000)
   })
 
-  test('replaces an existing file only with --force, and never a folder', async () => {
+  test('refuses an existing file or folder and leaves it intact', async () => {
     server.use(...provider([memo, plans]))
     await writeFile(join(cwd, 'memo.txt'), 'old')
     const refused = await run(['get', memo.rootCid], envWith(grant))
     assert.equal((refused.error as { code: string }).code, 'output_exists')
     assert.equal(await readFile(join(cwd, 'memo.txt'), 'utf8'), 'old')
 
-    const forced = await run(['get', memo.rootCid, '--force'], envWith(grant))
-    assert.ok(forced.data, JSON.stringify(forced))
-    assert.equal(
-      await readFile(join(cwd, 'memo.txt'), 'utf8'),
-      'a private memo\n'
-    )
-
     await mkdir(join(cwd, 'secret-plans'))
-    const folder = await run(['get', 'res_plans', '--force'], envWith(grant))
+    const folder = await run(['get', 'res_plans'], envWith(grant))
     assert.equal((folder.error as { code: string }).code, 'output_exists')
     assert.deepEqual(await entries(join(cwd, 'secret-plans')), [])
     assert.deepEqual(await entries(cwd), ['memo.txt', 'secret-plans'])
@@ -444,32 +436,30 @@ describe('get decrypts', () => {
 
 describe('get never replaces', () => {
   test(
-    'a symlink at the output, even a dangling one or with --force',
+    'a symlink at the output, including a dangling or live one',
     POSIX_ONLY,
     async () => {
       server.use(...provider([memo, plans]))
       const dangling = join(cwd, 'dangling')
       await symlink(join(work, 'nowhere'), dangling)
       for (const target of [memo.rootCid, 'res_plans']) {
-        for (const flags of [[], ['--force']]) {
-          const result = await run(
-            ['get', target, '--output', dangling, ...flags],
-            envWith(grant)
-          )
-          assert.equal(
-            (result.error as { code: string }).code,
-            'output_exists',
-            `${target} ${flags}: ${JSON.stringify(result)}`
-          )
-        }
+        const result = await run(
+          ['get', target, '--output', dangling],
+          envWith(grant)
+        )
+        assert.equal(
+          (result.error as { code: string }).code,
+          'output_exists',
+          `${target}: ${JSON.stringify(result)}`
+        )
       }
-      // A live link to a file, which --force would otherwise replace.
+      // A live link to a file.
       const file = join(work, 'linked-file')
       await writeFile(file, 'kept')
       const live = join(cwd, 'live')
       await symlink(file, live)
       const result = await run(
-        ['get', memo.rootCid, '--output', live, '--force'],
+        ['get', memo.rootCid, '--output', live],
         envWith(grant)
       )
       assert.equal((result.error as { code: string }).code, 'output_exists')
@@ -477,7 +467,7 @@ describe('get never replaces', () => {
       const piece = asPiece(new Uint8Array(randomBytes(3000)))
       const seen: string[] = []
       server.resetHandlers(...pieces([piece], seen))
-      for (const flags of [['--force'], ['--no-decrypt', '--force']]) {
+      for (const flags of [[], ['--no-decrypt']]) {
         const refused = await run(
           ['get', piece.pieceCid, '--output', dangling, ...flags],
           envWith()
@@ -492,7 +482,7 @@ describe('get never replaces', () => {
     }
   )
 
-  test('a folder at --output, even with --force, before any request on every route', async () => {
+  test('a folder or file at --output before any request on every route', async () => {
     const piece = asPiece(new Uint8Array(randomBytes(3000)))
     const seen: string[] = []
     server.use(...provider([memo, plans], seen), ...pieces([piece], seen))
@@ -505,7 +495,7 @@ describe('get never replaces', () => {
       plans.pieceCid,
       memo.rootCid,
     ]) {
-      for (const flags of [[], ['--force'], ['--no-decrypt', '--force']]) {
+      for (const flags of [[], ['--no-decrypt']]) {
         const result = await run(
           ['get', target, '--output', output, ...flags],
           envWith(grant)
@@ -517,14 +507,15 @@ describe('get never replaces', () => {
         )
       }
     }
-    // An encrypted folder can't replace a file, even with --force, and
-    // --output "" is the working directory.
+    // An existing file at --output, and --output "" (the working directory).
     const file = join(cwd, 'file')
     await writeFile(file, 'kept')
     for (const args of [
-      ['res_plans', '--output', file, '--force'],
+      ['res_plans', '--output', file],
+      ['res_plans', '--no-decrypt', '--output', file],
+      [memo.rootCid, '--output', file],
       ['res_plans', '--output', ''],
-      [plans.pieceCid, '--output', '', '--force'],
+      [plans.pieceCid, '--output', ''],
     ]) {
       const result = await run(['get', ...args], envWith(grant))
       assert.equal(
@@ -654,13 +645,10 @@ describe('get stages decrypted output', () => {
       }),
       ...provider([memo])
     )
-    await writeFile(join(cwd, 'memo.txt'), 'old')
-    await chmod(join(cwd, 'memo.txt'), 0o600)
-    const result = await run(['get', memo.rootCid, '--force'], envWith(grant))
+    const result = await run(['get', memo.rootCid], envWith(grant))
     const error = result.error as { code: string }
     assert.equal(error.code, 'verification_failed', JSON.stringify(result))
-    assert.equal(await readFile(join(cwd, 'memo.txt'), 'utf8'), 'old')
-    assert.deepEqual(await entries(cwd), ['memo.txt'])
+    assert.deepEqual(await entries(cwd), [])
   })
 
   test('a failed decryption leaves a sibling .filecoin-partial alone', async () => {
@@ -848,12 +836,6 @@ describe('get without decrypting', () => {
     const head = (await readFile(envelope)).subarray(0, ENVELOPE_PROBE_BYTES)
     assert.equal(await isEnvelope(head), true)
 
-    // res_plans is a folder, but its ciphertext is one file: --force replaces it.
-    const again = await run(
-      ['get', 'res_plans', '--no-decrypt', '--force', '--output', envelope],
-      envWith()
-    )
-    assert.ok(again.data, JSON.stringify(again))
     const taken = await run(
       ['get', 'res_plans', '--no-decrypt', '--output', envelope],
       envWith()
@@ -1106,23 +1088,18 @@ describe('get decrypts a PieceCID', () => {
     assert.deepEqual(await entries(cwd), [])
   })
 
-  test('replaces an existing file with a bare piece only with --force', async () => {
+  test('refuses an existing file with a bare piece', async () => {
     const piece = asPiece(new Uint8Array(randomBytes(3000)))
     server.use(...pieces([piece]))
     const output = join(cwd, 'existing')
+    await writeFile(output, 'old')
     for (const flags of [[], ['--no-decrypt']]) {
-      await writeFile(output, 'old')
       const taken = await run(
         ['get', piece.pieceCid, '--output', output, ...flags],
         envWith()
       )
       assert.equal((taken.error as { code: string }).code, 'output_exists')
-      const forced = await run(
-        ['get', piece.pieceCid, '--output', output, '--force', ...flags],
-        envWith()
-      )
-      assert.ok(forced.data, JSON.stringify(forced))
-      assert.deepEqual(new Uint8Array(await readFile(output)), piece.bytes)
+      assert.equal(await readFile(output, 'utf8'), 'old')
     }
     assert.deepEqual(await entries(cwd), ['existing'])
   })

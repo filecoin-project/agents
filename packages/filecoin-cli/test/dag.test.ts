@@ -315,11 +315,15 @@ test('downloadDag maps a 404 and checks the response type', async () => {
   )
 })
 
-test('downloadDag never replaces a directory, and a file only with overwrite', async () => {
+test('downloadDag never replaces an existing directory, file, or path created during download', async () => {
   const root = await tempDir()
   const dir = await site(root)
   const { car, rootCid } = await served(root, dir)
-  const fetch = carFetch(() => carStream(rootCid, dfsBlocks(car)))
+  let fetches = 0
+  const countingFetch = carFetch(() => {
+    fetches++
+    return carStream(rootCid, dfsBlocks(car))
+  })
   const existingDir = join(root, 'existing-dir')
   await mkdir(existingDir)
   await rejectsWith(
@@ -327,8 +331,7 @@ test('downloadDag never replaces a directory, and a file only with overwrite', a
       url: SP_URL,
       rootCid: rootCid.toString(),
       output: existingDir,
-      fetch,
-      overwrite: true,
+      fetch: countingFetch,
     }),
     'output_exists'
   )
@@ -339,35 +342,67 @@ test('downloadDag never replaces a directory, and a file only with overwrite', a
       url: SP_URL,
       rootCid: rootCid.toString(),
       output: existingFile,
-      fetch,
+      fetch: countingFetch,
     }),
     'output_exists'
   )
-  // A folder root never replaces a file, even with overwrite.
-  await rejectsWith(
-    downloadDag({
-      url: SP_URL,
-      rootCid: rootCid.toString(),
-      output: existingFile,
-      fetch,
-      overwrite: true,
-    }),
-    'output_exists'
-  )
+  assert.equal(fetches, 0)
   assert.equal(await readFile(existingFile, 'utf8'), 'old')
 
   const source = join(root, 'note.txt')
   await writeFile(source, 'new')
   const fileCar = join(root, 'note.car')
   const packed = await packFile(source, fileCar)
-  await downloadDag({
-    url: SP_URL,
-    rootCid: packed.rootCid.toString(),
-    output: existingFile,
-    overwrite: true,
-    fetch: carFetch(() => carStream(packed.rootCid, dfsBlocks(fileCar))),
-  })
-  assert.equal(await readFile(existingFile, 'utf8'), 'new')
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: packed.rootCid.toString(),
+      output: existingFile,
+      fetch: carFetch(() => {
+        fetches++
+        return carStream(packed.rootCid, dfsBlocks(fileCar))
+      }),
+    }),
+    'output_exists'
+  )
+  assert.equal(fetches, 0)
+  assert.equal(await readFile(existingFile, 'utf8'), 'old')
+
+  // An empty directory created during the download is not replaced on publish.
+  const racedDir = join(root, 'raced-dir')
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: rootCid.toString(),
+      output: racedDir,
+      fetch: carFetch(async function* () {
+        yield* carStream(rootCid, dfsBlocks(car))
+        await mkdir(racedDir)
+      }),
+    }),
+    'output_exists'
+  )
+  assert.deepEqual(await readdir(racedDir), [])
+
+  // A file created during the download is not replaced on publish.
+  const racedFile = join(root, 'raced-file')
+  await rejectsWith(
+    downloadDag({
+      url: SP_URL,
+      rootCid: packed.rootCid.toString(),
+      output: racedFile,
+      fetch: carFetch(async function* () {
+        yield* carStream(packed.rootCid, dfsBlocks(fileCar))
+        await writeFile(racedFile, 'appeared')
+      }),
+    }),
+    'output_exists'
+  )
+  assert.equal(await readFile(racedFile, 'utf8'), 'appeared')
+  assert.equal(
+    (await readdir(root)).some((name) => name.startsWith('.filecoin-partial-')),
+    false
+  )
 })
 
 test('downloadDag accepts a CIDv1 answer to a CIDv0 root', async () => {

@@ -45,7 +45,6 @@ export const get = defineCommand({
       .describe(
         'Output path (default: the resource name, with .car for the PieceCID of a CAR; the original name of your own encrypted upload; else the CID)'
       ),
-    force: z.boolean().default(false).describe('Overwrite an existing file'),
     decrypt: z
       .boolean()
       .default(true)
