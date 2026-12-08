@@ -35,7 +35,7 @@ Follow [Local computer](#local-computer) if your disk persists between sessions,
    Otherwise, or if `plugins add` fails, install the [agent skill](https://poc.filecoin.cloud/agents/skills) globally:
 
    ```sh
-   npx -y skills add filecoin-project/agents -g -y
+   npx -y skills add filecoin-project/agents --skill filecoin -g -y
    ```
 
    Then add the read-only [MCP server](https://poc.filecoin.cloud/agents/mcp). Replace `<agent>` with your agent's name from `npx -y add-mcp list-agents`:
@@ -74,4 +74,4 @@ Files that you install on disk disappear when the session ends.
 
 3. Once status is ready, tell the user setup is done and offer to store a file or a folder. Follow the `filecoin` skill at `https://poc.filecoin.cloud/.well-known/agent-skills/filecoin/SKILL.md` for storing, retrieving, and verifying.
 
-Every command writes one JSON object, with `data` or `error`, then optional `next` steps. Give the user each step that is marked `by: "user"`, unless a step above says otherwise. `npx -y filecoin --help` lists the commands, and the [CLI](https://poc.filecoin.cloud/docs/cli.md) page explains how they work.
+Every command writes one JSON object, with `data` or `error`, then optional `next` steps. Give the user each step that is marked `by: "user"`, unless a step above says otherwise. `npx -y filecoin --help` lists the commands, and `npx -y filecoin <command> --help` shows examples and flags. The [CLI](https://poc.filecoin.cloud/docs/cli.md) page explains how they work.

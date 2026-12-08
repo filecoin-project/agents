@@ -36,7 +36,7 @@ If you already added the MCP server on its own, remove it. Otherwise the agent h
 
 ## Web apps
 
-Web apps load the plugin from the `filecoin-project/agents` repository on GitHub:
+The Claude, Cursor, and ChatGPT web apps load the plugin from the `filecoin-project/agents` repository on GitHub:
 
 - **Claude.** In [**Customize > Plugins**](https://claude.ai/customize/plugins), select **Add > Add marketplace**. Enter `filecoin-project/agents`, then add the filecoin plugin.
 - **Cursor.** In [**Customize > Marketplace**](https://cursor.com/customize/marketplace), select **Add marketplace > Import from GitHub**. Enter `https://github.com/filecoin-project/agents`, then add the filecoin plugin.
@@ -46,4 +46,4 @@ Web apps load the plugin from the `filecoin-project/agents` repository on GitHub
 
 The plugin follows the [Agent Plugins](https://agent-plugins.org) format. Other agents that support the format can load the plugin from the repository's [`plugins/filecoin`](https://github.com/filecoin-project/agents/tree/main/plugins/filecoin) directory.
 
-In an agent that doesn't support plugins, install the [agent skill](/agents/skills#install) and the [MCP server](/agents/mcp#install) manually.
+In an agent that doesn't support plugins, install the [agent skill](/agents/skills#install) and the [MCP server](/agents/mcp#install) separately.

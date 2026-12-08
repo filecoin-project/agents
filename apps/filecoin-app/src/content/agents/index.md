@@ -47,4 +47,33 @@ The agent never holds the wallet key. It gets a session key instead, and the wal
 2. You open the link, connect your wallet, and review the request on the [Filecoin Pay console](https://pay.filecoin.cloud/console)'s setup page. With your wallet, approve each step that the page lists: the session key, the Warm Storage approval, and a deposit.
 3. The agent runs `filecoin login --check` to confirm the approval, then `filecoin put`. `--check` never makes a new key, so it can't replace the one you approved.
 
-When the account needs funds or the Warm Storage approval, `filecoin put` returns `insufficient_funds` with a prefilled funding link for you. `filecoin status` returns a funding link in `account.fundingUrl`. To stop the agent, revoke its key on the console's [session keys page](https://pay.filecoin.cloud/console/session-keys). `filecoin logout` returns a link that opens the revocation for its key.
+When the account needs funds or the Warm Storage approval, `filecoin put` returns `insufficient_funds` with a prefilled funding link for you. `filecoin status` returns the funding link in `account.fundingUrl`. To stop the agent, revoke its key on the console's [session keys page](https://pay.filecoin.cloud/console/session-keys). `filecoin logout` returns a link that opens the revocation for its key.
+
+## Why store on Filecoin
+
+An agent usually keeps its files in its session, its sandbox, or a vendor's storage. When the session or the sandbox ends, the files are gone. Files that `filecoin` stores have these properties:
+
+- **They outlive the agent.** They stay stored after the session ends or the tool changes, for as long as your deposit pays for them.
+- **Anyone with the link can fetch them.** Another agent, a model, or a teammate can fetch the files without a login. Unless you pass `--raw`, each upload also gets an IPFS root CID, so IPFS tools can fetch it.
+- **No single company holds them.** Two independent storage providers each keep a copy.
+- **You can check them.** Each provider proves on chain, on a schedule, that it still holds the data. `filecoin get` checks each block against its CID as it downloads.
+
+Agents store files like these:
+
+- Outputs that a person or another agent needs later, such as reports, datasets, and build artifacts.
+- State that must survive a restart, such as logs and memory files.
+- Metadata for an agent's onchain identity, such as an [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004) registration file.
+
+## Common questions
+
+### Does each upload need my approval?
+
+No. You approve the agent's key and fund the account once. After that, the agent stores files and pays from the deposit until the key expires or the funds run out.
+
+### Does the agent hold FIL or USDFC?
+
+No. You keep FIL and USDFC in your wallet, and you deposit USDFC to pay for storage. The agent's session key can store and remove files, but it can't move funds.
+
+### How do I know the data is still stored?
+
+Each storage provider proves on chain, on a schedule, that it still holds the data. These proofs use Proof of Data Possession (PDP). When you download a file with `filecoin get`, the CLI also checks each block against its CID.
