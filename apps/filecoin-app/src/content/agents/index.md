@@ -13,7 +13,7 @@ To set up a local or cloud agent, paste the prompt from [Set up your agent](/doc
 
 <!-- cards -->
 
-- [Agent plugin](/agents/plugin): Install the agent skill and the MCP server together in Claude Code, Codex, or Cursor.
+- [Agent plugin](/agents/plugin): Install the agent skill and the MCP server together in supported agents, such as Claude Code, Codex, and Cursor.
 - [Skills](/agents/skills): Install the agent skill alone in any agent with a shell.
 - [MCP](/agents/mcp): Add read-only tools to a chat app or an editor.
 - [Markdown and agent discovery](/agents/discovery): Read the docs as Markdown, and find the files that describe the site to agents.
@@ -31,13 +31,15 @@ Give the agent a key that outlives the session instead:
 
 The agent then skips `filecoin login`. To confirm that the key works, it runs `filecoin status`. The key expires, and it cannot move funds. Revoke it on the same page to stop the agent. Never paste the key into a chat.
 
+If the platform cannot pass private environment variables to the agent's commands at runtime, the agent can run `filecoin login --name "<agent> temp cloud session" --days 1` for a temporary session key that expires in 1 day and resets when the sandbox ends.
+
 `filecoin ls` lists the wallet's pieces from filecoin-api, so a new session sees what earlier ones stored. Refs and `filecoin operations` are in a local database that a new session does not have. [Find stored content](/docs/retrieve#find-stored-content) shows how to get content back without a ref.
 
 ## Browser agents
 
 filecoin-app registers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools. A browser agent can prepare a setup request without building a URL, and read the account, its data sets and pieces, and its session keys. The tools never sign anything. [Web app](/docs/app#webmcp-tools) lists them. WebMCP is an early preview that works in Chrome 149 and later. In other browsers, the agent opens a [setup link](/docs/app#setup-links).
 
-A browser agent cannot run the CLI. To store files while the agent watches, use the dashboard's [upload page](/dashboard/upload). A folder's browser link checks each block in the browser.
+A browser agent cannot run the CLI. To store files while the agent watches, use the dashboard's [upload page](/dashboard/upload). A CAR's browser link checks each block in the browser.
 
 ## Approve the agent's key
 

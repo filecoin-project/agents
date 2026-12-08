@@ -43,7 +43,7 @@ The session key cannot fund the account. `filecoin status` reports:
 
 When the account needs a deposit or the Warm Storage approval, `filecoin status` also returns a funding link. The link opens the console's setup page, which asks for both. The output always includes a link to the console home, where you manage funds, services, and approvals.
 
-`filecoin doctor` shows the network, RPC, Filecoin Pay console and filecoin-api origins, and folder that `filecoin` uses, with where each value came from.
+`filecoin doctor` shows the network, RPC, Filecoin Pay console and filecoin-api origins, config file, data folder, and credentials state, with where each setting came from. It also checks the state database and the RPC endpoint.
 
 ## Store and retrieve
 
@@ -63,7 +63,7 @@ filecoin delete 39723/0 --dry-run  # lists the copies a target names; signs noth
 
 `put` returns `urls.browser`, the link to share, and `urls.piece`, the exact stored bytes. [Retrieve and verify](/docs/retrieve) explains what each link and `filecoin get` check.
 
-Packing skips dot-named files and folders inside a folder and rejects symlinks. `--include-hidden` stores all the dot-named entries, such as `.env`, `.git`, and `.DS_Store`, which become public. Pass it to `put --dry-run` too, so the estimate counts and sizes the same files as the upload. The packed file or folder, or a file stored with `--raw`, must be between 127 bytes and 68,182,605,824 bytes (63.5 GiB).
+Packing skips dot-named files and folders inside a folder. It rejects symlinks, FIFOs, sockets, devices, and names containing `\`. `--include-hidden` stores all the dot-named entries, such as `.env`, `.git`, and `.DS_Store`, which become public. Pass it to `put --dry-run` too, so the estimate counts and sizes the same files as the upload. The packed file or folder, or a file stored with `--raw`, must be between 127 bytes and 68,182,605,824 bytes (63.5 GiB).
 
 `delete` takes a ref, a PieceCID, a root CID, or a `<dataSetId>/<pieceId>` from `ls`, and schedules removal of the copies it names. The providers then delete them. A ref or a CID removes every copy that the wallet pays for, including copies stored from another machine or by another tool. A `<dataSetId>/<pieceId>` removes one copy. With `--provider <id>`, `delete` removes only the copies on that provider. `--dry-run` lists the copies without signing. Without `--yes`, `delete` asks a person at a terminal to confirm. Everyone else, including agents, gets `confirmation_required` with a step for the user.
 
@@ -101,7 +101,7 @@ Each error has a stable `code`, and `filecoin schema <command>` lists the codes 
 | `FILECOIN_CONFIG_DIR`                           | Absolute path of the folder that holds `config.json` and `state.db`. Default: `~/Library/Application Support/filecoin` on macOS, `%LOCALAPPDATA%\filecoin` on Windows, and `$XDG_DATA_HOME/filecoin` elsewhere, which is `~/.local/share/filecoin` when `XDG_DATA_HOME` is not set |
 | `FILECOIN_RPC_URL`                              | RPC endpoint                                                                                                                                                                                                                                                                       |
 | `FILECOIN_CONSOLE_URL`                          | Filecoin Pay console origin for approval, funding, and revoke links. Default: `https://pay.filecoin.cloud`                                                                                                                                                                         |
-| `FILECOIN_API_URL`                              | filecoin-api origin for retrieval links. Default: `https://api.filecoin.io`                                                                                                                                                                                                        |
+| `FILECOIN_API_URL`                              | filecoin-api origin for retrieval links and piece and data-set reads. Default: `https://api.filecoin.io`                                                                                                                                                                           |
 | `DO_NOT_TRACK`, `FILECOIN_TELEMETRY`            | `DO_NOT_TRACK=1` or `FILECOIN_TELEMETRY=0` drops the `utm_*` tags from console links, as clipact's telemetry opt-outs. The tags tell the console's analytics that the visit came from the `filecoin` CLI, which flow printed the link, and which agent ran it, if any              |
 | `FILECOIN_OUTPUT`, `FILECOIN_AGENT`             | Override the output mode and agent detection                                                                                                                                                                                                                                       |
 

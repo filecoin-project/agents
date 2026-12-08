@@ -43,16 +43,16 @@ A breaking change, such as a removed or renamed field, ships under `/v2`. v1 the
 
 `GET /get/{cid}?network=mainnet&browser=false` redirects to where the content can be fetched. It never proxies the bytes. `network` defaults to `mainnet`.
 
-| CID                       | `browser`         | Redirect                                                                                                                               |
-| ------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| PieceCID v2 (`bafkzcib…`) | `false` or absent | The provider's `/public/{cid}`, or `/piece/{cid}` for a provider found through IPNI                                                    |
-| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the piece is a folder, otherwise the provider's `/public/{cid}` or, for IPNI, `/piece/{cid}` |
-| Other CID (IPFS content)  | `false` or absent | The provider's `/ipfs/{cid}`, for a folder root or for any file or block inside it                                                     |
-| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`                                                                                                    |
+| CID                       | `browser`         | Redirect                                                                                                                                        |
+| ------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| PieceCID v2 (`bafkzcib…`) | `false` or absent | The provider's `/public/{cid}`, or `/piece/{cid}` for a provider found through IPNI                                                             |
+| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the piece has an IPFS root CID, otherwise the provider's `/public/{cid}` or, for IPNI, `/piece/{cid}` |
+| Other CID (IPFS content)  | `false` or absent | The provider's `/ipfs/{cid}`, for a root CID or for any file or block inside it                                                                 |
+| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`                                                                                                             |
 
 `provider={id}` names a provider to redirect to when the indexer has no copy yet. It covers the time between a provider receiving a piece and the indexer seeing the commit. An indexed copy always takes precedence over `provider`. `filecoin put` adds `provider` to the early links it prints before the commit confirms.
 
-When neither the indexer nor `provider` has the CID, the route looks it up in [IPNI](https://cid.contact). It then redirects to a provider that serves the content over HTTPS. That provider can be outside Filecoin. The `X-Source` header says where the answer came from: `index`, `hint`, or `ipni`.
+When neither the indexer nor `provider` has the CID, the route looks it up in [IPNI](https://cid.contact). It then redirects to a provider that serves the content over HTTPS. That provider can be outside Filecoin. The `X-Source` header says where the answer came from: `index`, `hint`, or `ipni`. Requests for an IPFS CID with `browser=true` redirect straight to `inbrowser.link` without a lookup and omit `X-Source`.
 
 The route returns these errors:
 

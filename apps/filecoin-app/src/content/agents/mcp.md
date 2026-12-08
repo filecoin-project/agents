@@ -18,7 +18,7 @@ https://mcp.filecoin.io
 
 Each link opens the app with the server filled in. The app adds the server after you confirm. The Claude link opens claude.ai. The Cursor and VS Code links need the app on your computer.
 
-The [agent plugin](/agents/plugin) adds the server in Claude Code, Codex, and Cursor, with the agent skill. To add the server alone, run a command:
+The [agent plugin](/agents/plugin) adds the server with the agent skill in supported agents, such as Claude Code, Codex, and Cursor. To add the server alone, run a command:
 
 <!-- tabs -->
 
