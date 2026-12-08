@@ -1,6 +1,16 @@
 import { createReadStream } from 'node:fs'
-import { lstat, mkdir, open, rm, statfs } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  rename,
+  rm,
+  statfs,
+  writeFile,
+} from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   type InnerCarInput,
   type InnerCarPlan,
@@ -19,6 +29,7 @@ import {
   InputError,
 } from '@filecoin-project/encryption/errors'
 import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
+import { SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
 import { CliError } from 'clipact'
 import { grantRefused, grantRequired } from '../auth/grants.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
@@ -41,11 +52,20 @@ export { writeAll }
  */
 
 /**
- * The largest encrypted upload, in bytes, as filecoin-pin caps it: the
- * outer CAR of `encrypted.fee`, budgeted with `wrapOverhead`. `put --encrypt`
- * stages the whole envelope on disk.
+ * The largest encrypted upload, in bytes: the largest piece a plain `put`
+ * accepts (`SIZE_CONSTANTS.MAX_UPLOAD_SIZE`, 63.5 GiB), budgeted for the outer
+ * CAR of `encrypted.fee` with `wrapOverhead` (matching filecoin-pin).
+ * `put --encrypt` stages the whole envelope on disk after checking free space.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/blob/master/packages/synapse-core/src/utils/constants.ts
  */
-export const MAX_ENCRYPTED_BYTES = 1024 * 1024 * 1024
+export const MAX_ENCRYPTED_BYTES = SIZE_CONSTANTS.MAX_UPLOAD_SIZE
+
+/**
+ * Marker file holding the staging process's PID while `encrypted.fee` is being
+ * written, before `createOperation` records the operation in `state.db`.
+ */
+export const STAGING_PID_FILE = '.staging-pid'
 
 /** A file or folder checked for `put --encrypt`. */
 export type EncryptedSource = {
@@ -66,8 +86,12 @@ export type EncryptedSource = {
  */
 export async function inspectEncrypted(
   path: string,
-  options: { includeHidden?: boolean | undefined } = {}
+  options: {
+    includeHidden?: boolean | undefined
+    signal?: AbortSignal | undefined
+  } = {}
 ): Promise<EncryptedSource> {
+  options.signal?.throwIfAborted()
   const root = resolve(path)
   const stats = await lstat(root).catch(() => undefined)
   if (stats?.isSymbolicLink()) {
@@ -107,6 +131,7 @@ export async function inspectEncrypted(
   const { files, directories } = await listEntries(root, {
     includeHidden: options.includeHidden,
     hideNames: true,
+    signal: options.signal,
   })
   return {
     root,
@@ -211,19 +236,50 @@ function encryptionFailure(error: unknown, network: Network): unknown {
 }
 
 /**
+ * Map a filesystem error while writing the staged `encrypted.fee` so disk
+ * space and staging write failures are never misreported as unreadable input.
+ */
+function stagingWriteFailure(error: unknown): CliError {
+  const code =
+    error instanceof Error && 'code' in error ? String(error.code) : 'unknown'
+  if (code === 'ENOSPC' || code === 'EDQUOT') {
+    return invalidInput(
+      `Not enough free disk space to stage the encrypted upload (${code}). Free some space and run put again.`,
+      'path'
+    )
+  }
+  return invalidInput(
+    `Can't stage the encrypted upload (${code}). Check the state folder and run put again.`
+  )
+}
+
+/** Options for {@link planEncrypted}. */
+export type PlanEncryptedOptions = {
+  /** Stops reading the input. */
+  signal?: AbortSignal | undefined
+  /**
+   * Largest encrypted upload to allow, in bytes, outer CAR included. Defaults
+   * to {@link MAX_ENCRYPTED_BYTES}.
+   */
+  maxBytes?: number | undefined
+}
+
+/**
  * Pass 1: plan the inner CAR. Input whose encrypted upload could pass
- * {@link MAX_ENCRYPTED_BYTES} is refused before any hashing when the files
- * alone pass it, and otherwise once the plan is measured.
+ * `maxBytes` (default {@link MAX_ENCRYPTED_BYTES}) is refused before any
+ * hashing when the files plus `wrapOverhead` pass it, and otherwise once the
+ * plan is measured.
  */
 export async function planEncrypted(
   source: EncryptedSource,
   group: string | undefined,
   network: Network,
-  signal?: AbortSignal
+  options: PlanEncryptedOptions = {}
 ): Promise<InnerCarPlan> {
+  const { signal, maxBytes = MAX_ENCRYPTED_BYTES } = options
   try {
     return await planInnerCar(source.input, sourceOf(source, signal), {
-      maxBytes: MAX_ENCRYPTED_BYTES,
+      maxBytes,
       overhead: (carBytes) => wrapOverhead(carBytes, group),
     })
   } catch (error) {
@@ -282,10 +338,40 @@ export async function stageEncrypted(
   options: StageOptions
 ): Promise<StagedEnvelope> {
   const { dir, plan, group, network, signal } = options
-  await mkdir(dir, { recursive: true, mode: 0o700 })
+  // Publish `dir` atomically with `.staging-pid` already inside it so a
+  // concurrent `sweepOrphanedStaging` never sees an unmarked `op_*` directory.
+  const parent = dirname(dir)
+  await mkdir(parent, { recursive: true, mode: 0o700 }).catch(
+    (error: unknown) => {
+      throw stagingWriteFailure(error)
+    }
+  )
+  const tmpDir = await mkdtemp(join(parent, '.tmp-stage-')).catch(
+    (error: unknown) => {
+      throw stagingWriteFailure(error)
+    }
+  )
+  try {
+    await chmod(tmpDir, 0o700).catch((error: unknown) => {
+      throw stagingWriteFailure(error)
+    })
+    await writeFile(join(tmpDir, STAGING_PID_FILE), String(process.pid), {
+      mode: 0o600,
+    }).catch((error: unknown) => {
+      throw stagingWriteFailure(error)
+    })
+    await rename(tmpDir, dir).catch((error: unknown) => {
+      throw stagingWriteFailure(error)
+    })
+  } catch (error) {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
+    throw error
+  }
   try {
     const needed = encryptedSize(plan, group)
-    const disk = await statfs(dir)
+    const disk = await statfs(dir).catch((error: unknown) => {
+      throw stagingWriteFailure(error)
+    })
     const free = Number(disk.bavail) * Number(disk.bsize)
     if (free < needed) {
       throw invalidInput(
@@ -294,31 +380,46 @@ export async function stageEncrypted(
       )
     }
     const path = join(dir, ENCRYPTED_FILE_NAME)
-    const encryption = await encryptPlan(
-      plan,
-      sourceOf(options.source, signal),
-      {
-        credentials: { session: options.credentials },
-        dataSets: options.dataSets,
-        group,
-      }
-    )
+    // Open the staging file before deriving the piece key so an open failure
+    // never leaves an uncancelled envelope stream holding key bytes.
     // `wx`: a staging directory is new, so an existing file is not ours.
-    const handle = await open(path, 'wx', 0o600)
+    const handle = await open(path, 'wx', 0o600).catch((error: unknown) => {
+      throw stagingWriteFailure(error)
+    })
+    let closed = false
+    let result: StagedEnvelope
     try {
+      const encryption = await encryptPlan(
+        plan,
+        sourceOf(options.source, signal),
+        {
+          credentials: { session: options.credentials },
+          dataSets: options.dataSets,
+          group,
+        }
+      )
       for await (const chunk of encryption.envelope) {
         signal?.throwIfAborted()
-        await writeAll(handle, chunk)
+        await writeAll(handle, chunk).catch((error: unknown) => {
+          throw stagingWriteFailure(error)
+        })
       }
-      await handle.sync()
+      await handle.sync().catch((error: unknown) => {
+        throw stagingWriteFailure(error)
+      })
+      result = {
+        path,
+        group: encryption.labels['foc/group'],
+        dataSetMetadata: encryption.dataSetMetadata,
+      }
+      closed = true
+      await handle.close().catch((error: unknown) => {
+        throw stagingWriteFailure(error)
+      })
     } finally {
-      await handle.close()
+      if (!closed) await handle.close().catch(() => undefined)
     }
-    return {
-      path,
-      group: encryption.labels['foc/group'],
-      dataSetMetadata: encryption.dataSetMetadata,
-    }
+    return result
   } catch (error) {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
     signal?.throwIfAborted()

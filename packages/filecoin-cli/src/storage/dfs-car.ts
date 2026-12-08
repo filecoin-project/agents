@@ -73,6 +73,8 @@ export type PackOptions = WalkOptions & {
    * soon as the imported blocks pass it.
    */
   maxSize?: number | undefined
+  /** Stops reading and hashing the input. */
+  signal?: AbortSignal | undefined
 }
 
 /** A CAR planned by {@link planDirectory} or {@link planFile}. */
@@ -105,13 +107,21 @@ export async function planDirectory(
   dir: string,
   options: PackOptions = {}
 ): Promise<DfsCar> {
+  options.signal?.throwIfAborted()
   const root = resolve(dir)
   const name = basename(root)
   const { files, directories } = await listEntries(root, options)
+  options.signal?.throwIfAborted()
   const paths = new Map(
     files.map((file) => [`${name}/${file.path}`, join(root, file.path)])
   )
-  const candidates = directoryCandidates(root, name, files, directories)
+  const candidates = directoryCandidates(
+    root,
+    name,
+    files,
+    directories,
+    options.signal
+  )
   return await plan(dir, name, candidates, paths, files.length, options)
 }
 
@@ -124,17 +134,28 @@ export async function planFile(
   file: string,
   options: PackOptions = {}
 ): Promise<DfsCar> {
+  options.signal?.throwIfAborted()
   const path = resolve(file)
   const name = basename(path)
-  const candidates = [
-    {
+  const { signal } = options
+  function* candidates(): Generator<FileCandidate> {
+    signal?.throwIfAborted()
+    yield {
       path: name,
       content: createReadStream(path, {
         highWaterMark: UNIXFS_V1_2025_CHUNK_SIZE,
+        ...(signal ? { signal } : {}),
       }),
-    },
-  ]
-  return await plan(file, name, candidates, new Map([[name, path]]), 1, options)
+    }
+  }
+  return await plan(
+    file,
+    name,
+    candidates(),
+    new Map([[name, path]]),
+    1,
+    options
+  )
 }
 
 /** Bytes a block takes in a CAR: its length varint, CID, and bytes. */
@@ -184,15 +205,15 @@ async function plan(
 
   const sources = new Map<string, string>()
   let rootCid: CID | undefined
-  for await (const entry of importUnixfs(
-    candidates,
-    blockstore,
-    IMPORTER_OPTIONS
-  )) {
+  for await (const entry of importUnixfs(candidates, blockstore, {
+    ...IMPORTER_OPTIONS,
+    ...(options.signal ? { signal: options.signal } : {}),
+  })) {
     const path = paths.get(entry.path)
     if (path) sources.set(entry.cid.toString(), path)
     if (entry.path === name) rootCid = CID.decode(entry.cid.bytes)
   }
+  options.signal?.throwIfAborted()
   if (!rootCid) throw new Error(`Packing ${source} produced no root.`)
 
   const dag: Dag = { root: rootCid, nodes, leaves, sources }

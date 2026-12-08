@@ -126,7 +126,7 @@ export const put = defineCommand({
       .boolean()
       .default(false)
       .describe(
-        'Encrypt the file or folder before upload with a group key Grant from filecoin login --encrypt or filecoin grants request. Names, content, and the IPFS root stay private; size, owner, and group are public. At most 1 GiB'
+        'Encrypt the file or folder before upload with a group key Grant from filecoin login --encrypt or filecoin grants request. Names, content, and the IPFS root stay private; size, owner, and group are public. At most 63.5 GiB, outer CAR included'
       ),
     group: z
       .string()

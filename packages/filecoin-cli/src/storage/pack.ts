@@ -36,6 +36,8 @@ export type WalkOptions = {
    * and a file system error by its code, as an encrypted put must.
    */
   hideNames?: boolean | undefined
+  /** Stops walking the folder. */
+  signal?: AbortSignal | undefined
 }
 
 /** Why an entry cannot be packed, worded to follow its path. */
@@ -166,15 +168,20 @@ export async function listEntries(
    * there is not an error.
    */
   async function walk(dir: string, rejected = false): Promise<void> {
+    options.signal?.throwIfAborted()
     /** Ignore a filesystem error under a rejected directory. */
     const ignore = (error: unknown): undefined => {
+      if (options.signal?.aborted) throw error
       if (!rejected) throw error
     }
     const names = ((await readdir(dir).catch(ignore)) ?? []).sort()
+    options.signal?.throwIfAborted()
     for (const name of names) {
+      options.signal?.throwIfAborted()
       if (!options.includeHidden && name.startsWith('.')) continue
       const path = join(dir, name)
       const stats = await lstat(path).catch(ignore)
+      options.signal?.throwIfAborted()
       if (!stats) continue
       const rel = relative(root, path).split(sep).join('/')
       const kind = unsupportedKind(name, stats)
@@ -190,12 +197,15 @@ export async function listEntries(
   }
   if (options.hideNames) {
     await walk(root).catch((error: unknown) => {
+      options.signal?.throwIfAborted()
       throw hiddenWalkError(error)
     })
+    options.signal?.throwIfAborted()
     if (unsupported.length > 0) throw hiddenEntries(unsupported)
     return { files, directories }
   }
   await walk(root)
+  options.signal?.throwIfAborted()
   if (unsupported.length > 0) throw unsupportedEntries(unsupported)
   return { files, directories }
 }
@@ -208,13 +218,17 @@ export function* directoryCandidates(
   root: string,
   name: string,
   files: PackEntry[],
-  directories: string[]
+  directories: string[],
+  signal?: AbortSignal
 ): Generator<FileCandidate | DirectoryCandidate> {
+  signal?.throwIfAborted()
   yield { path: name }
   for (const directory of directories) {
+    signal?.throwIfAborted()
     yield { path: `${name}/${directory}` }
   }
   for (const file of files) {
+    signal?.throwIfAborted()
     yield {
       path: `${name}/${file.path}`,
       content: createReadStream(join(root, file.path), {
@@ -222,6 +236,7 @@ export function* directoryCandidates(
           Math.max(file.size, 1),
           UNIXFS_V1_2025_CHUNK_SIZE
         ),
+        ...(signal ? { signal } : {}),
       }),
     }
   }

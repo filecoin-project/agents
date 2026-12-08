@@ -362,7 +362,7 @@ export function updateOperation(
 }
 
 /** Whether a process with `pid` is still running. */
-function isAlive(pid: number): boolean {
+export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
