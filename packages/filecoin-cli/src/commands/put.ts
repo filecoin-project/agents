@@ -126,7 +126,7 @@ export const put = defineCommand({
       .boolean()
       .default(false)
       .describe(
-        'Encrypt the file or folder before upload with a group key Grant from filecoin login --encrypt. Names, content, and the IPFS root stay private; size, owner, and group are public. At most 1 GiB'
+        'Encrypt the file or folder before upload with a group key Grant from filecoin login --encrypt or filecoin grants request. Names, content, and the IPFS root stay private; size, owner, and group are public. At most 1 GiB'
       ),
     group: z
       .string()
@@ -140,7 +140,7 @@ export const put = defineCommand({
   }),
   positionals: ['path'],
   env: { ...accountEnv, ...encryptionAccountEnv },
-  secrets: ['sessionKey', 'grant'],
+  secrets: ['sessionKey'],
   output: z.object({
     dryRun: z.boolean(),
     operationId: z.string().optional().describe('Set when dryRun is false'),

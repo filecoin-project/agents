@@ -55,7 +55,9 @@ export const hooks: {
   beforeCall?: (() => Promise<void>) | undefined
   /** `eth_call` requests answered since the test started. */
   calls: number
-} = { calls: 0 }
+  /** Total JSON-RPC requests of any method answered since the test started. */
+  requests: number
+} = { calls: 0, requests: 0 }
 
 /** Approve `signer` for `scopes`, as the Filecoin Pay console would. */
 export function approve(
@@ -171,6 +173,7 @@ const server = createServer((req, res) => {
       method: string
       params: unknown[]
     }
+    hooks.requests += 1
     if (request.method === 'eth_call') hooks.calls += 1
     const hook = request.method === 'eth_call' ? hooks.beforeCall : undefined
     if (hook) {
@@ -209,6 +212,7 @@ export function useRegistry(): Record<string, string> {
     chain.approvals = []
     hooks.beforeCall = undefined
     hooks.calls = 0
+    hooks.requests = 0
   })
   return env
 }

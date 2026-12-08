@@ -7,6 +7,8 @@ import {
   encryptionAccount,
   encryptionAccountEnv,
   formatBytes,
+  formatGrantStatuses,
+  grantStatusEntry,
 } from './shared.ts'
 
 /**
@@ -20,7 +22,7 @@ export const status = defineCommand({
   examples: ['filecoin status', 'filecoin status --network mainnet'],
   input: z.strictObject({ ...account, ...encryptionAccount }),
   env: { ...accountEnv, ...encryptionAccountEnv },
-  secrets: ['sessionKey', 'grant'],
+  secrets: ['sessionKey'],
   output: z.object({
     network: z.string(),
     session: z.object({
@@ -36,25 +38,12 @@ export const status = defineCommand({
       encryption: z
         .object({
           source: z
-            .enum(['env', 'config'])
-            .describe('FILECOIN_GRANT, or Grants saved by filecoin login'),
+            .enum(['input', 'config'])
+            .describe(
+              'Supplied via --grant or FILECOIN_GRANT, or Grants saved with the session key'
+            ),
           groupKeyId: z.string().optional().describe('Group key id (foc/gkid)'),
-          grants: z.array(
-            z.object({
-              group: z
-                .string()
-                .optional()
-                .describe(
-                  'Group it opens; absent for the whole group key, or for a refused Grant that does not say'
-                ),
-              expiresAt: z.string().optional(),
-              state: z.enum(['valid', 'expired', 'refused']),
-              reason: z
-                .string()
-                .optional()
-                .describe('The check a refused Grant failed'),
-            })
-          ),
+          grants: z.array(grantStatusEntry),
         })
         .optional()
         .describe('Group key Grants that put --encrypt and get use'),
@@ -129,18 +118,10 @@ export const status = defineCommand({
       lines.push(`  ${scope}: ${expiry}`)
     }
     if (session.encryption) {
-      lines.push(`grants (${session.encryption.source}):`)
-      for (const grant of session.encryption.grants) {
-        // A refused Grant may not say what it opens.
-        const covers = grant.group
-          ? `group ${grant.group}`
-          : grant.state === 'refused'
-            ? 'grant'
-            : 'group key'
-        const until = grant.expiresAt ? ` until ${grant.expiresAt}` : ''
-        const reason = grant.reason ? ` (${grant.reason})` : ''
-        lines.push(`  ${covers}: ${grant.state}${until}${reason}`)
-      }
+      lines.push(
+        `grants (${session.encryption.source}):`,
+        ...formatGrantStatuses(session.encryption.grants)
+      )
     }
     if (session.rootAddress) lines.push(`wallet: ${session.rootAddress}`)
     if (wallet) lines.push(`  FIL: ${wallet.fil}`, `  USDFC: ${wallet.usdfc}`)

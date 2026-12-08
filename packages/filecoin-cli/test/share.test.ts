@@ -829,7 +829,7 @@ describe('filecoin share', () => {
     }[]
     assert.equal(
       expiredNext[0]?.command,
-      'filecoin login --network calibration --encrypt'
+      'filecoin grants request --network calibration'
     )
     assert.match(expiredNext[0]?.description ?? '', /filecoin share/)
     assert.deepEqual(seen, [])

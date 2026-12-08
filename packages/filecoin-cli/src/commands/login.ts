@@ -2,7 +2,12 @@ import { defineCommand } from 'clipact'
 import * as z from 'zod'
 import { DEFAULT_KEY_NAME, SCOPE_IDS } from '../auth/scope-ids.ts'
 import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
-import { account, accountEnv } from './shared.ts'
+import {
+  account,
+  accountEnv,
+  formatSavedGrants,
+  savedGrantSummary,
+} from './shared.ts'
 
 /**
  * `filecoin login`: authorize a session key in the Filecoin Pay console. A human
@@ -11,11 +16,12 @@ import { account, accountEnv } from './shared.ts'
  * Flags left out keep the saved key's request, and only `--fresh` replaces a
  * key that is pending or still valid.
  *
- * `--encrypt` (or `--group`) also asks the console for a group key Grant,
- * which `put --encrypt` needs. The owner copies the Grant the console shows
- * (`fgr1_…`): a human pastes it at a prompt, and an agent passes it back with
- * `filecoin login --grant`. An approved key asks for a Grant without
- * `--fresh`.
+ * `--encrypt` (or `--group`) also asks the console for a group key Grant during
+ * a new, `--fresh`, or pending login, so the owner approves the key and issues
+ * the Grant in one console visit. A human pastes the Grant at a prompt once
+ * approved; an agent runs `filecoin login --check` and `filecoin grants import`
+ * (or receives `grant_pending` if it re-runs `login --encrypt` after approval).
+ * To add or renew a Grant on an already-approved key, use `filecoin grants request`.
  *
  * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
  */
@@ -30,7 +36,6 @@ export const login = defineCommand({
     'filecoin login --network mainnet --fresh',
     'filecoin login --encrypt',
     'filecoin login --group photos/2026',
-    'filecoin login --grant fgr1_…',
   ],
   input: z.strictObject({
     network: account.network,
@@ -86,7 +91,7 @@ export const login = defineCommand({
       .boolean()
       .default(false)
       .describe(
-        'Also ask the console for a group key Grant, which put --encrypt needs'
+        'Also ask the console for a group key Grant during login, which put --encrypt needs'
       ),
     group: z
       .string()
@@ -94,15 +99,7 @@ export const login = defineCommand({
       .min(1)
       .optional()
       .describe(
-        'Ask for a Grant of this group path only, not the whole group key; implies --encrypt'
-      ),
-    grant: z
-      .string()
-      .trim()
-      .min(1)
-      .optional()
-      .describe(
-        'Import the Grant (fgr1_…) the console showed, and confirm the saved key'
+        'Ask for a Grant of this group path only during login, not the whole group key; implies --encrypt'
       ),
   }),
   env: { network: accountEnv.network, sessionKey: accountEnv.sessionKey },
@@ -116,15 +113,7 @@ export const login = defineCommand({
     encryption: z
       .object({
         groupKeyId: z.string().describe('Group key id (foc/gkid)'),
-        grants: z.array(
-          z.object({
-            group: z
-              .string()
-              .optional()
-              .describe('Group it opens; absent for the whole group key'),
-            expiresAt: z.string(),
-          })
-        ),
+        grants: z.array(savedGrantSummary),
       })
       .optional()
       .describe('Group key Grants saved with the key'),
@@ -132,6 +121,7 @@ export const login = defineCommand({
   errors: [
     ...STORAGE_ERRORS,
     ErrorCodes.authRequired,
+    ErrorCodes.grantPending,
     ErrorCodes.grantRefused,
     ErrorCodes.loginPending,
     ErrorCodes.permissionDenied,
@@ -142,12 +132,8 @@ export const login = defineCommand({
   human: (data) => {
     const lines = [
       `Logged in on ${data.network} as ${data.rootAddress} with ${data.scopes.join(', ')}${data.expiresAt ? ` until ${data.expiresAt}` : ''}.`,
+      ...formatSavedGrants(data.encryption?.grants ?? []),
     ]
-    for (const grant of data.encryption?.grants ?? []) {
-      lines.push(
-        `Grant for ${grant.group ? `group ${grant.group}` : 'the whole group key'} until ${grant.expiresAt}.`
-      )
-    }
     return lines.join('\n')
   },
   handler: () => import('../handlers/login.ts'),

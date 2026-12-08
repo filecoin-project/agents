@@ -8,11 +8,12 @@ export const NetworkSchema = z.enum(NETWORKS)
 export type { Network } from './network.ts'
 
 /**
- * A group key Grant (`fgr1_…`) that `filecoin login --grant` checked and
- * saved. `text` opens only with the session key it was made for; the key it
- * opens is never saved. `node` and `expiresAt` repeat what the Grant says, so
- * `filecoin login` can tell which nodes the session holds, and until when,
- * without opening every Grant. `filecoin status` opens them to check them.
+ * A group key Grant (`fgr1_…`) that `filecoin grants import` (or an
+ * interactive paste prompt) checked and saved. `text` opens only with the
+ * session key it was made for; the key it opens is never saved. `node` and
+ * `expiresAt` repeat what the Grant says, so `filecoin login` can tell which
+ * nodes the session holds, and until when, without opening every Grant.
+ * `filecoin status` and `filecoin grants ls` open them to check them.
  *
  * @see ../../../docs/filecoin/encryption.md#grants-share-a-key
  */
@@ -63,8 +64,9 @@ export const SessionSchema = z.object({
   /** Earliest expiry among the granted scopes, in Unix seconds. */
   expiresAt: z.string().optional(),
   /**
-   * The Grant that `filecoin login --encrypt` asked the console for and that
-   * no imported Grant answers yet. The pending console link carries it.
+   * The Grant that `filecoin login --encrypt` or `filecoin grants request`
+   * asked the console for and that no imported Grant answers yet. The setup
+   * link carries it.
    */
   grantRequest: GrantRequestSchema.optional(),
   /** The group key id (`foc/gkid`) that every saved Grant is for. */

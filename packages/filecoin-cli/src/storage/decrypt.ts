@@ -464,7 +464,7 @@ export function decryptFailure(
       })
     }
     return grantRefused(error, network, {
-      source: source === 'env' ? 'env' : 'login',
+      source: source === 'input' ? 'input' : 'config',
     })
   }
   if (error instanceof NotOwnerError) {

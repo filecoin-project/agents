@@ -26,9 +26,14 @@ export type App = {
   config: Config
   /**
    * Session key, owner, and group key Grants given as input
-   * (`FILECOIN_SESSION_KEY`, `FILECOIN_ROOT_ADDRESS`, `FILECOIN_GRANT`).
+   * (`FILECOIN_SESSION_KEY`, `--root-address` / `FILECOIN_ROOT_ADDRESS`,
+   * `--grant` / `FILECOIN_GRANT`).
    */
-  credentials: { sessionKey?: string; rootAddress?: string; grant?: string }
+  credentials: {
+    sessionKey?: string
+    rootAddress?: string
+    grant?: readonly string[]
+  }
   /** Filecoin Pay console origin for session-key approval and funding links. */
   consoleUrl: string
   /** Analytics tags for console links; `undefined` when the user opted out. */
@@ -67,8 +72,8 @@ export type CreateAppOptions = Partial<GlobalSettings> & {
   sessionKey?: string | undefined
   /** `FILECOIN_ROOT_ADDRESS`, the wallet that authorized `sessionKey`. */
   rootAddress?: string | undefined
-  /** `FILECOIN_GRANT`, one or comma-separated group key Grants (`fgr1_…`). */
-  grant?: string | undefined
+  /** `--grant` or `FILECOIN_GRANT`, one or comma-separated group key Grants (`fgr1_…`). */
+  grant?: readonly string[] | undefined
   /** The handler's signal; cancels in-flight RPC requests and prevents new ones. */
   signal?: AbortSignal
   /** Analytics tags for console links; leave out for untagged links. */

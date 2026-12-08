@@ -755,7 +755,7 @@ describe('get refuses to decrypt', () => {
       const next = result.next as { command?: string }[]
       assert.equal(
         next[0]?.command,
-        'filecoin login --network calibration --encrypt'
+        'filecoin grants request --network calibration'
       )
     } finally {
       config.delete('sessions.calibration')

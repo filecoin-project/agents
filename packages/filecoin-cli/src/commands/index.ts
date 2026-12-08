@@ -4,6 +4,9 @@ import { ls as listDataSets } from './datasets/ls.ts'
 import { remove } from './delete.ts'
 import { doctor } from './doctor.ts'
 import { get } from './get.ts'
+import { importGrant } from './grants/import.ts'
+import { ls as listGrants } from './grants/ls.ts'
+import { request as requestGrant } from './grants/request.ts'
 import { inspect } from './inspect.ts'
 import { login } from './login.ts'
 import { logout } from './logout.ts'
@@ -29,12 +32,21 @@ export const datasets = defineGroup({
   commands: [listDataSets, inspectDataSet],
 })
 
+/** `filecoin grants`: list, request, and import group key Grants. */
+export const grants = defineGroup({
+  name: 'grants',
+  description:
+    'List, request, and import group key Grants for encrypted uploads',
+  commands: [listGrants, requestGrant, importGrant],
+})
+
 /** The `filecoin` command tree: definitions only, no handlers or SDKs. */
 export const commands: CommandNode[] = [
   login,
   logout,
   status,
   doctor,
+  grants,
   put,
   get,
   share,
