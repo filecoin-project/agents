@@ -27,7 +27,7 @@ To install one part yourself, pick it here:
 
 <!-- /cards -->
 
-If yours is a cloud agent, a browser agent, or a chat app, start at [Agents](/agents).
+For a browser agent, a chat app, or manual cloud-agent setup, start at [Agents](/agents).
 
 ## Use the CLI
 

@@ -9,7 +9,7 @@ Pick the way in that matches what your agent can do. In every case, a person own
 | Browser agent                                           | Read and use web pages in the browser that holds your wallet | [filecoin-app's WebMCP tools](#browser-agents)                                   |
 | Chat app with connectors, such as Claude or ChatGPT     | Call remote tools                                            | [MCP server](/agents/mcp), read-only                                             |
 
-To set up a local agent, paste the prompt from [Set up your agent](/docs/getting-started#set-up-your-agent). [Retrieve and verify](/docs/retrieve) compares what each way can store, retrieve, and check.
+To set up a local or cloud agent, paste the prompt from [Set up your agent](/docs/getting-started#set-up-your-agent). [Retrieve and verify](/docs/retrieve) compares what each way can store, retrieve, and check.
 
 <!-- cards -->
 
