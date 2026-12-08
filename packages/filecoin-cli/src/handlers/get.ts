@@ -62,9 +62,14 @@ function localResource(
 function notIndexed(
   resource: Resource,
   target: string,
-  decrypt: boolean
+  decrypt: boolean,
+  fromInput = false
 ): CliError {
   const flag = decrypt ? '' : ' --no-decrypt'
+  const inputNote =
+    resource.encrypted && decrypt && fromInput
+      ? ' (pass the same --grant flag or keep FILECOIN_GRANT set)'
+      : ''
   return new CliError({
     code: ErrorCodes.notFound,
     message: `The provider has not indexed ${resource.rootCid} yet. Curio serves /ipfs a few minutes after the commit.`,
@@ -74,14 +79,14 @@ function notIndexed(
       {
         by: 'agent',
         command: `filecoin get ${target}${flag}`,
-        description: 'Retry in a minute',
+        description: `Retry in a minute${inputNote}`,
       },
       {
         by: 'agent',
         command: `filecoin get ${resource.pieceCid}${flag}`,
         description:
           resource.encrypted && decrypt
-            ? 'Download the stored piece instead, checked by PieceCID, and decrypt it'
+            ? `Download the stored piece instead, checked by PieceCID, and decrypt it${inputNote}`
             : 'Download the stored CAR instead, checked by PieceCID',
       },
     ],
@@ -346,7 +351,13 @@ export default defineHandler(get, async (ctx) => {
       url: providerIpfsUrl(resource),
       rootCid: resource.rootCid,
       output: resolve(input.output ?? resource.name),
-      notFound: () => notIndexed(resource, target, input.decrypt),
+      notFound: () =>
+        notIndexed(
+          resource,
+          target,
+          input.decrypt,
+          app.credentials.grant !== undefined
+        ),
       ...(decrypt ? { decrypt } : {}),
       signal: ctx.signal,
     })

@@ -4,7 +4,7 @@ import { type Address, getAddress, type Hex, isAddress } from 'viem'
 import type { App } from '../app.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
-import { grantCommand, grantFlag, grantSteps } from './grants.ts'
+import { grantFlag, grantImportCommand } from './grants.ts'
 import { buildAuthorizeUrl, readScopes } from './login.ts'
 import { SCOPE_IDS } from './scope-ids.ts'
 import { DEFAULT_SCOPES, isScopeId, type ScopeId } from './scopes.ts'
@@ -75,25 +75,17 @@ export function resolveCredentials(app: App): SessionCredentials | undefined {
 
 /** Options for {@link loginPending}. */
 export type LoginPendingOptions = {
-  /** The login asked the console for a group key Grant. */
+  /** The login also asked the console for a group key Grant. */
   grant?: boolean | undefined
-  /** The owner already approved the key; only the Grant is missing. */
-  approved?: boolean | undefined
-  /** A message in place of the default one, for a Grant login. */
-  message?: string | undefined
-  /**
-   * `--grant` brought a Grant for a key that waits for approval without
-   * asking for one: the link issues no Grant, so the agent runs the same
-   * `--grant` again once the user approves.
-   */
-  regrant?: boolean | undefined
+  /** Extra agent step to run after `filecoin login --check` confirms the key. */
+  afterCheck?: Next | undefined
 }
 
 /**
- * Error returned while the wallet owner has not approved the session key, or
- * has not yet issued the group key Grant a login asked for. When the login
- * asked for a Grant, the agent imports it with `filecoin login --grant`,
- * which also confirms the approval.
+ * Error returned while the wallet owner has not approved the session key.
+ * When the login also asked for a Grant, the agent confirms the approval with
+ * `filecoin login --check` and then imports the Grant with
+ * `filecoin grants import`.
  */
 export function loginPending(
   network: Network,
@@ -104,12 +96,24 @@ export function loginPending(
     return new CliError({
       code: ErrorCodes.loginPending,
       message:
-        options.message ??
-        (options.approved
-          ? 'The session key is waiting for a group key Grant from the Filecoin Pay console.'
-          : 'The session key is waiting for approval and a group key Grant in the Filecoin Pay console.'),
+        'The session key is waiting for approval and a group key Grant in the Filecoin Pay console.',
       details: { url },
-      next: grantSteps(network, url),
+      next: [
+        {
+          by: 'user',
+          description: `Open ${url}, approve with your wallet, and copy the Grant (fgr1_…) the console shows`,
+        },
+        {
+          by: 'agent',
+          command: loginCommand({ network, check: true }),
+          description: 'Confirm the saved key after the user approves',
+        },
+        {
+          by: 'agent',
+          command: grantImportCommand(network),
+          description: 'Import the Grant the user copied',
+        },
+      ],
     })
   }
   return new CliError({
@@ -122,18 +126,12 @@ export function loginPending(
         by: 'user',
         description: `Open ${url} and approve the session key with your wallet`,
       },
-      options.regrant
-        ? {
-            by: 'agent',
-            command: grantCommand(network),
-            description:
-              'Import the same Grant again after the user approves; this also confirms the approval',
-          }
-        : {
-            by: 'agent',
-            command: loginCommand({ network, check: true }),
-            description: 'Confirm the saved key after the user approves',
-          },
+      {
+        by: 'agent',
+        command: loginCommand({ network, check: true }),
+        description: 'Confirm the saved key after the user approves',
+      },
+      ...(options.afterCheck ? [options.afterCheck] : []),
     ],
   })
 }

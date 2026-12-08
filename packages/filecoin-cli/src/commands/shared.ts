@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { formatDisplayPath } from '../errors.ts'
 import { NETWORKS } from '../network.ts'
 
 /**
@@ -35,22 +36,91 @@ export const accountEnv = {
 
 /**
  * Input of commands that read or write encrypted uploads: the group key
- * Grants of a session key from `FILECOIN_GRANT`, for cloud agents and CI that
- * set `FILECOIN_SESSION_KEY`. It replaces the Grants `filecoin login` saved.
+ * Grants of a session key from `--grant` or `FILECOIN_GRANT`, for cloud
+ * agents, CI, or one-off runs. Replaces the Grants saved in `config.json`.
+ * Accepts repeated `--grant` flags or comma-separated `fgr1_…` Grants.
+ *
+ * Grants are wrapped to the session key's public key and cannot decrypt data
+ * without it, so `grant` is a regular input rather than a clipact secret.
  *
  * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
  */
 export const encryptionAccount = {
   grant: z
-    .string()
+    .array(z.string())
     .optional()
     .describe(
-      'Group key Grants (fgr1_…, comma-separated) for the session key, instead of the ones saved by filecoin login --grant'
+      'Group key Grants (fgr1_…, repeatable or comma-separated) for the session key, instead of the ones saved by filecoin grants import'
     ),
 }
 
-/** Environment variables for {@link encryptionAccount}; `grant` is a secret. */
+/** Environment fallback for {@link encryptionAccount}. */
 export const encryptionAccountEnv = { grant: 'FILECOIN_GRANT' } as const
+
+/** One saved Grant as `login`, `grants request`, and `grants import` report it. */
+export const savedGrantSummary = z.object({
+  group: z
+    .string()
+    .optional()
+    .describe('Group it opens; absent for the whole group key'),
+  expiresAt: z.string(),
+})
+
+/** One Grant's local verification status as `status` and `grants ls` report it. */
+export const grantStatusEntry = z.object({
+  group: z
+    .string()
+    .optional()
+    .describe(
+      'Group it opens; absent for the whole group key, or for a refused Grant that does not say'
+    ),
+  expiresAt: z.string().optional(),
+  state: z.enum(['valid', 'expired', 'refused']),
+  reason: z.string().optional().describe('The check a refused Grant failed'),
+})
+
+/** Result schema shared by `filecoin grants request` and `filecoin grants import`. */
+export const grantsResult = z.object({
+  network: z.string(),
+  address: z.string().describe('Session key address'),
+  rootAddress: z.string().describe('Wallet that authorized it'),
+  groupKeyId: z.string().describe('Group key id (foc/gkid)'),
+  grants: z
+    .array(savedGrantSummary)
+    .describe('Group key Grants saved with the key'),
+})
+
+/** Formats saved Grants for humans, one line each. */
+export function formatSavedGrants(
+  grants: readonly { group?: string | undefined; expiresAt: string }[]
+): string[] {
+  return grants.map(
+    (grant) =>
+      `Grant for ${grant.group ? `group ${formatDisplayPath(grant.group)}` : 'the whole group key'} until ${grant.expiresAt}.`
+  )
+}
+
+/** Formats Grant statuses for humans, one indented line each. */
+export function formatGrantStatuses(
+  grants: readonly {
+    group?: string | undefined
+    expiresAt?: string | undefined
+    state: 'valid' | 'expired' | 'refused'
+    reason?: string | undefined
+  }[]
+): string[] {
+  return grants.map((grant) => {
+    // A refused Grant may not say what it opens.
+    const covers = grant.group
+      ? `group ${formatDisplayPath(grant.group)}`
+      : grant.state === 'refused'
+        ? 'grant'
+        : 'group key'
+    const until = grant.expiresAt ? ` until ${grant.expiresAt}` : ''
+    const reason = grant.reason ? ` (${grant.reason})` : ''
+    return `  ${covers}: ${grant.state}${until}${reason}`
+  })
+}
 
 /** Page size and cursor of list commands. */
 export const paging = {

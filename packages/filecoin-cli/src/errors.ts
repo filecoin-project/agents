@@ -14,6 +14,7 @@ import * as z from 'zod'
 export const ErrorCodes = {
   authRequired: 'auth_required',
   loginPending: 'login_pending',
+  grantPending: 'grant_pending',
   sessionExpired: 'session_expired',
   permissionDenied: 'permission_denied',
   sessionConflict: 'session_conflict',
@@ -56,10 +57,17 @@ export const errors = {
   },
   [ErrorCodes.loginPending]: {
     description:
-      'A session key waits for approval in the console, or for the Grant the console shows.',
+      'A session key waits for approval in the Filecoin Pay console.',
     details: z.strictObject({
       url: z.string().describe('Console page that approves the key'),
       ...operation,
+    }),
+  },
+  [ErrorCodes.grantPending]: {
+    description:
+      'The approved session key waits for a group key Grant from the Filecoin Pay console.',
+    details: z.strictObject({
+      url: z.string().describe('Console page that issues the Grant'),
     }),
   },
   [ErrorCodes.sessionExpired]: {
@@ -78,7 +86,7 @@ export const errors = {
   },
   [ErrorCodes.sessionConflict]: {
     description:
-      'filecoin login would replace a saved key that is pending or still valid.',
+      'filecoin login would replace a saved key that is pending or still valid, or was asked for a Grant on an already-approved key.',
     details: z.strictObject({
       address: z.string().describe('Saved session key address'),
       state: z

@@ -31,6 +31,7 @@ import { createApp } from '../src/app.ts'
 import { grantForPut } from '../src/auth/grants.ts'
 import { DEFAULT_SCOPES } from '../src/auth/scopes.ts'
 import { cli } from '../src/cli.ts'
+import { putNextSteps } from '../src/handlers/put.ts'
 import { listOperations } from '../src/state/operations.ts'
 import {
   inspectEncrypted,
@@ -515,7 +516,7 @@ describe('the Grant put --encrypt writes with', () => {
       rpcUrl: 'http://127.0.0.1:1',
       sessionKey,
       rootAddress: OWNER,
-      ...(grant == null ? {} : { grant }),
+      ...(grant == null ? {} : { grant: [grant] }),
     })
   }
 
@@ -545,14 +546,14 @@ describe('the Grant put --encrypt writes with', () => {
     assert.fail('grantForPut did not refuse')
   }
 
-  test('fails fast without a Grant, with a user step to log in for one', async () => {
+  test('fails fast without a Grant, with a user step to request one', async () => {
     const sessionKey = generatePrivateKey()
     const error = await refusal(sessionKey, undefined, undefined, 'config')
     assert.equal(error.code, 'grant_required')
     assert.deepEqual(error.details, { reason: 'no-grant' })
     assert.deepEqual(
       error.next?.map((step) => [step.by, step.command]),
-      [['user', 'filecoin login --network calibration --encrypt']]
+      [['user', 'filecoin grants request --network calibration']]
     )
   })
 
@@ -703,6 +704,90 @@ describe('filecoin put --encrypt', () => {
     assert.deepEqual(result.error?.details, { reason: 'expired' })
     const dry = await put([root, '--encrypt', '--dry-run'], extra)
     assert.equal(dry.result.data?.estimate?.authorization, 'grant_required')
+  })
+
+  test('accepts --grant as a CLI flag (repeatable), falls back to FILECOIN_GRANT, and prefers --grant over env', async () => {
+    const sessionKey = generatePrivateKey()
+    approve(privateKeyToAccount(sessionKey).address, DEFAULT_SCOPES)
+    const team = await makeGrant(sessionKey, { group: 'team' })
+    const ops = await makeGrant(sessionKey, { group: 'ops' })
+    const expired = await makeGrant(sessionKey, { expires: NOW - 60 })
+    const { root } = await secretFolder()
+    const creds = {
+      FILECOIN_SESSION_KEY: sessionKey,
+      FILECOIN_ROOT_ADDRESS: OWNER,
+    }
+    // Repeated --grant flags expose both groups -> ambiguous-group without --group.
+    const multiFlag = await put(
+      [root, '--encrypt', '--grant', team, '--grant', ops],
+      creds
+    )
+    assert.equal(multiFlag.result.error?.code, 'grant_required')
+    assert.deepEqual(multiFlag.result.error?.details, {
+      reason: 'ambiguous-group',
+      groups: ['ops', 'team'],
+    })
+    // FILECOIN_GRANT env fallback exposes the same groups.
+    const multiEnv = await put([root, '--encrypt'], {
+      ...creds,
+      FILECOIN_GRANT: `${team},${ops}`,
+    })
+    assert.equal(multiEnv.result.error?.code, 'grant_required')
+    assert.deepEqual(multiEnv.result.error?.details, {
+      reason: 'ambiguous-group',
+      groups: ['ops', 'team'],
+    })
+    // --grant overrides an expired FILECOIN_GRANT (reports no-grant-for-group for team, not expired).
+    const override = await put([root, '--group', 'other', '--grant', team], {
+      ...creds,
+      FILECOIN_GRANT: expired,
+    })
+    assert.equal(override.result.error?.code, 'grant_required')
+    assert.deepEqual(override.result.error?.details, {
+      reason: 'no-grant-for-group',
+    })
+  })
+
+  test('putNextSteps notes --grant / FILECOIN_GRANT in descriptions when encrypted put used an input Grant', () => {
+    const inputSteps = putNextSteps(
+      { ref: 'res_abc', encrypted: true },
+      'input'
+    )
+    assert.deepEqual(
+      inputSteps.map((s) => s.command),
+      [
+        'filecoin get res_abc',
+        'filecoin share res_abc',
+        'filecoin inspect res_abc --check',
+      ]
+    )
+    assert.match(
+      inputSteps[0]?.description ?? '',
+      /--grant flag or keep FILECOIN_GRANT set/
+    )
+    assert.match(
+      inputSteps[1]?.description ?? '',
+      /--grant flag or keep FILECOIN_GRANT set/
+    )
+
+    const configSteps = putNextSteps(
+      { ref: 'res_abc', encrypted: true },
+      'config'
+    )
+    assert.deepEqual(
+      configSteps.map((s) => s.command),
+      [
+        'filecoin get res_abc',
+        'filecoin share res_abc',
+        'filecoin inspect res_abc --check',
+      ]
+    )
+
+    const plainSteps = putNextSteps({ ref: 'res_abc', encrypted: false })
+    assert.deepEqual(
+      plainSteps.map((s) => s.command),
+      ['filecoin get res_abc', 'filecoin inspect res_abc --check']
+    )
   })
 })
 

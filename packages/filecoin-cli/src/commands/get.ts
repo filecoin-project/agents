@@ -66,7 +66,7 @@ export const get = defineCommand({
     ...encryptionAccountEnv,
     accessKey: 'FILECOIN_ACCESS_KEY',
   },
-  secrets: ['sessionKey', 'grant', 'accessKey'],
+  secrets: ['sessionKey', 'accessKey'],
   output: z.object({
     kind: z.enum(['file', 'folder']),
     ref: z.string().optional(),

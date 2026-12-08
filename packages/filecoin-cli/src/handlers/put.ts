@@ -1,4 +1,4 @@
-import { defineHandler, isCliError } from 'clipact'
+import { defineHandler, isCliError, type Next } from 'clipact'
 import type { App } from '../app.ts'
 import { checkGroupInput, grantForPut, type PutGrant } from '../auth/grants.ts'
 import { PUT_SCOPES } from '../auth/scopes.ts'
@@ -20,6 +20,47 @@ import { createSynapseBackend } from '../storage/synapse.ts'
 import type { StorageBackend } from '../storage/types.ts'
 import { formatUsdfc } from '../usdfc.ts'
 import { appFor, jobContext } from './context.ts'
+
+/**
+ * Follow-up steps for a completed `filecoin put`. When an encrypted upload
+ * used a one-off `--grant` or `FILECOIN_GRANT` override (`source: 'input'`),
+ * `get` and `share` need that same input; commands stay plain so `FILECOIN_GRANT`
+ * callers can run them directly, and descriptions tell `--grant` callers to
+ * pass it again without echoing the Grant text.
+ */
+export function putNextSteps(
+  resource: { ref: string; encrypted?: boolean | undefined },
+  grantSource?: 'input' | 'config' | undefined
+): Next[] {
+  const fromInput = resource.encrypted && grantSource === 'input'
+  return [
+    {
+      by: 'agent',
+      command: `filecoin get ${resource.ref}`,
+      description: fromInput
+        ? 'Download, verify, and decrypt the stored content (pass the same --grant flag or keep FILECOIN_GRANT set)'
+        : resource.encrypted
+          ? 'Download, verify, and decrypt the stored content with the session Grants'
+          : 'Download and verify the stored content',
+    },
+    ...(resource.encrypted
+      ? [
+          {
+            by: 'agent' as const,
+            command: `filecoin share ${resource.ref}`,
+            description: fromInput
+              ? 'Create a share link (pass the same --grant flag or keep FILECOIN_GRANT set) only if the user asks to share this upload (share links carry the decryption key and cannot be revoked)'
+              : 'Create a share link only if the user asks to share this upload (share links carry the decryption key and cannot be revoked)',
+          },
+        ]
+      : []),
+    {
+      by: 'agent',
+      command: `filecoin inspect ${resource.ref} --check`,
+      description: 'Check that the piece URL answers',
+    },
+  ]
+}
 
 /** How ready the session key is to sign a put. */
 type Authorization =
@@ -169,10 +210,12 @@ export default defineHandler(put, async (ctx) => {
 
   const job = await jobContext(app, PUT_SCOPES, ctx)
   let result: Awaited<ReturnType<typeof startPut>>
+  let grantSource: 'input' | 'config' | undefined
   if (encrypt) {
     const credentials = resolveCredentials(app)
     if (!credentials) throw new Error('jobContext returned without a session.')
     const grant = await grantForPut(app, credentials, group)
+    grantSource = grant.held.source
     result = await startEncryptedPut(job, {
       path: options.path,
       name: options.name,
@@ -193,31 +236,6 @@ export default defineHandler(put, async (ctx) => {
   }
   return ctx.ok(
     { dryRun: false, ...result, state: 'ready' },
-    {
-      next: [
-        {
-          by: 'agent',
-          command: `filecoin get ${result.resource.ref}`,
-          description: result.resource.encrypted
-            ? 'Download, verify, and decrypt the stored content with the session Grants'
-            : 'Download and verify the stored content',
-        },
-        ...(result.resource.encrypted
-          ? [
-              {
-                by: 'agent' as const,
-                command: `filecoin share ${result.resource.ref}`,
-                description:
-                  'Create a share link only if the user asks to share this upload (share links carry the decryption key and cannot be revoked)',
-              },
-            ]
-          : []),
-        {
-          by: 'agent',
-          command: `filecoin inspect ${result.resource.ref} --check`,
-          description: 'Check that the piece URL answers',
-        },
-      ],
-    }
+    { next: putNextSteps(result.resource, grantSource) }
   )
 })

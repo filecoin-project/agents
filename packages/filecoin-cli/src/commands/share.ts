@@ -59,7 +59,7 @@ export const share = defineCommand({
     ...encryptionAccountEnv,
     viewerUrl: 'FILECOIN_VIEWER_URL',
   },
-  secrets: ['sessionKey', 'grant'],
+  secrets: ['sessionKey'],
   output: z.object({
     network: z.string().describe('Network the upload is stored on'),
     url: z

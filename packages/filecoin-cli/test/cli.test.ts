@@ -66,6 +66,9 @@ test('schemas cover every command', async () => {
     'delete',
     'doctor',
     'get',
+    'grants import',
+    'grants ls',
+    'grants request',
     'inspect',
     'login',
     'logout',
@@ -82,11 +85,17 @@ test('schemas cover every command', async () => {
   ])
   const { data } = await run(['schema', 'put'])
   assert.equal(data.command, 'put')
-  assert.deepEqual(data.secrets, ['sessionKey', 'grant'])
+  assert.deepEqual(data.secrets, ['sessionKey'])
   const getSchema = await run(['schema', 'get'])
-  assert.deepEqual(getSchema.data.secrets, ['accessKey', 'sessionKey', 'grant'])
+  assert.deepEqual(getSchema.data.secrets, ['accessKey', 'sessionKey'])
   const shareSchema = await run(['schema', 'share'])
-  assert.deepEqual(shareSchema.data.secrets, ['sessionKey', 'grant'])
+  assert.deepEqual(shareSchema.data.secrets, ['sessionKey'])
+  const statusSchema = await run(['schema', 'status'])
+  assert.deepEqual(statusSchema.data.secrets, ['sessionKey'])
+  for (const sub of ['ls', 'request', 'import']) {
+    const grantSchema = await run(['schema', 'grants', sub])
+    assert.deepEqual(grantSchema.data.secrets, ['sessionKey'])
+  }
 })
 
 test('root help and schema list the globals', async () => {

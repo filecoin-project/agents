@@ -26,8 +26,8 @@ export type AccountInput = {
   network?: Network | undefined
   sessionKey?: string | undefined
   rootAddress?: string | undefined
-  /** `FILECOIN_GRANT`, on commands that spread `encryptionAccount`. */
-  grant?: string | undefined
+  /** `--grant` or `FILECOIN_GRANT`, on commands that spread `encryptionAccount`. */
+  grant?: readonly string[] | undefined
 }
 
 /** The parts of a clipact handler context that jobs report through. */
@@ -63,7 +63,10 @@ export function driverOf(mode: Pick<Mode, 'agent' | 'interactive'>): string {
 export async function appFor(
   // biome-ignore lint/suspicious/noExplicitAny: any command's context
   ctx: Context<any, any> & { input: AccountInput },
-  { create = true }: { create?: boolean } = {}
+  {
+    create = true,
+    includeGrant = true,
+  }: { create?: boolean; includeGrant?: boolean } = {}
 ): Promise<App> {
   const { network, sessionKey, rootAddress, grant } = ctx.input
   const [dir, config, telemetry] = await Promise.all([
@@ -79,7 +82,7 @@ export async function appFor(
     network,
     sessionKey,
     rootAddress,
-    grant,
+    ...(includeGrant ? { grant } : {}),
     signal: ctx.signal,
   })
 }
