@@ -269,11 +269,17 @@ test('get refuses existing files, folders, and symlinks before any request', asy
       'output_exists',
       `${target} -> ${output}: ${JSON.stringify(result)}`
     )
-    const next = result.next as { description: string }[]
-    assert.equal(
-      next[0]?.description,
-      'Choose another path with --output, or delete the existing one'
-    )
+    const next = result.next as { by: string; description: string }[]
+    assert.deepEqual(next, [
+      {
+        by: 'agent',
+        description: 'Choose another path with --output',
+      },
+      {
+        by: 'user',
+        description: 'Delete or move the existing path if you want to reuse it',
+      },
+    ])
   }
 
   if (process.platform !== 'win32') {
