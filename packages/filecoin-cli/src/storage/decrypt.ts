@@ -61,8 +61,6 @@ export type DecryptToOptions = {
    * the input had when it was encrypted, which only the decryption reveals.
    */
   output?: string | undefined
-  /** Replace an existing file; a directory is never replaced. */
-  overwrite: boolean
   signal?: AbortSignal | undefined
 }
 
@@ -110,7 +108,7 @@ export async function decryptTo(
       ? credentialKeyResolver({ session: options.key.grants.session })
       : shareKeyResolver(options.key.share, options.key.accessKey)
   )
-  const sink = new PartialOutput(options.output, options.overwrite, signal)
+  const sink = new PartialOutput(options.output, signal)
   try {
     const result = await decryptToSink(options.envelope, resolveKey, sink, {
       signal,
@@ -214,7 +212,6 @@ export async function verifyEnvelopePrefix(
  */
 class PartialOutput implements UnpackSink {
   readonly #given: string | undefined
-  readonly #overwrite: boolean
   readonly #signal: AbortSignal | undefined
   #tree: UnpackTree | undefined
   #output = ''
@@ -225,13 +222,8 @@ class PartialOutput implements UnpackSink {
   /** The file the last write went to, kept open for the next one. */
   #open: { path: string; handle: FileHandle } | undefined
 
-  constructor(
-    output: string | undefined,
-    overwrite: boolean,
-    signal: AbortSignal | undefined
-  ) {
+  constructor(output: string | undefined, signal: AbortSignal | undefined) {
     this.#given = output
-    this.#overwrite = overwrite
     this.#signal = signal
   }
 
@@ -242,7 +234,7 @@ class PartialOutput implements UnpackSink {
   async begin(tree: UnpackTree): Promise<void> {
     const signal = this.#signal
     const output = resolve(this.#given ?? tree.name)
-    await this.#claim(output, tree.kind)
+    await claimOutput(output, this.#given ?? output)
     this.#tree = tree
     this.#output = output
     await mkdir(dirname(output), { recursive: true })
@@ -271,19 +263,6 @@ class PartialOutput implements UnpackSink {
     }
   }
 
-  /**
-   * Check that `output` can take a tree of `kind`: nothing there, or with
-   * `--force` a regular file that a file replaces. A symlink is never
-   * followed or replaced.
-   */
-  async #claim(output: string, kind: UnpackTree['kind']): Promise<void> {
-    await claimOutput(output, {
-      kind: kind === 'directory' ? 'folder' : 'file',
-      overwrite: this.#overwrite,
-      shown: this.#given ?? output,
-    })
-  }
-
   /** Write one checked leaf at its offset. */
   async write(path: string, offset: number, bytes: Uint8Array): Promise<void> {
     if (this.#open?.path !== path) {
@@ -310,17 +289,15 @@ class PartialOutput implements UnpackSink {
   }
 
   /**
-   * Publish the finished tree into place, and return where it went. Without
-   * `--force`, regular files use an atomic hard link so concurrent runs
-   * cannot overwrite each other. With `--force`, the rename replaces a
-   * regular file atomically. An interrupt before publishing leaves nothing.
+   * Publish the finished tree into place, and return where it went. Regular
+   * files use an atomic hard link so concurrent runs cannot overwrite each
+   * other. An interrupt before publishing leaves nothing.
    */
   async publish(): Promise<string> {
     try {
       this.#signal?.throwIfAborted()
       await publishStaged(this.#root, this.#output, {
         kind: this.#tree?.kind === 'directory' ? 'folder' : 'file',
-        overwrite: this.#overwrite,
         shown: this.#given ?? this.#output,
       })
       await rm(this.#staging, { recursive: true, force: true })

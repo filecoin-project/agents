@@ -64,7 +64,6 @@ async function readPieceLabels(options: {
   const piece = await getPiece({
     url: options.url,
     pieceCid: options.pieceCid,
-    overwrite: false,
     stagingDir: options.app.stagingDir('share'),
     diskFirst: options.diskFirst,
     rootCid: options.rootCid,

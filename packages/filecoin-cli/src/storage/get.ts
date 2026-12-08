@@ -80,8 +80,11 @@ export function outputExists(path: string): CliError {
     next: [
       {
         by: 'agent',
-        description:
-          'Choose another path with --output, or pass --force for a file',
+        description: 'Choose another path with --output',
+      },
+      {
+        by: 'user',
+        description: 'Delete or move the existing path if you want to reuse it',
       },
     ],
   })

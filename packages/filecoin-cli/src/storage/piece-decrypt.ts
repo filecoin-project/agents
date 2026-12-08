@@ -31,8 +31,6 @@ export type GetPieceOptions = {
    * be with `require`, which never keeps the piece.
    */
   output?: string | undefined
-  /** Replace an existing file at `output`. */
-  overwrite: boolean
   /** The IPFS root CID local state records for the piece, if any. */
   rootCid?: string | undefined
   /**
@@ -463,12 +461,11 @@ async function keep(
     throw new Error('A piece kept as stored needs an output.')
   }
   const output = resolve(options.output)
-  // An interrupt before publishing leaves nothing. Without `--force`,
-  // `publishStaged` links atomically so concurrent runs cannot overwrite.
+  // An interrupt before publishing leaves nothing. `publishStaged` links
+  // atomically so concurrent runs cannot overwrite an existing path.
   options.signal?.throwIfAborted()
   await publishStaged(copy.car, output, {
     kind: 'file',
-    overwrite: options.overwrite,
     shown: options.output,
   })
   return { output, size: copy.size, url: copy.url }
