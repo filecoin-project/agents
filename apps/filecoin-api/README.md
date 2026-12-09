@@ -115,7 +115,7 @@ The server serves two protocol eras over stateless Streamable HTTP. [`src/mcp/ht
 
 ## Development
 
-Copy `.env.example` to `.env` (gitignored) and fill in a connection string for every Hyperdrive binding in `cloudflare.config.ts`. `cf dev` reads these from `.env` or the shell, not from `.dev.vars`. The `dev` script sets `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false` so the connection strings are not also exposed to the Worker as secrets:
+Copy `.env.example` to `.env` (gitignored) and fill in a connection string for every Hyperdrive binding in `cloudflare.config.ts`. `cf dev` reads these from `.env` or the shell, not from `.dev.vars`:
 
 ```bash
 cp .env.example .env
