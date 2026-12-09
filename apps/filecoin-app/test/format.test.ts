@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  apiAmountToBaseUnits,
   EPOCHS_PER_DAY,
   epochAt,
   epochToDate,
   formatBps,
   formatBytes,
+  formatDate,
   formatDuration,
   formatEpochs,
   formatTimestamp,
@@ -64,7 +66,18 @@ describe('format', () => {
   })
 
   it('converts per-epoch rates to per-day', () => {
-    assert.equal(ratePerDay('10'), 10n * EPOCHS_PER_DAY)
+    assert.equal(ratePerDay(10n), 10n * EPOCHS_PER_DAY)
+  })
+
+  it('converts filecoin-api token amounts to base units', () => {
+    assert.equal(
+      apiAmountToBaseUnits('0.000000694444444444', 18),
+      694_444_444_444n
+    )
+    assert.equal(apiAmountToBaseUnits('0.312', 6), 312_000n)
+    assert.equal(apiAmountToBaseUnits('12', 18), 12n * 10n ** 18n)
+    // Unknown token: filecoin-api keeps base units.
+    assert.equal(apiAmountToBaseUnits('694444444444', null), 694_444_444_444n)
   })
 
   it('converts epochs to dates', () => {
@@ -94,6 +107,12 @@ describe('format', () => {
       }).format(new Date(seconds * 1000))
     )
     assert.notEqual(formatTimestamp(8_640_000_000_000), 'Beyond date range')
+  })
+
+  it('formats filecoin-api ISO times', () => {
+    const iso = '2027-03-06T04:38:15.000Z'
+    assert.equal(formatDate(new Date(iso)), formatTimestamp(1_804_307_895))
+    assert.equal(formatDate(new Date('not a time')), 'Beyond date range')
   })
 
   it('handles oversized session key expiries without crashing', () => {

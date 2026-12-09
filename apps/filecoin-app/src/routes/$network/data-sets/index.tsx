@@ -17,10 +17,10 @@ import { zAddress, zBool, zId } from '@/lib/search-schemas'
 
 export const Route = createFileRoute('/$network/data-sets/')({
   validateSearch: z.object({
-    owner: zAddress,
-    provider_id: zId,
+    payer: zAddress,
+    providerId: zId,
     deleted: zBool,
-    with_cdn: zBool,
+    withCdn: zBool,
   }),
   component: DataSetsPage,
 })
@@ -46,14 +46,14 @@ function DataSetsPage() {
         onClear={() => navigate({ search: {}, replace: true })}
       >
         <AddressFilter
-          label="Owner"
-          onChange={(owner) => update({ owner })}
-          value={search.owner}
+          label="Payer"
+          onChange={(payer) => update({ payer })}
+          value={search.payer}
         />
         <IdFilter
           label="Provider id"
-          onChange={(provider_id) => update({ provider_id })}
-          value={search.provider_id}
+          onChange={(providerId) => update({ providerId })}
+          value={search.providerId}
         />
         <SelectFilter
           label="Deleted"
@@ -63,9 +63,9 @@ function DataSetsPage() {
         />
         <SelectFilter
           label="CDN"
-          onChange={(with_cdn) => update({ with_cdn })}
+          onChange={(withCdn) => update({ withCdn })}
           options={BOOL_OPTIONS}
-          value={search.with_cdn}
+          value={search.withCdn}
         />
       </FilterBar>
       <DataTable

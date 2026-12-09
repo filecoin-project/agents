@@ -24,12 +24,12 @@ export const Route = createFileRoute('/$network/providers/$id')({
       // Warm the tab tables; only the server waits for them.
       awaitOnServer(
         queryClient.prefetchInfiniteQuery(
-          dataSetsInfinite(network, { provider_id: id })
+          dataSetsInfinite(network, { providerId: id })
         )
       ),
       awaitOnServer(
         queryClient.prefetchInfiniteQuery(
-          piecesInfinite(network, { provider_id: id })
+          piecesInfinite(network, { providerId: id })
         )
       ),
     ])
@@ -42,9 +42,9 @@ function ProviderPage() {
   const { network, id } = Route.useParams()
   const { data: provider } = useSuspenseQuery(providerQuery(network, id))
   const dataSets = useInfiniteQuery(
-    dataSetsInfinite(network, { provider_id: id })
+    dataSetsInfinite(network, { providerId: id })
   )
-  const pieces = useInfiniteQuery(piecesInfinite(network, { provider_id: id }))
+  const pieces = useInfiniteQuery(piecesInfinite(network, { providerId: id }))
   const dataSetCols = useMemo(() => dataSetColumns(network), [network])
   const pieceCols = useMemo(() => pieceWithDataSetColumns(network), [network])
 

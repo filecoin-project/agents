@@ -20,8 +20,8 @@ import { zAddress, zBool } from '@/lib/search-schemas'
 
 export const Route = createFileRoute('/$network/session-keys/')({
   validateSearch: z.object({
-    identity: zAddress,
-    signer: zAddress,
+    rootAddress: zAddress,
+    sessionAddress: zAddress,
     active: zBool,
     tab: z.enum(['keys', 'history']).optional().catch(undefined),
   }),
@@ -39,8 +39,8 @@ function SessionKeysPage() {
   })
   const history = useInfiniteQuery({
     ...sessionKeyEventsInfinite(network, {
-      identity: search.identity,
-      signer: search.signer,
+      rootAddress: search.rootAddress,
+      sessionAddress: search.sessionAddress,
     }),
     enabled: tab === 'history',
   })
@@ -55,7 +55,7 @@ function SessionKeysPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        description="Signers authorized by wallets through the SessionKeyRegistry."
+        description="Session keys authorized by root wallets through the SessionKeyRegistry."
         title="Session keys"
       />
       <FilterBar
@@ -63,14 +63,14 @@ function SessionKeysPage() {
         onClear={() => navigate({ search: { tab }, replace: true })}
       >
         <AddressFilter
-          label="Identity"
-          onChange={(identity) => update({ identity })}
-          value={search.identity}
+          label="Root address"
+          onChange={(rootAddress) => update({ rootAddress })}
+          value={search.rootAddress}
         />
         <AddressFilter
-          label="Signer"
-          onChange={(signer) => update({ signer })}
-          value={search.signer}
+          label="Session address"
+          onChange={(sessionAddress) => update({ sessionAddress })}
+          value={search.sessionAddress}
         />
         {tab === 'keys' ? (
           <SelectFilter

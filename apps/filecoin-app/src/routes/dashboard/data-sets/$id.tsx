@@ -76,8 +76,9 @@ function toRecentPieces(
           {
             dataSetId,
             pieceId: piece.pieceId.toString(),
-            cid: piece.pieceCid.toString(),
-            rawSize: String(piece.size),
+            pieceCid: piece.pieceCid.toString(),
+            rootCid: null,
+            size: Number(piece.size),
             metadata: piece.metadata ?? null,
             removed: false,
             addedAtBlock: null,

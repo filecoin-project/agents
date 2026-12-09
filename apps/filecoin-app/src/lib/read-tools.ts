@@ -151,7 +151,7 @@ export interface ResultLinks {
 }
 
 /**
- * Tool result for a filecoin-api data set.
+ * Tool result for a filecoin-api data set. `owner` is the data set's payer.
  *
  * @param dataSet - filecoin-api data set.
  * @param network - Network it is on.
@@ -164,7 +164,7 @@ export function dataSetResult(
 ) {
   return {
     dataSetId: dataSet.dataSetId,
-    owner: dataSet.owner,
+    owner: dataSet.payer,
     providerId: dataSet.providerId,
     withCdn: dataSet.withCdn ?? false,
     deleted: dataSet.deleted ?? false,
@@ -176,41 +176,33 @@ export function dataSetResult(
 
 /**
  * Tool result for a filecoin-api piece, with links to view and retrieve it.
+ * `owner` is the payer of the piece's data set.
  *
- * @param piece - filecoin-api piece, optionally with its data set's owner and provider.
+ * @param piece - filecoin-api piece, optionally with its data set's payer and provider.
  * @param network - Network it is on.
  * @param links - {@link ResultLinks}
  */
 export function pieceResult(
-  piece: Omit<PieceWithDataSet, 'owner' | 'providerId'> &
-    Partial<Pick<PieceWithDataSet, 'owner' | 'providerId'>>,
+  piece: Omit<PieceWithDataSet, 'payer' | 'providerId'> &
+    Partial<Pick<PieceWithDataSet, 'payer' | 'providerId'>>,
   network: Network,
   links: ResultLinks
 ) {
+  const cid = piece.pieceCid
   return {
     dataSetId: piece.dataSetId,
     pieceId: piece.pieceId,
-    cid: piece.cid,
-    rawSize: piece.rawSize,
+    cid,
+    rootCid: piece.rootCid,
+    rawSize: piece.size === null ? null : String(piece.size),
     removed: piece.removed ?? false,
     metadata: piece.metadata ?? {},
-    ...(piece.owner === undefined ? {} : { owner: piece.owner }),
+    ...(piece.payer === undefined ? {} : { owner: piece.payer }),
     ...(piece.providerId === undefined ? {} : { providerId: piece.providerId }),
     addedAtBlock: piece.addedAtBlock,
-    url: piece.cid ? `${links.app}/${network}/pieces/${piece.cid}` : null,
-    retrievalUrl: piece.cid
-      ? retrievalUrl(links.api, network, piece.cid)
-      : null,
+    url: cid ? `${links.app}/${network}/pieces/${cid}` : null,
+    retrievalUrl: cid ? retrievalUrl(links.api, network, cid) : null,
   }
-}
-
-/**
- * ISO date for a Unix time in seconds, or `null` for 0.
- *
- * @param seconds - Unix time in seconds, as a decimal string.
- */
-function isoFromSeconds(seconds: string) {
-  return seconds === '0' ? null : new Date(Number(seconds) * 1000).toISOString()
 }
 
 /**
@@ -220,14 +212,14 @@ function isoFromSeconds(seconds: string) {
  */
 export function sessionKeyResult(key: SessionKey) {
   return {
-    signer: key.signer,
-    owner: key.identity,
+    signer: key.sessionAddress,
+    owner: key.rootAddress,
     active: key.active,
-    expiresAt: isoFromSeconds(key.expiry),
+    expiresAt: key.expiresAt,
     permissions: key.permissions.map((permission) => ({
       name: permission.name ?? permission.permission,
       active: permission.active,
-      expiresAt: isoFromSeconds(permission.expiry),
+      expiresAt: permission.expiresAt,
       origin: permission.origin,
     })),
   }

@@ -419,25 +419,29 @@ function AddKeyDialog() {
 /** Session keys: local keys, on-chain authorizations and history. */
 function SessionKeysPage() {
   const { address, network, storedKeys } = useDashboard()
-  const identity = address.toLowerCase()
-  const onChain = useInfiniteQuery(sessionKeysInfinite(network, { identity }))
+  const rootAddress = address.toLowerCase()
+  const onChain = useInfiniteQuery(
+    sessionKeysInfinite(network, { rootAddress })
+  )
   const [tab, setTab] = useState('authorizations')
   const history = useInfiniteQuery({
-    ...sessionKeyEventsInfinite(network, { identity }),
+    ...sessionKeyEventsInfinite(network, { rootAddress }),
     enabled: tab === 'history',
   })
   const onChainColumns = useMemo<Column<SessionKey>[]>(() => {
     const c = columnHelper<SessionKey>()
     return [
       ...sessionKeyColumns(network).filter(
-        (col) => !('accessorKey' in col && col.accessorKey === 'identity')
+        (col) => !('accessorKey' in col && col.accessorKey === 'rootAddress')
       ),
       c.display({
         id: 'revoke',
         header: '',
         cell: (info) =>
           info.row.original.active ? (
-            <RevokeButton address={info.row.original.signer as Address} />
+            <RevokeButton
+              address={info.row.original.sessionAddress as Address}
+            />
           ) : null,
       }),
     ]

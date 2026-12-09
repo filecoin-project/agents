@@ -2,6 +2,7 @@ import {
   epochToDate as coreEpochToDate,
   TIME_CONSTANTS,
 } from '@filoz/synapse-core/utils'
+import { parseUnits } from 'viem'
 
 /** Filecoin epochs per day. */
 export const EPOCHS_PER_DAY = TIME_CONSTANTS.EPOCHS_PER_DAY
@@ -130,12 +131,27 @@ export function parseUnitsSafe(value: string, decimals = 18) {
 }
 
 /**
+ * Base units of a filecoin-api token amount. filecoin-api sends rail and
+ * settlement amounts as exact decimal strings in token units, such as
+ * `0.312` USDFC, and keeps them in base units with `decimals: null` for a
+ * token it does not know.
+ *
+ * @param value - Amount from filecoin-api.
+ * @param decimals - The response's `decimals` field.
+ * @see https://viem.sh/docs/utilities/parseUnits
+ */
+export function apiAmountToBaseUnits(value: string, decimals: number | null) {
+  return decimals === null ? BigInt(value) : parseUnits(value, decimals)
+}
+
+/**
  * Per-day amount for a per-epoch payment rate.
  *
- * @param ratePerEpoch - Payment rate per epoch in base units.
+ * @param ratePerEpoch - Payment rate per epoch in base units. Convert a
+ *   filecoin-api rate with {@link apiAmountToBaseUnits} first.
  */
-export function ratePerDay(ratePerEpoch: bigint | number | string) {
-  return toBigInt(ratePerEpoch) * EPOCHS_PER_DAY
+export function ratePerDay(ratePerEpoch: bigint) {
+  return ratePerEpoch * EPOCHS_PER_DAY
 }
 
 /**
@@ -236,7 +252,20 @@ export function formatTimestamp(
   ) {
     return 'Beyond date range'
   }
-  const date = new Date(Number(timestamp) * 1000)
+  return formatDate(new Date(Number(timestamp) * 1000), format)
+}
+
+/**
+ * Format a Date, such as one parsed from a filecoin-api ISO 8601 time, as a
+ * locale date and time. Label an invalid Date without throwing.
+ *
+ * @param date - Time to format.
+ * @param format - Date formatter. Default: the browser's locale and time zone.
+ */
+export function formatDate(
+  date: Date,
+  format: Intl.DateTimeFormat = TIMESTAMP_FORMAT
+) {
   return Number.isNaN(date.getTime())
     ? 'Beyond date range'
     : format.format(date)

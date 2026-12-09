@@ -53,12 +53,12 @@ type Tab = (typeof TABS)[number]
  */
 function tabQueries(network: Network, address: string) {
   return {
-    'data-sets': dataSetsInfinite(network, { owner: address }),
+    'data-sets': dataSetsInfinite(network, { payer: address }),
     payer: railsInfinite(network, { payer: address }),
     payee: railsInfinite(network, { payee: address }),
     operator: railsInfinite(network, { operator: address }),
-    pieces: piecesInfinite(network, { owner: address }),
-    'session-keys': sessionKeysInfinite(network, { identity: address }),
+    pieces: piecesInfinite(network, { payer: address }),
+    'session-keys': sessionKeysInfinite(network, { rootAddress: address }),
   } satisfies Record<Tab, unknown>
 }
 

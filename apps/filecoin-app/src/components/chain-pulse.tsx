@@ -61,6 +61,7 @@ export function ChainPulse(props: { network: Network; className?: string }) {
   const blocks = status.data?.indexers
     .map((indexer) => indexer.latest?.blockNumber)
     .filter((block) => block !== undefined)
+    .map(Number)
   const indexed = blocks?.length ? Math.min(...blocks) : undefined
   const behind =
     indexed === undefined || chainHead.data === undefined

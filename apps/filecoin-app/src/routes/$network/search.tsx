@@ -43,7 +43,7 @@ function SearchResults() {
   const results = [
     dataSet.data && {
       key: 'data-set',
-      description: `Owner ${dataSet.data.owner ?? 'unknown'}`,
+      description: `Payer ${dataSet.data.payer ?? 'unknown'}`,
       link: (
         <Link params={{ network, id: q }} to="/$network/data-sets/$id">
           <CardTitle className="text-primary">Data set #{q}</CardTitle>

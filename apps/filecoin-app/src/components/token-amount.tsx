@@ -5,8 +5,11 @@ import { CHAINS, type Network } from '@/lib/networks'
 
 /** Props for {@link TokenAmount}. */
 export interface TokenAmountProps {
-  /** Amount in base units. */
-  value: bigint | string | number | null | undefined
+  /**
+   * Amount in base units. Convert a filecoin-api amount, which is in token
+   * units, with `apiAmountToBaseUnits` first.
+   */
+  value: bigint | null | undefined
   /** Network the token lives on. */
   network: Network
   /** Token address; defaults to USDFC. */

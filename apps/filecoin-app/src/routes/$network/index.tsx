@@ -21,7 +21,12 @@ import {
   providersInfinite,
   railsInfinite,
 } from '@/lib/api/queries'
-import { epochToDate, formatRelative, ratePerDay } from '@/lib/format'
+import {
+  apiAmountToBaseUnits,
+  epochToDate,
+  formatRelative,
+  ratePerDay,
+} from '@/lib/format'
 import { CHAINS, NETWORK_LABELS } from '@/lib/networks'
 import { useFlatPages } from '@/lib/route-helpers'
 
@@ -78,7 +83,7 @@ function ExplorerHome() {
                     aria-label="stores for"
                     className="size-3.5"
                   />
-                  <Address network={network} noCopy value={dataSet.owner} />
+                  <Address network={network} noCopy value={dataSet.payer} />
                 </>
               }
               key={dataSet.dataSetId}
@@ -115,10 +120,12 @@ function ExplorerHome() {
                   network={network}
                   suffix="/day"
                   token={rail.token}
-                  value={ratePerDay(rail.paymentRate)}
+                  value={ratePerDay(
+                    apiAmountToBaseUnits(rail.paymentRate, rail.decimals)
+                  )}
                 />
               }
-              time={formatRelative(new Date(rail.createdAt * 1000))}
+              time={formatRelative(new Date(rail.createdAt))}
               title={
                 <>
                   <RailLink id={rail.railId} network={network} />

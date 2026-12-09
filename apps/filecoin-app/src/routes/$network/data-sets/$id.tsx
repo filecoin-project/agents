@@ -67,8 +67,8 @@ function DataSetPage() {
       <Details
         items={[
           {
-            label: 'Owner',
-            value: <Address network={network} value={dataSet.owner} />,
+            label: 'Payer',
+            value: <Address network={network} value={dataSet.payer} />,
           },
           {
             label: 'Provider',

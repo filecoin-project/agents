@@ -19,14 +19,18 @@ Every data route starts with the API version and the network, `/v1/calibration/.
 - Indexer status.
 - Storage providers.
 - Data sets and their pieces.
-- Pieces by owner or by PieceCID.
+- Pieces by payer or by PieceCID.
 - Filecoin Pay rails and their settlements.
 - Session keys and their history.
 
 The API uses these conventions:
 
-- **Owner** is the address that pays for a data set.
-- **Big numbers**, such as IDs, amounts, and epochs, are decimal strings.
+- **Payer** is the address that pays for a data set.
+- **Names** of fields and query parameters are camelCase, such as `pieceCid` and `providerId`.
+- **Big integers**, such as IDs, block numbers, and epochs, are decimal strings.
+- **Token amounts** are exact decimal strings in token units, such as `0.312` USDFC. When a rail or settlement has `decimals: null`, the API doesn't know its token, and its amounts stay in base units.
+- **Payment rates** are per epoch. An epoch is 30 seconds, so a day has 2,880 epochs.
+- **Times** are ISO 8601 strings in UTC, such as `2026-12-01T20:31:00.000Z`.
 - **Pagination** uses `limit` and an opaque `cursor`. `limit` is from 1 to 200, and the default is 50. Each response has the shape `{ data, nextCursor }`.
 - **Errors** have the shape `{ error: { code, message } }`.
 - **Operation IDs**, such as `listDataSets` and `retrieve`, name every operation in the OpenAPI document. Function calling and generated clients use them.
