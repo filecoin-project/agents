@@ -7,7 +7,7 @@
  * Fixes upstream `ipfs-unixfs-importer` issues:
  * - Directory order independence (`ipfs/js-ipfs-unixfs#509`): listing a
  *   directory after its children merges metadata without dropping children.
- * - No orphan empty-directory blocks written to the blockstore.
+ * - No orphan empty-directory or unreachable single-chunk raw blocks.
  * - Strict `/` path splitting without `\/` backslash escaping.
  * - Prompt cancellation of active file streams on error or `AbortSignal`.
  * - Explicit errors on file/directory path conflicts instead of silent drops.
@@ -17,7 +17,7 @@
  * @module
  */
 
-import { type Cid, DAG_PB_CODEC, hashBlockMaybeSync, RAW_CODEC } from './cid.ts'
+import { type Cid, DAG_PB_CODEC, hashBlock, RAW_CODEC } from './cid.ts'
 import { dagPbEncodedLength, encodeDagPb, type PBLinkInput } from './dag-pb.ts'
 import { UnixFSError } from './errors.ts'
 import {
@@ -34,9 +34,9 @@ import {
   HAMT_HASH_MURMUR3_X64_64,
   type UnixFSData,
   type UnixFSTime,
-  unixfsEncodedLength,
 } from './unixfs.ts'
-import { isUint8Array, MAX_UINT32, toLocalUint8Array } from './wire.ts'
+import { MAX_UINT32 } from './varint.ts'
+import { isUint8Array, toLocalUint8Array } from './wire.ts'
 
 /** IPIP-499 `unixfs-v1-2025` fixed chunk size (1 MiB). */
 export const UNIXFS_V1_2025_CHUNK_SIZE = 1_048_576
@@ -97,26 +97,6 @@ export interface DirectoryCandidate {
 /** Any candidate accepted by {@link importUnixfs}. */
 export type ImportCandidate = FileCandidate | DirectoryCandidate
 
-/** A single imported raw leaf returned by a custom {@link LeafImporter}. */
-export interface ImportedLeaf {
-  /** Leaf CID (typically CIDv1 raw). */
-  cid: Cid
-  /** Logical byte length of the leaf. */
-  size: bigint
-  /** Optional raw block bytes (needed only when wrapping a single leaf with `mode` or `mtime`). */
-  block?: Uint8Array | undefined
-}
-
-/**
- * Custom leaf-chunk importer hook (for example to supply virtual large leaves
- * in tests without allocating gigabytes).
- */
-export type LeafImporter = (
-  chunks: AsyncIterable<Uint8Array>,
-  blockstore: WritableBlockstore,
-  options: { signal: AbortSignal; blockWriteConcurrency: number }
-) => AsyncIterable<ImportedLeaf>
-
 /** Options for {@link importUnixfs} and its single-entry helpers. */
 export interface ImportOptions {
   /** Fixed chunk size in bytes. Defaults to {@link UNIXFS_V1_2025_CHUNK_SIZE} (1 MiB). */
@@ -133,12 +113,8 @@ export interface ImportOptions {
   blockWriteConcurrency?: number | undefined
   /** Maximum files imported concurrently. Defaults to `32`. */
   fileImportConcurrency?: number | undefined
-  /** DAG-PB wire field order. Defaults to `'links-first'`. */
-  fieldOrder?: 'links-first' | 'data-first' | undefined
   /** Optional abort signal cancelling the import and any active file streams. */
   signal?: AbortSignal | undefined
-  /** Optional custom leaf importer hook. */
-  leafImporter?: LeafImporter | undefined
 }
 
 /** One yielded entry from {@link importUnixfs}. */
@@ -161,8 +137,6 @@ interface ResolvedOptions {
   wrapWithDirectory: boolean
   blockWriteConcurrency: number
   fileImportConcurrency: number
-  fieldOrder: 'links-first' | 'data-first'
-  leafImporter: LeafImporter | undefined
 }
 
 function positiveInt(
@@ -229,8 +203,6 @@ function resolveOptions(options: ImportOptions): ResolvedOptions {
       options.fileImportConcurrency,
       32
     ),
-    fieldOrder: options.fieldOrder ?? 'links-first',
-    leafImporter: options.leafImporter,
   }
 }
 
@@ -239,6 +211,9 @@ function normalizeMode(
   isDir: boolean
 ): number | undefined {
   if (mode === undefined) return undefined
+  if (!Number.isInteger(mode) || mode < 0 || mode > MAX_UINT32) {
+    throw new RangeError('UnixFS mode must be an unsigned 32-bit integer')
+  }
   const masked = mode & 0xfff
   const fallback = isDir ? DEFAULT_DIRECTORY_MODE : DEFAULT_FILE_MODE
   return masked === fallback ? undefined : masked
@@ -277,145 +252,53 @@ function splitPath(path: string | undefined): string[] {
   return segments
 }
 
-function isThenable<T>(value: unknown): value is PromiseLike<T> {
-  return (
-    value != null &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as PromiseLike<T>).then === 'function'
-  )
-}
-
-/**
- * Single per-import cancellation gate backed by one `AbortController`.
- *
- * Avoids `AbortSignal.any` WeakRef allocations and per-chunk `EventTarget`
- * listener churn by multiplexing active waiters through a plain `Set`.
- */
-interface AbortGate {
-  readonly signal: AbortSignal
-  abort(reason?: unknown): void
-  awaitOrAbort<T>(promise: Promise<T>): Promise<T>
-  onAbort(listener: () => void): () => void
-  dispose(): void
-}
-
-function createAbortGate(outerSignal?: AbortSignal): AbortGate {
+function linkAbort(outer?: AbortSignal): {
+  controller: AbortController
+  dispose: () => void
+} {
   const controller = new AbortController()
-  const signal = controller.signal
-  const listeners = new Set<() => void>()
-
-  const fire = (reason?: unknown): void => {
-    if (signal.aborted) return
-    controller.abort(reason)
-    if (listeners.size === 0) return
-    const snapshot = [...listeners]
-    listeners.clear()
-    for (const fn of snapshot) {
-      fn()
-    }
+  if (outer === undefined) {
+    return { controller, dispose: () => undefined }
   }
-
-  let disposeOuter: (() => void) | undefined
-  if (outerSignal !== undefined) {
-    if (outerSignal.aborted) {
-      controller.abort(outerSignal.reason)
-    } else {
-      const onOuterAbort = (): void => {
-        fire(outerSignal.reason)
-      }
-      outerSignal.addEventListener('abort', onOuterAbort, { once: true })
-      disposeOuter = () => {
-        outerSignal.removeEventListener('abort', onOuterAbort)
-      }
-    }
+  if (outer.aborted) {
+    controller.abort(outer.reason)
+    return { controller, dispose: () => undefined }
   }
-
+  const onAbort = (): void => {
+    controller.abort(outer.reason)
+  }
+  outer.addEventListener('abort', onAbort, { once: true })
   return {
-    signal,
-    abort: fire,
-    awaitOrAbort<T>(promise: Promise<T>): Promise<T> {
-      if (signal.aborted) {
-        promise.catch(() => undefined)
-        return Promise.reject(signal.reason)
-      }
-      return new Promise<T>((resolve, reject) => {
-        const onAbort = (): void => {
-          promise.catch(() => undefined)
-          reject(signal.reason)
-        }
-        listeners.add(onAbort)
-        promise.then(
-          (value) => {
-            listeners.delete(onAbort)
-            resolve(value)
-          },
-          (error) => {
-            listeners.delete(onAbort)
-            reject(error)
-          }
-        )
-      })
-    },
-    onAbort(listener: () => void): () => void {
-      if (signal.aborted) {
-        listener()
-        return () => undefined
-      }
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    dispose(): void {
-      disposeOuter?.()
-      disposeOuter = undefined
-      listeners.clear()
-    },
+    controller,
+    dispose: () => outer.removeEventListener('abort', onAbort),
   }
 }
 
-function isReadableStream<T>(value: unknown): value is ReadableStream<T> {
-  if (value instanceof ReadableStream) {
-    return true
+function raceAbort<T>(
+  promise: PromiseLike<T>,
+  signal: AbortSignal
+): Promise<T> {
+  const p = Promise.resolve(promise)
+  if (signal.aborted) {
+    p.catch(() => undefined)
+    return Promise.reject(signal.reason)
   }
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    Object.prototype.toString.call(value) === '[object ReadableStream]' &&
-    typeof (value as ReadableStream<T>).getReader === 'function'
-  )
-}
-
-function safeCloseIterator(
-  iterator: Iterator<unknown> | AsyncIterator<unknown>
-): Promise<unknown> | undefined {
-  try {
-    const ret = iterator.return as ((this: unknown) => unknown) | undefined
-    if (ret === undefined) return undefined
-    const res = ret.call(iterator)
-    if (!isThenable(res)) return undefined
-    const closing = Promise.resolve(res)
-    closing.catch(() => undefined)
-    return closing
-  } catch {
-    return undefined
-  }
-}
-
-function putBlockMaybeSync(
-  blockstore: WritableBlockstore,
-  cid: Cid,
-  block: Uint8Array,
-  gate: AbortGate
-): void | Promise<void> {
-  gate.signal.throwIfAborted()
-  const pending = blockstore.put(cid, block)
-  if (!isThenable(pending)) {
-    gate.signal.throwIfAborted()
-    return
-  }
-  return gate.awaitOrAbort(Promise.resolve(pending)).then(() => {
-    gate.signal.throwIfAborted()
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      p.catch(() => undefined)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    p.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
   })
 }
 
@@ -423,26 +306,28 @@ async function putBlock(
   blockstore: WritableBlockstore,
   cid: Cid,
   block: Uint8Array,
-  gate: AbortGate
+  signal: AbortSignal
 ): Promise<void> {
-  const res = putBlockMaybeSync(blockstore, cid, block, gate)
-  if (res !== undefined) await res
+  signal.throwIfAborted()
+  const pending = blockstore.put(cid, block)
+  if (
+    pending != null &&
+    (typeof pending === 'object' || typeof pending === 'function') &&
+    typeof (pending as PromiseLike<unknown>).then === 'function'
+  ) {
+    await raceAbort(pending as PromiseLike<unknown>, signal)
+  }
+  signal.throwIfAborted()
 }
 
 /**
- * Iterate a sync iterable, Web `ReadableStream`, or async iterable while
- * immediately cancelling on `gate` abort and never blocking error propagation
- * behind a hanging or rejecting cleanup call.
- *
- * Web `ReadableStream` inputs are cancelled via `reader.cancel()` so pending
- * reads settle and the stream lock is released. Generic `AsyncIterable` inputs
- * receive a best-effort `iterator.return()`.
+ * Iterate a `ReadableStream`, `AsyncIterable`, or `Iterable` while cancelling
+ * or closing promptly on `signal` abort or early exit.
  */
-async function* iterateWithAbort<T>(
+async function* iterateSource<T>(
   source: Iterable<T> | AsyncIterable<T> | ReadableStream<T>,
-  gate: AbortGate
+  signal: AbortSignal
 ): AsyncGenerator<T> {
-  const signal = gate.signal
   signal.throwIfAborted()
   if (source == null || typeof source !== 'object') {
     throw new UnixFSError(
@@ -450,106 +335,71 @@ async function* iterateWithAbort<T>(
       'Expected an iterable, AsyncIterable, or ReadableStream'
     )
   }
-  if (isReadableStream<T>(source)) {
+  let next: () => Promise<IteratorResult<T>>
+  let close: (reason?: unknown) => void
+  let release: (() => void) | undefined
+
+  if (source instanceof ReadableStream) {
     const reader = source.getReader()
-    let closed = false
-    let released = false
-    const release = (): void => {
-      if (released) return
-      released = true
+    release = () => {
       try {
         reader.releaseLock()
       } catch {
         // Lock already released.
       }
     }
-    const cancel = (reason?: unknown): void => {
-      if (closed) return
-      closed = true
-      try {
-        Promise.resolve(reader.cancel(reason)).catch(() => undefined)
-      } catch {
-        // Best-effort cleanup on abort or failure.
-      } finally {
-        release()
-      }
+    next = () => reader.read() as Promise<IteratorResult<T>>
+    close = (reason) => {
+      Promise.resolve(reader.cancel(reason)).catch(() => undefined)
+      release?.()
     }
-    const offAbort = gate.onAbort(() => {
-      cancel(signal.reason)
-    })
-    try {
-      for (;;) {
-        signal.throwIfAborted()
-        const step = await gate.awaitOrAbort(reader.read())
-        if (step.done) {
-          closed = true
-          break
-        }
-        yield step.value
-      }
-    } finally {
-      offAbort()
-      cancel(signal.aborted ? signal.reason : undefined)
-      release()
-    }
-    return
-  }
-  if (Symbol.asyncIterator in source) {
+  } else if (Symbol.asyncIterator in source) {
     const iterator = source[Symbol.asyncIterator]()
-    let closed = false
-    const close = (): void => {
-      if (closed) return
-      closed = true
-      safeCloseIterator(iterator)
-    }
-    const offAbort = gate.onAbort(close)
-    try {
-      for (;;) {
-        signal.throwIfAborted()
-        const step = await gate.awaitOrAbort(iterator.next())
-        if (step.done) {
-          closed = true
-          break
-        }
-        yield step.value
+    next = () => iterator.next()
+    close = () => {
+      try {
+        Promise.resolve(iterator.return?.()).catch(() => undefined)
+      } catch {
+        // Best-effort close on abort or failure.
       }
-    } finally {
-      offAbort()
-      close()
     }
   } else if (Symbol.iterator in source) {
     for (const item of source) {
       signal.throwIfAborted()
       yield item
     }
+    return
   } else {
     throw new UnixFSError(
       'invalid-input',
       'Expected an iterable, AsyncIterable, or ReadableStream'
     )
   }
-}
 
-/**
- * Synchronously slice a `Uint8Array` into freshly owned `chunkSize` chunks
- * (or one empty `Uint8Array(0)` chunk for a 0-byte input).
- */
-function* chunkUint8ArraySync(
-  source: Uint8Array,
-  chunkSize: number,
-  signal: AbortSignal
-): Generator<Uint8Array> {
-  const bytes = toLocalUint8Array(source)
-  signal.throwIfAborted()
-  if (bytes.length === 0) {
-    yield new Uint8Array(0)
-    return
+  let closed = false
+  const finish = (reason?: unknown): void => {
+    if (closed) return
+    closed = true
+    close(reason)
   }
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    signal.throwIfAborted()
-    const end = Math.min(offset + chunkSize, bytes.length)
-    // `new Uint8Array(subarray)` always copies, unlike Node's `Buffer.slice()`.
-    yield new Uint8Array(bytes.subarray(offset, end))
+  const onAbort = (): void => {
+    finish(signal.reason)
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    for (;;) {
+      signal.throwIfAborted()
+      const step = await raceAbort(next(), signal)
+      if (step.done) {
+        closed = true
+        break
+      }
+      yield step.value
+    }
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    finish(signal.aborted ? signal.reason : undefined)
+    release?.()
   }
 }
 
@@ -565,11 +415,20 @@ function* chunkUint8ArraySync(
 async function* chunkBytes(
   source: ByteSource,
   chunkSize: number,
-  gate: AbortGate
+  signal: AbortSignal
 ): AsyncGenerator<Uint8Array> {
-  const signal = gate.signal
   if (isUint8Array(source)) {
-    yield* chunkUint8ArraySync(source, chunkSize, signal)
+    const bytes = toLocalUint8Array(source)
+    signal.throwIfAborted()
+    if (bytes.length === 0) {
+      yield new Uint8Array(0)
+      return
+    }
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      signal.throwIfAborted()
+      const end = Math.min(offset + chunkSize, bytes.length)
+      yield new Uint8Array(bytes.subarray(offset, end))
+    }
     return
   }
 
@@ -578,14 +437,15 @@ async function* chunkBytes(
   let filled = 0
   let emitted = false
 
-  const emitIncoming = function* (incoming: unknown): Generator<Uint8Array> {
-    if (!isUint8Array(incoming)) {
+  for await (const part of iterateSource(source, signal)) {
+    signal.throwIfAborted()
+    if (!isUint8Array(part)) {
       throw new UnixFSError(
         'invalid-input',
         'File content chunks must be Uint8Array instances'
       )
     }
-    const raw = toLocalUint8Array(incoming)
+    const raw = toLocalUint8Array(part)
     let pos = 0
     while (pos < raw.length) {
       signal.throwIfAborted()
@@ -599,7 +459,7 @@ async function* chunkBytes(
       if (single === undefined && filled === 0) {
         // Hold a single short chunk without allocating a full `chunkSize` slab.
         single = new Uint8Array(raw.subarray(pos))
-        return
+        break
       }
       if (buffer === undefined) {
         buffer = new Uint8Array(chunkSize)
@@ -622,11 +482,6 @@ async function* chunkBytes(
     }
   }
 
-  for await (const part of iterateWithAbort(source, gate)) {
-    signal.throwIfAborted()
-    yield* emitIncoming(part)
-  }
-
   signal.throwIfAborted()
   if (single !== undefined) {
     yield single
@@ -639,19 +494,14 @@ async function* chunkBytes(
 
 /**
  * Map `source` through `run` with up to `concurrency` tasks in flight,
- * yielding results in submission order.
- *
- * Sync iterables are pulled directly without wrapping in an async generator;
- * synchronous `run` results bypass queue and `Promise` allocation whenever no
- * earlier task is pending. Async sources pull at most one item ahead and yield
- * a ready head immediately without blocking on a slow upstream iterator.
+ * yielding results in submission order without blocking a ready head behind a
+ * slow upstream iterator, and cancelling siblings on error, abort, or early exit.
  */
 async function* mapOrdered<TIn, TOut>(
   source: Iterable<TIn> | AsyncIterable<TIn> | ReadableStream<TIn>,
   concurrency: number,
-  gate: AbortGate,
-  run: (item: TIn, index: number) => TOut | Promise<TOut>,
-  sourceIsAbortSafe = false
+  controller: AbortController,
+  run: (item: TIn, index: number) => Promise<TOut>
 ): AsyncGenerator<TOut> {
   interface QueueEntry {
     promise: Promise<TOut>
@@ -659,18 +509,19 @@ async function* mapOrdered<TIn, TOut>(
     value?: TOut
   }
 
-  const signal = gate.signal
+  const signal = controller.signal
+  const iterator = iterateSource(source, signal)[Symbol.asyncIterator]()
   const queue: QueueEntry[] = []
-  let failed = false
   let firstError: { value: unknown } | undefined
+  let sourceDone = false
   let finishedNormally = false
   let index = 0
+  let pendingStep: Promise<IteratorResult<TIn>> | undefined
 
   const recordFailure = (error: unknown): void => {
-    if (!failed) {
-      failed = true
+    if (firstError === undefined) {
       firstError = { value: error }
-      gate.abort(error)
+      controller.abort(error)
     }
   }
 
@@ -678,16 +529,14 @@ async function* mapOrdered<TIn, TOut>(
     if (firstError !== undefined) throw firstError.value
   }
 
-  const enqueue = (result: TOut | Promise<TOut>): void => {
-    if (!isThenable<TOut>(result)) {
-      queue.push({
-        promise: Promise.resolve(result),
-        settled: true,
-        value: result,
-      })
+  const enqueue = (item: TIn): void => {
+    let promise: Promise<TOut>
+    try {
+      promise = run(item, index++)
+    } catch (error) {
+      recordFailure(error)
       return
     }
-    const promise = Promise.resolve(result)
     const entry: QueueEntry = { promise, settled: false }
     promise.then(
       (value) => {
@@ -701,88 +550,6 @@ async function* mapOrdered<TIn, TOut>(
     )
     queue.push(entry)
   }
-
-  const isAsync =
-    source != null &&
-    typeof source === 'object' &&
-    (isReadableStream(source) || Symbol.asyncIterator in source)
-
-  if (!isAsync) {
-    if (
-      source == null ||
-      typeof source !== 'object' ||
-      !(Symbol.iterator in source)
-    ) {
-      throw new UnixFSError(
-        'invalid-input',
-        'Expected an iterable, AsyncIterable, or ReadableStream'
-      )
-    }
-    const syncIter = source[Symbol.iterator]()
-    let sourceDone = false
-    try {
-      while (!sourceDone || queue.length > 0) {
-        rethrowIfFailed()
-        signal.throwIfAborted()
-
-        if (queue.length > 0 && (queue[0] as QueueEntry).settled) {
-          const head = queue.shift() as QueueEntry
-          rethrowIfFailed()
-          yield head.value as TOut
-          continue
-        }
-
-        if (!sourceDone && queue.length < concurrency) {
-          const step = syncIter.next()
-          if (step.done) {
-            sourceDone = true
-            continue
-          }
-          const res = run(step.value, index++)
-          if (queue.length === 0 && !isThenable<TOut>(res)) {
-            rethrowIfFailed()
-            signal.throwIfAborted()
-            yield res
-            continue
-          }
-          enqueue(res)
-          continue
-        }
-
-        const head = queue.shift() as QueueEntry
-        const value = await gate.awaitOrAbort(head.promise)
-        rethrowIfFailed()
-        signal.throwIfAborted()
-        yield value
-      }
-      rethrowIfFailed()
-      finishedNormally = true
-    } catch (error) {
-      recordFailure(error)
-      throw firstError === undefined ? error : firstError.value
-    } finally {
-      if (!finishedNormally) {
-        if (!failed) {
-          gate.abort(new UnixFSError('aborted', 'UnixFS import cancelled'))
-        }
-        for (const entry of queue) {
-          entry.promise.catch(() => undefined)
-        }
-        queue.length = 0
-        if (!sourceDone) {
-          safeCloseIterator(syncIter)
-        }
-      }
-    }
-    return
-  }
-
-  const asyncSource = sourceIsAbortSafe
-    ? (source as AsyncIterable<TIn>)
-    : iterateWithAbort(source, gate)
-  const iterator = asyncSource[Symbol.asyncIterator]()
-  let sourceDone = false
-  let pendingStep: Promise<IteratorResult<TIn>> | undefined
 
   const startPull = (): Promise<IteratorResult<TIn>> => {
     if (pendingStep === undefined) {
@@ -798,7 +565,7 @@ async function* mapOrdered<TIn, TOut>(
     if (step.done) {
       sourceDone = true
     } else {
-      enqueue(run(step.value, index++))
+      enqueue(step.value)
     }
   }
 
@@ -815,7 +582,7 @@ async function* mapOrdered<TIn, TOut>(
       }
 
       if (queue.length === 0) {
-        const step = await gate.awaitOrAbort(startPull())
+        const step = await raceAbort(startPull(), signal)
         rethrowIfFailed()
         consumeStep(step)
         continue
@@ -823,7 +590,7 @@ async function* mapOrdered<TIn, TOut>(
 
       if (sourceDone || queue.length >= concurrency) {
         const head = queue.shift() as QueueEntry
-        const value = await gate.awaitOrAbort(head.promise)
+        const value = await raceAbort(head.promise, signal)
         rethrowIfFailed()
         signal.throwIfAborted()
         yield value
@@ -832,7 +599,7 @@ async function* mapOrdered<TIn, TOut>(
 
       const head = queue[0] as QueueEntry
       const pull = startPull()
-      const winner = await gate.awaitOrAbort(
+      const winner = await raceAbort(
         Promise.race([
           head.promise.then(
             (value) => ({ kind: 'head' as const, value }),
@@ -848,7 +615,8 @@ async function* mapOrdered<TIn, TOut>(
               return { kind: 'error' as const }
             }
           ),
-        ])
+        ]),
+        signal
       )
       rethrowIfFailed()
       if (winner.kind === 'head') {
@@ -867,8 +635,8 @@ async function* mapOrdered<TIn, TOut>(
   } finally {
     if (!finishedNormally) {
       const wasAborted = signal.aborted
-      if (!failed) {
-        gate.abort(new UnixFSError('aborted', 'UnixFS import cancelled'))
+      if (firstError === undefined) {
+        controller.abort(new UnixFSError('aborted', 'UnixFS import cancelled'))
       }
       if (pendingStep !== undefined) {
         pendingStep.catch(() => undefined)
@@ -879,8 +647,8 @@ async function* mapOrdered<TIn, TOut>(
       }
       queue.length = 0
       if (!sourceDone) {
-        const closing = safeCloseIterator(iterator)
-        if (closing !== undefined && !wasAborted && !failed) {
+        const closing = iterator.return(undefined).catch(() => undefined)
+        if (!wasAborted && firstError === undefined) {
           await closing
         }
       }
@@ -899,339 +667,171 @@ interface DagNodeRef {
   block?: Uint8Array | undefined
 }
 
-function importSingleChunkFile(
-  source: Uint8Array,
+async function importFileNode(
+  candidate: FileCandidate,
   normalizedPath: string,
-  mode: number | undefined,
-  mtime: UnixFSTime | undefined,
   blockstore: WritableBlockstore,
   options: ResolvedOptions,
-  gate: AbortGate
-): ImportResult | Promise<ImportResult> {
-  gate.signal.throwIfAborted()
-  const raw = toLocalUint8Array(source)
-  if (mode !== undefined || mtime !== undefined) {
+  controller: AbortController
+): Promise<ImportResult> {
+  const signal = controller.signal
+  const mode = normalizeMode(candidate.mode, false)
+  const mtime = candidate.mtime
+  const hasMetadata = candidate.mode !== undefined || mtime !== undefined
+
+  const leafStream = mapOrdered(
+    chunkBytes(candidate.content, options.chunkSize, signal),
+    options.blockWriteConcurrency,
+    controller,
+    async (chunk, idx): Promise<DagNodeRef> => {
+      signal.throwIfAborted()
+      const cid = await hashBlock(chunk, RAW_CODEC)
+      const size = BigInt(chunk.length)
+      if (hasMetadata && idx === 0) {
+        return { cid, fileSize: size, dagSize: size, block: chunk }
+      }
+      await putBlock(blockstore, cid, chunk, signal)
+      return { cid, fileSize: size, dagSize: size }
+    }
+  )
+
+  const maxChildren = options.maxChildrenPerNode
+
+  const reduceBatch = async (batch: DagNodeRef[]): Promise<DagNodeRef> => {
+    signal.throwIfAborted()
+    const blockSizes: bigint[] = []
+    const links: PBLinkInput[] = []
+    let totalFileSize = 0n
+    let childrenDagSize = 0n
+    for (const child of batch) {
+      if (child.fileSize === 0n) continue
+      blockSizes.push(child.fileSize)
+      totalFileSize += child.fileSize
+      childrenDagSize += child.dagSize
+      links.push({
+        hash: child.cid,
+        name: '',
+        tsize: child.dagSize,
+      })
+    }
     const unixfs: UnixFSData = {
       type: 'file',
-      data: raw.length > 0 ? raw : undefined,
-      fileSize: BigInt(raw.length),
-      blockSizes: [],
+      fileSize: totalFileSize,
+      blockSizes,
     }
-    const normalizedMode = normalizeMode(mode, false)
-    if (normalizedMode !== undefined) unixfs.mode = normalizedMode
+    if (mode !== undefined) unixfs.mode = mode
     if (mtime !== undefined) unixfs.mtime = mtime
+
     const block = encodeDagPb(
-      { data: encodeUnixfs(unixfs), links: [] },
-      { fieldOrder: options.fieldOrder, sortLinks: false }
+      { data: encodeUnixfs(unixfs), links },
+      { sortLinks: false }
     )
-    const cidOrPromise = hashBlockMaybeSync(block, DAG_PB_CODEC)
-    const finish = (cid: Cid): ImportResult | Promise<ImportResult> => {
-      const putRes = putBlockMaybeSync(blockstore, cid, block, gate)
-      const res: ImportResult = {
+    const cid = await hashBlock(block, DAG_PB_CODEC)
+    await putBlock(blockstore, cid, block, signal)
+    return {
+      cid,
+      fileSize: totalFileSize,
+      dagSize: BigInt(block.length) + childrenDagSize,
+      unixfs,
+    }
+  }
+
+  // Streaming bottom-up balanced tree: levels[0] holds leaves, levels[k] holds
+  // level-k parent nodes. Each level flushes a batch as soon as it reaches
+  // `maxChildren`, matching `balanced({ maxChildrenPerNode })` identically in
+  // O(log(N) * maxChildren) memory.
+  const levels: DagNodeRef[][] = [[]]
+  let leafCount = 0
+  let firstLeaf: DagNodeRef | undefined
+
+  const pushAtLevel = async (level: number, ref: DagNodeRef): Promise<void> => {
+    let bucket = levels[level]
+    if (bucket === undefined) {
+      bucket = []
+      levels[level] = bucket
+    }
+    bucket.push(ref)
+    if (bucket.length === maxChildren) {
+      levels[level] = []
+      const parent = await reduceBatch(bucket)
+      await pushAtLevel(level + 1, parent)
+    }
+  }
+
+  for await (const leaf of leafStream) {
+    try {
+      signal.throwIfAborted()
+      leafCount++
+      if (leafCount === 1) {
+        firstLeaf = leaf
+        continue
+      }
+      if (leafCount === 2 && firstLeaf !== undefined) {
+        if (hasMetadata && firstLeaf.block !== undefined) {
+          await putBlock(blockstore, firstLeaf.cid, firstLeaf.block, signal)
+          firstLeaf.block = undefined
+        }
+        await pushAtLevel(0, firstLeaf)
+        firstLeaf = undefined
+      }
+      await pushAtLevel(0, leaf)
+    } catch (error) {
+      controller.abort(error)
+      throw error
+    }
+  }
+
+  if (leafCount === 1 && firstLeaf !== undefined) {
+    if (hasMetadata) {
+      const inlineData = firstLeaf.block ?? new Uint8Array(0)
+      const unixfs: UnixFSData = {
+        type: 'file',
+        data: inlineData.length > 0 ? inlineData : undefined,
+        fileSize: BigInt(inlineData.length),
+        blockSizes: [],
+      }
+      if (mode !== undefined) unixfs.mode = mode
+      if (mtime !== undefined) unixfs.mtime = mtime
+      const block = encodeDagPb(
+        { data: encodeUnixfs(unixfs), links: [] },
+        { sortLinks: false }
+      )
+      const cid = await hashBlock(block, DAG_PB_CODEC)
+      await putBlock(blockstore, cid, block, signal)
+      return {
         cid,
         path: normalizedPath,
         unixfs,
         size: BigInt(block.length),
       }
-      return putRes === undefined ? res : putRes.then(() => res)
     }
-    return isThenable<Cid>(cidOrPromise)
-      ? cidOrPromise.then(finish)
-      : finish(cidOrPromise)
-  }
-
-  const leafBytes = raw.length === 0 ? new Uint8Array(0) : new Uint8Array(raw)
-  const cidOrPromise = hashBlockMaybeSync(leafBytes, RAW_CODEC)
-  const finish = (cid: Cid): ImportResult | Promise<ImportResult> => {
-    const putRes = putBlockMaybeSync(blockstore, cid, leafBytes, gate)
-    const res: ImportResult = {
-      cid,
+    return {
+      cid: firstLeaf.cid,
       path: normalizedPath,
-      size: BigInt(leafBytes.length),
+      size: firstLeaf.dagSize,
     }
-    return putRes === undefined ? res : putRes.then(() => res)
   }
-  return isThenable<Cid>(cidOrPromise)
-    ? cidOrPromise.then(finish)
-    : finish(cidOrPromise)
-}
 
-function importFileNodeMaybeSync(
-  candidate: FileCandidate,
-  normalizedPath: string,
-  blockstore: WritableBlockstore,
-  options: ResolvedOptions,
-  gate: AbortGate
-): ImportResult | Promise<ImportResult> {
-  if (
-    options.leafImporter === undefined &&
-    isUint8Array(candidate.content) &&
-    candidate.content.length <= options.chunkSize
-  ) {
-    return importSingleChunkFile(
-      candidate.content,
-      normalizedPath,
-      candidate.mode,
-      candidate.mtime,
-      blockstore,
-      options,
-      gate
-    )
-  }
-  return importFileNodeSlow(
-    candidate,
-    normalizedPath,
-    blockstore,
-    options,
-    gate
-  )
-}
-
-async function importFileNodeSlow(
-  candidate: FileCandidate,
-  normalizedPath: string,
-  blockstore: WritableBlockstore,
-  options: ResolvedOptions,
-  gate: AbortGate
-): Promise<ImportResult> {
-  const signal = gate.signal
-  const hasMetadata =
-    candidate.mode !== undefined || candidate.mtime !== undefined
-  const customLeafImporter = options.leafImporter
-  const chunks: Iterable<Uint8Array> | AsyncIterable<Uint8Array> =
-    customLeafImporter === undefined && isUint8Array(candidate.content)
-      ? chunkUint8ArraySync(candidate.content, options.chunkSize, signal)
-      : chunkBytes(candidate.content, options.chunkSize, gate)
-  const asyncChunks =
-    Symbol.asyncIterator in chunks
-      ? (chunks as AsyncGenerator<Uint8Array>)
-      : undefined
-  try {
-    const deferFirstPut = customLeafImporter === undefined && hasMetadata
-    const leafStream: AsyncIterable<ImportedLeaf> =
-      customLeafImporter === undefined
-        ? mapOrdered(
-            chunks,
-            options.blockWriteConcurrency,
-            gate,
-            (chunk, idx): ImportedLeaf | Promise<ImportedLeaf> => {
-              signal.throwIfAborted()
-              const defer = deferFirstPut && idx === 0
-              const cidOrPromise = hashBlockMaybeSync(chunk, RAW_CODEC)
-              const finish = (
-                cid: Cid
-              ): ImportedLeaf | Promise<ImportedLeaf> => {
-                const leaf: ImportedLeaf = {
-                  cid,
-                  size: BigInt(chunk.length),
-                  block: chunk,
-                }
-                if (defer) return leaf
-                const putRes = putBlockMaybeSync(blockstore, cid, chunk, gate)
-                return putRes === undefined ? leaf : putRes.then(() => leaf)
-              }
-              return isThenable<Cid>(cidOrPromise)
-                ? cidOrPromise.then(finish)
-                : finish(cidOrPromise)
-            },
-            true
-          )
-        : iterateWithAbort(
-            customLeafImporter(
-              chunks as AsyncIterable<Uint8Array>,
-              blockstore,
-              {
-                signal,
-                blockWriteConcurrency: options.blockWriteConcurrency,
-              }
-            ),
-            gate
-          )
-
-    const maxChildren = options.maxChildrenPerNode
-    const mode = normalizeMode(candidate.mode, false)
-    const mtime = candidate.mtime
-
-    const reduceBatch = async (batch: DagNodeRef[]): Promise<DagNodeRef> => {
-      signal.throwIfAborted()
-      const blockSizes: bigint[] = []
-      const links: PBLinkInput[] = []
-      let totalFileSize = 0n
-      let childrenDagSize = 0n
-      for (const child of batch) {
-        if (child.fileSize === 0n) continue
-        blockSizes.push(child.fileSize)
-        totalFileSize += child.fileSize
-        childrenDagSize += child.dagSize
-        links.push({
-          hash: child.cid,
-          name: '',
-          tsize: child.dagSize,
-        })
-      }
-      const unixfs: UnixFSData = {
-        type: 'file',
-        fileSize: totalFileSize,
-        blockSizes,
-      }
-      if (mode !== undefined) unixfs.mode = mode
-      if (mtime !== undefined) unixfs.mtime = mtime
-
-      const data = encodeUnixfs(unixfs)
-      const block = encodeDagPb(
-        { data, links },
-        { fieldOrder: options.fieldOrder, sortLinks: false }
-      )
-      const cid = await hashBlockMaybeSync(block, DAG_PB_CODEC)
-      await putBlock(blockstore, cid, block, gate)
+  // Flush remaining partial batches from bottom to top until one root remains.
+  for (let level = 0; level < levels.length; level++) {
+    const bucket = levels[level] as DagNodeRef[]
+    if (bucket.length === 0) continue
+    const hasHigher = levels.slice(level + 1).some((upper) => upper.length > 0)
+    if (level > 0 && bucket.length === 1 && !hasHigher) {
+      const root = bucket[0] as DagNodeRef
       return {
-        cid,
-        fileSize: totalFileSize,
-        dagSize: BigInt(block.length) + childrenDagSize,
-        unixfs,
-      }
-    }
-
-    // Streaming bottom-up balanced tree: levels[0] holds leaves, levels[k] holds
-    // level-k parent nodes. Each level flushes a batch as soon as it reaches
-    // `maxChildren`, matching `balanced({ maxChildrenPerNode })` identically in
-    // O(log(N) * maxChildren) memory.
-    const levels: DagNodeRef[][] = [[]]
-    let leafCount = 0
-    let firstLeaf: DagNodeRef | undefined
-
-    const pushAtLevel = async (
-      level: number,
-      ref: DagNodeRef
-    ): Promise<void> => {
-      let bucket = levels[level]
-      if (bucket === undefined) {
-        bucket = []
-        levels[level] = bucket
-      }
-      bucket.push(ref)
-      if (bucket.length === maxChildren) {
-        levels[level] = []
-        const parent = await reduceBatch(bucket)
-        await pushAtLevel(level + 1, parent)
-      }
-    }
-
-    for await (const leaf of leafStream) {
-      try {
-        signal.throwIfAborted()
-        leafCount++
-        if (leafCount === 1) {
-          firstLeaf = {
-            cid: leaf.cid,
-            fileSize: leaf.size,
-            dagSize: leaf.size,
-            block: leaf.block,
-          }
-          continue
-        }
-        if (leafCount === 2 && firstLeaf !== undefined) {
-          if (deferFirstPut && firstLeaf.block !== undefined) {
-            await putBlock(blockstore, firstLeaf.cid, firstLeaf.block, gate)
-          }
-          firstLeaf.block = undefined
-          await pushAtLevel(0, firstLeaf)
-          firstLeaf = undefined
-        }
-        await pushAtLevel(0, {
-          cid: leaf.cid,
-          fileSize: leaf.size,
-          dagSize: leaf.size,
-        })
-      } catch (error) {
-        gate.abort(error)
-        throw error
-      }
-    }
-
-    if (leafCount === 0) {
-      throw new UnixFSError(
-        'invalid-input',
-        'leafImporter must yield at least one leaf'
-      )
-    }
-
-    if (leafCount === 1 && firstLeaf !== undefined) {
-      if (hasMetadata) {
-        // Single leaf with metadata must be wrapped in a UnixFS file dag-pb node.
-        let inlineData: Uint8Array
-        if (firstLeaf.block === undefined) {
-          if (firstLeaf.fileSize > 0n) {
-            throw new UnixFSError(
-              'invalid-input',
-              'A custom leafImporter must provide block bytes for a single-leaf file with mode or mtime'
-            )
-          }
-          inlineData = new Uint8Array(0)
-        } else {
-          if (BigInt(firstLeaf.block.length) !== firstLeaf.fileSize) {
-            throw new UnixFSError(
-              'invalid-input',
-              'Custom leafImporter block length does not match leaf size'
-            )
-          }
-          inlineData = firstLeaf.block
-        }
-        const unixfs: UnixFSData = {
-          type: 'file',
-          data: inlineData.length > 0 ? inlineData : undefined,
-          fileSize: BigInt(inlineData.length),
-          blockSizes: [],
-        }
-        if (mode !== undefined) unixfs.mode = mode
-        if (mtime !== undefined) unixfs.mtime = mtime
-        const block = encodeDagPb(
-          { data: encodeUnixfs(unixfs), links: [] },
-          { fieldOrder: options.fieldOrder, sortLinks: false }
-        )
-        const cid = await hashBlockMaybeSync(block, DAG_PB_CODEC)
-        await putBlock(blockstore, cid, block, gate)
-        return {
-          cid,
-          path: normalizedPath,
-          unixfs,
-          size: BigInt(block.length),
-        }
-      }
-      return {
-        cid: firstLeaf.cid,
+        cid: root.cid,
         path: normalizedPath,
-        size: firstLeaf.dagSize,
+        unixfs: root.unixfs,
+        size: root.dagSize,
       }
     }
-
-    // Flush remaining partial batches from bottom to top until one root remains.
-    for (let level = 0; level < levels.length; level++) {
-      const bucket = levels[level] as DagNodeRef[]
-      if (bucket.length === 0) continue
-      const hasHigher = levels
-        .slice(level + 1)
-        .some((upper) => upper.length > 0)
-      if (level > 0 && bucket.length === 1 && !hasHigher) {
-        const root = bucket[0] as DagNodeRef
-        return {
-          cid: root.cid,
-          path: normalizedPath,
-          unixfs: root.unixfs,
-          size: root.dagSize,
-        }
-      }
-      levels[level] = []
-      const parent = await reduceBatch(bucket)
-      await pushAtLevel(level + 1, parent)
-    }
-
-    throw new UnixFSError('invalid-input', 'File import produced no root node')
-  } finally {
-    if (asyncChunks !== undefined) {
-      safeCloseIterator(asyncChunks)
-    }
+    levels[level] = []
+    const parent = await reduceBatch(bucket)
+    await pushAtLevel(level + 1, parent)
   }
+
+  throw new UnixFSError('invalid-input', 'File import produced no root node')
 }
 
 interface TreeFile {
@@ -1254,43 +854,14 @@ function makeDir(path: string): TreeDir {
   return { kind: 'dir', path, children: new Map() }
 }
 
-function insertDirectory(
+function ensureDir(
   root: TreeDir,
   segments: readonly string[],
-  mode: number | undefined,
-  mtime: UnixFSTime | undefined
-): void {
+  count: number
+): TreeDir {
   let current = root
   let path = ''
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i] as string
-    path = path === '' ? seg : `${path}/${seg}`
-    const existing = current.children.get(seg)
-    if (existing === undefined) {
-      const dir = makeDir(path)
-      current.children.set(seg, dir)
-      current = dir
-    } else if (existing.kind === 'dir') {
-      current = existing
-    } else {
-      throw new UnixFSError(
-        'path-conflict',
-        `Cannot create directory at "${path}": a file already exists there`
-      )
-    }
-  }
-  if (mode !== undefined) current.mode = mode
-  if (mtime !== undefined) current.mtime = mtime
-}
-
-function insertFile(
-  root: TreeDir,
-  segments: readonly string[],
-  result: ImportResult
-): void {
-  let current = root
-  let path = ''
-  for (let i = 0; i < segments.length - 1; i++) {
+  for (let i = 0; i < count; i++) {
     const seg = segments[i] as string
     path = path === '' ? seg : `${path}/${seg}`
     const existing = current.children.get(seg)
@@ -1307,10 +878,31 @@ function insertFile(
       )
     }
   }
+  return current
+}
+
+function insertDirectory(
+  root: TreeDir,
+  segments: readonly string[],
+  mode: number | undefined,
+  mtime: UnixFSTime | undefined
+): void {
+  const dir = ensureDir(root, segments, segments.length)
+  if (mode !== undefined) dir.mode = mode
+  if (mtime !== undefined) dir.mtime = mtime
+}
+
+function insertFile(
+  root: TreeDir,
+  segments: readonly string[],
+  result: ImportResult
+): void {
+  const parent = ensureDir(root, segments, segments.length - 1)
   const leafName = segments[segments.length - 1] as string
-  const leafPath = path === '' ? leafName : `${path}/${leafName}`
-  const existing = current.children.get(leafName)
+  const existing = parent.children.get(leafName)
   if (existing !== undefined) {
+    const leafPath =
+      parent.path === '' ? leafName : `${parent.path}/${leafName}`
     throw new UnixFSError(
       'path-conflict',
       existing.kind === 'dir'
@@ -1318,7 +910,7 @@ function insertFile(
         : `Duplicate file path "${leafPath}"`
     )
   }
-  current.children.set(leafName, {
+  parent.children.set(leafName, {
     kind: 'file',
     cid: result.cid,
     size: result.size,
@@ -1337,10 +929,8 @@ async function flushHamtBucket(
   mode: number | undefined,
   mtime: UnixFSTime | undefined,
   blockstore: WritableBlockstore,
-  options: ResolvedOptions,
-  gate: AbortGate
+  signal: AbortSignal
 ): Promise<{ cid: Cid; unixfs: UnixFSData; size: bigint }> {
-  const signal = gate.signal
   const fanout = bucket.fanout
   const links: PBLinkInput[] = []
   let childrenSize = 0n
@@ -1355,8 +945,7 @@ async function flushHamtBucket(
         undefined,
         undefined,
         blockstore,
-        options,
-        gate
+        signal
       )
       links.push({
         hash: sub.cid,
@@ -1391,10 +980,10 @@ async function flushHamtBucket(
   // prefixes are already strictly ordered in UTF-8 byte order.
   const block = encodeDagPb(
     { data: encodeUnixfs(unixfs), links },
-    { fieldOrder: options.fieldOrder, sortLinks: false }
+    { sortLinks: false }
   )
-  const cid = await hashBlockMaybeSync(block, DAG_PB_CODEC)
-  await putBlock(blockstore, cid, block, gate)
+  const cid = await hashBlock(block, DAG_PB_CODEC)
+  await putBlock(blockstore, cid, block, signal)
   return {
     cid,
     unixfs,
@@ -1402,130 +991,89 @@ async function flushHamtBucket(
   }
 }
 
-interface FlushFrame {
-  readonly dir: TreeDir
-  readonly nameInParent: string | undefined
-  readonly childIter: IterableIterator<[string, TreeNode]>
-  readonly entries: FlushedChild[]
-  childrenSize: bigint
-}
-
 async function* flushDirectory(
-  rootDir: TreeDir,
+  dir: TreeDir,
   blockstore: WritableBlockstore,
   options: ResolvedOptions,
-  gate: AbortGate
-): AsyncGenerator<ImportResult> {
-  const signal = gate.signal
-  const stack: FlushFrame[] = [
-    {
-      dir: rootDir,
-      nameInParent: undefined,
-      childIter: rootDir.children.entries(),
-      entries: [],
-      childrenSize: 0n,
-    },
-  ]
+  signal: AbortSignal
+): AsyncGenerator<ImportResult, FlushedChild> {
+  signal.throwIfAborted()
+  const entries: FlushedChild[] = []
+  let childrenSize = 0n
 
-  while (stack.length > 0) {
-    signal.throwIfAborted()
-    const frame = stack[stack.length - 1] as FlushFrame
-    const next = frame.childIter.next()
-    if (!next.done) {
-      const [name, child] = next.value
-      if (child.kind === 'dir') {
-        stack.push({
-          dir: child,
-          nameInParent: name,
-          childIter: child.children.entries(),
-          entries: [],
-          childrenSize: 0n,
-        })
-      } else {
-        frame.entries.push({ name, cid: child.cid, size: child.size })
-        frame.childrenSize += child.size
-      }
-      continue
-    }
-
-    stack.pop()
-    const { dir, entries, childrenSize } = frame
-    const mode = normalizeMode(dir.mode, true)
-    const mtime = dir.mtime
-
-    const flatUnixfs: UnixFSData = {
-      type: 'directory',
-      blockSizes: [],
-    }
-    if (mode !== undefined) flatUnixfs.mode = mode
-    if (mtime !== undefined) flatUnixfs.mtime = mtime
-
-    const flatLinks: PBLinkInput[] = entries.map((entry) => ({
-      hash: entry.cid,
-      name: entry.name,
-      tsize: entry.size,
-    }))
-    const flatData = encodeUnixfs(flatUnixfs)
-    const flatLength = dagPbEncodedLength({ data: flatData, links: flatLinks })
-
-    let result: ImportResult
-    if (entries.length > 0 && flatLength > options.shardSplitThresholdBytes) {
-      const bucket = new HamtBucket<FlushedChild>(options.shardFanoutBits)
-      for (const entry of entries) {
-        bucket.put(entry.name, entry)
-      }
-      const sharded = await flushHamtBucket(
-        bucket,
-        true,
-        mode,
-        mtime,
-        blockstore,
-        options,
-        gate
-      )
-      result = {
-        cid: sharded.cid,
-        path: dir.path,
-        unixfs: sharded.unixfs,
-        size: sharded.size,
-      }
+  for (const [name, child] of dir.children) {
+    if (child.kind === 'dir') {
+      const flushed = yield* flushDirectory(child, blockstore, options, signal)
+      entries.push({ name, cid: flushed.cid, size: flushed.size })
+      childrenSize += flushed.size
     } else {
-      const flatBlock = encodeDagPb(
-        { data: flatData, links: flatLinks },
-        { fieldOrder: options.fieldOrder, sortLinks: true }
-      )
-      const cid = await hashBlockMaybeSync(flatBlock, DAG_PB_CODEC)
-      await putBlock(blockstore, cid, flatBlock, gate)
-      result = {
-        cid,
-        path: dir.path,
-        unixfs: flatUnixfs,
-        size: BigInt(flatBlock.length) + childrenSize,
-      }
+      entries.push({ name, cid: child.cid, size: child.size })
+      childrenSize += child.size
     }
-
-    signal.throwIfAborted()
-    if (stack.length > 0 && frame.nameInParent !== undefined) {
-      const parent = stack[stack.length - 1] as FlushFrame
-      parent.entries.push({
-        name: frame.nameInParent,
-        cid: result.cid,
-        size: result.size,
-      })
-      parent.childrenSize += result.size
-    }
-    yield result
   }
+
+  const mode = normalizeMode(dir.mode, true)
+  const mtime = dir.mtime
+
+  const flatUnixfs: UnixFSData = {
+    type: 'directory',
+    blockSizes: [],
+  }
+  if (mode !== undefined) flatUnixfs.mode = mode
+  if (mtime !== undefined) flatUnixfs.mtime = mtime
+
+  const flatLinks: PBLinkInput[] = entries.map((entry) => ({
+    hash: entry.cid,
+    name: entry.name,
+    tsize: entry.size,
+  }))
+  const flatData = encodeUnixfs(flatUnixfs)
+  const flatLength = dagPbEncodedLength({ data: flatData, links: flatLinks })
+
+  let result: ImportResult
+  if (entries.length > 0 && flatLength > options.shardSplitThresholdBytes) {
+    const bucket = new HamtBucket<FlushedChild>(options.shardFanoutBits)
+    for (const entry of entries) {
+      bucket.put(entry.name, entry)
+    }
+    const sharded = await flushHamtBucket(
+      bucket,
+      true,
+      mode,
+      mtime,
+      blockstore,
+      signal
+    )
+    result = {
+      cid: sharded.cid,
+      path: dir.path,
+      unixfs: sharded.unixfs,
+      size: sharded.size,
+    }
+  } else {
+    const flatBlock = encodeDagPb(
+      { data: flatData, links: flatLinks },
+      { sortLinks: true }
+    )
+    const cid = await hashBlock(flatBlock, DAG_PB_CODEC)
+    await putBlock(blockstore, cid, flatBlock, signal)
+    result = {
+      cid,
+      path: dir.path,
+      unixfs: flatUnixfs,
+      size: BigInt(flatBlock.length) + childrenSize,
+    }
+  }
+
+  signal.throwIfAborted()
+  yield result
+  return { name: '', cid: result.cid, size: result.size }
 }
 
 /**
  * Import files and directories into a UnixFS DAG using the IPIP-499
  * `unixfs-v1-2025` profile, persisting every block to `blockstore` and
  * yielding each imported file followed by directories bottom-up (root last).
- *
- * Candidate objects are snapshotted when read, while direct `Uint8Array`
- * buffers passed as `content` must stay unchanged until their entry is
- * yielded.
  *
  * @param source - A single candidate, iterable, async iterable, or `ReadableStream` of candidates.
  * @param blockstore - Target blockstore receiving raw leaves and dag-pb nodes.
@@ -1542,14 +1090,14 @@ export async function* importUnixfs(
   options: ImportOptions = {}
 ): AsyncGenerator<ImportResult> {
   const resolved = resolveOptions(options)
-  const gate = createAbortGate(options.signal)
-  const signal = gate.signal
+  const { controller, dispose } = linkAbort(options.signal)
+  const signal = controller.signal
 
   const candidates:
     | Iterable<ImportCandidate>
     | AsyncIterable<ImportCandidate>
     | ReadableStream<ImportCandidate> =
-    isReadableStream<ImportCandidate>(source) ||
+    source instanceof ReadableStream ||
     Symbol.asyncIterator in source ||
     Symbol.iterator in source
       ? source
@@ -1563,47 +1111,25 @@ export async function* importUnixfs(
     | { kind: 'dir'; segments: string[]; mode?: number; mtime?: UnixFSTime }
     | { kind: 'file'; segments: string[]; result: ImportResult }
 
-  const runCandidate = (
+  const runCandidate = async (
     candidate: ImportCandidate
-  ): PreparedTask | Promise<PreparedTask> => {
+  ): Promise<PreparedTask> => {
     signal.throwIfAborted()
-    const mode = candidate.mode
-    if (mode !== undefined) {
-      if (!Number.isInteger(mode) || mode < 0 || mode > MAX_UINT32) {
-        throw new RangeError('UnixFS mode must be an unsigned 32-bit integer')
-      }
-    }
-    const mtime: UnixFSTime | undefined =
-      candidate.mtime === undefined
-        ? undefined
-        : candidate.mtime.nsecs === undefined
-          ? { secs: candidate.mtime.secs }
-          : { secs: candidate.mtime.secs, nsecs: candidate.mtime.nsecs }
-    if (mtime !== undefined) {
-      unixfsEncodedLength({ type: 'directory', mtime })
+    if (candidate.mode !== undefined) {
+      normalizeMode(candidate.mode, candidate.content === undefined)
     }
     totalCandidates++
     const segments = splitPath(candidate.path)
-    const content = candidate.content
-    if (content !== undefined) {
+    if (candidate.content !== undefined) {
       if (segments.length === 0) unnamedCount++
-      const normalizedPath = segments.join('/')
-      const snapshot: FileCandidate = {
-        path: normalizedPath,
-        content,
-        mode,
-        mtime,
-      }
-      const resOrPromise = importFileNodeMaybeSync(
-        snapshot,
-        normalizedPath,
+      const result = await importFileNode(
+        candidate,
+        segments.join('/'),
         blockstore,
         resolved,
-        gate
+        controller
       )
-      return isThenable<ImportResult>(resOrPromise)
-        ? resOrPromise.then((result) => ({ kind: 'file', segments, result }))
-        : { kind: 'file', segments, result: resOrPromise }
+      return { kind: 'file', segments, result }
     }
     if (candidate.path === undefined) {
       throw new UnixFSError(
@@ -1611,7 +1137,12 @@ export async function* importUnixfs(
         'Import candidate must have content or path'
       )
     }
-    return { kind: 'dir', segments, mode, mtime }
+    return {
+      kind: 'dir',
+      segments,
+      mode: candidate.mode,
+      mtime: candidate.mtime,
+    }
   }
 
   let completed = false
@@ -1619,7 +1150,7 @@ export async function* importUnixfs(
     for await (const item of mapOrdered(
       candidates,
       resolved.fileImportConcurrency,
-      gate,
+      controller,
       runCandidate
     )) {
       try {
@@ -1637,7 +1168,7 @@ export async function* importUnixfs(
         }
         signal.throwIfAborted()
       } catch (error) {
-        gate.abort(error)
+        controller.abort(error)
         throw error
       }
       yield item.result
@@ -1653,26 +1184,42 @@ export async function* importUnixfs(
     }
 
     if (resolved.wrapWithDirectory || root.children.size === 0) {
-      yield* flushDirectory(root, blockstore, resolved, gate)
+      yield* flushDirectory(root, blockstore, resolved, signal)
       completed = true
       return
     }
 
     for (const child of root.children.values()) {
       if (child.kind === 'dir') {
-        yield* flushDirectory(child, blockstore, resolved, gate)
+        yield* flushDirectory(child, blockstore, resolved, signal)
       }
     }
     completed = true
   } catch (error) {
-    gate.abort(error)
+    controller.abort(error)
     throw error
   } finally {
     if (!completed) {
-      gate.abort(new UnixFSError('aborted', 'UnixFS import cancelled'))
+      controller.abort(new UnixFSError('aborted', 'UnixFS import cancelled'))
     }
-    gate.dispose()
+    dispose()
   }
+}
+
+async function importSingle(
+  candidate: ImportCandidate,
+  blockstore: WritableBlockstore,
+  options: ImportOptions
+): Promise<ImportResult> {
+  let result: ImportResult | undefined
+  for await (const entry of importUnixfs(candidate, blockstore, options)) {
+    result = entry
+    if (!options.wrapWithDirectory) break
+  }
+  if (result === undefined) {
+    throw new UnixFSError('invalid-input', 'Nothing imported')
+  }
+  return result
 }
 
 /**
@@ -1685,20 +1232,12 @@ export async function* importUnixfs(
  * @param blockstore - Target blockstore.
  * @param options - Importer options.
  */
-export async function importFile(
+export function importFile(
   candidate: FileCandidate,
   blockstore: WritableBlockstore,
   options: ImportOptions = {}
 ): Promise<ImportResult> {
-  let result: ImportResult | undefined
-  for await (const entry of importUnixfs(candidate, blockstore, options)) {
-    result = entry
-    if (!options.wrapWithDirectory) break
-  }
-  if (result === undefined) {
-    throw new UnixFSError('invalid-input', 'Nothing imported')
-  }
-  return result
+  return importSingle(candidate, blockstore, options)
 }
 
 /**
@@ -1713,7 +1252,7 @@ export function importBytes(
   blockstore: WritableBlockstore,
   options: ImportOptions = {}
 ): Promise<ImportResult> {
-  return importFile({ content }, blockstore, options)
+  return importSingle({ content }, blockstore, options)
 }
 
 /**
@@ -1726,18 +1265,10 @@ export function importBytes(
  * @param blockstore - Target blockstore.
  * @param options - Importer options.
  */
-export async function importDirectory(
+export function importDirectory(
   candidate: DirectoryCandidate,
   blockstore: WritableBlockstore,
   options: ImportOptions = {}
 ): Promise<ImportResult> {
-  let result: ImportResult | undefined
-  for await (const entry of importUnixfs(candidate, blockstore, options)) {
-    result = entry
-    if (!options.wrapWithDirectory) break
-  }
-  if (result === undefined) {
-    throw new UnixFSError('invalid-input', 'Nothing imported')
-  }
-  return result
+  return importSingle(candidate, blockstore, options)
 }

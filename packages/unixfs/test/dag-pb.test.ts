@@ -20,14 +20,8 @@ import {
   toCidV1,
   verifyBlock,
 } from '../src/cid.ts'
-import {
-  compareLinkNames,
-  dagPbEncodedLength,
-  decodeDagPb,
-  encodeDagPb,
-} from '../src/dag-pb.ts'
+import { dagPbEncodedLength, decodeDagPb, encodeDagPb } from '../src/dag-pb.ts'
 import { UnixFSError } from '../src/errors.ts'
-import { SMALL_SHA256_THRESHOLD, sha256Sync } from '../src/sha256.ts'
 import { encodeUnixfs } from '../src/unixfs.ts'
 
 describe('CID codec', () => {
@@ -95,8 +89,7 @@ describe('CID codec', () => {
         err instanceof UnixFSError && err.code === 'block-mismatch'
     )
 
-    // Large block (> SMALL_SHA256_THRESHOLD) uses WebCrypto path
-    const large = new Uint8Array(SMALL_SHA256_THRESHOLD + 256).fill(0x42)
+    const large = new Uint8Array(2048).fill(0x42)
     const largeCid = await hashBlock(large, RAW_CODEC)
     await verifyBlock(largeCid, large)
     const badLarge = large.slice()
@@ -159,58 +152,15 @@ describe('CID codec', () => {
     }
   })
 
-  it('matches NIST FIPS 180-4 vectors and WebCrypto across padding and hybrid boundaries', async () => {
-    const enc = new TextEncoder()
-    const nistVectors: [Uint8Array, string][] = [
-      [
-        new Uint8Array(0),
-        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      ],
-      [
-        enc.encode('abc'),
-        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-      ],
-      [
-        enc.encode('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'),
-        '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
-      ],
-      [
-        new Uint8Array(1_000_000).fill(0x61), // 1,000,000 × 'a'
-        'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0',
-      ],
-    ]
-    for (const [input, expectedHex] of nistVectors) {
-      assert.equal(sha256Sync(input).toHex(), expectedHex)
-      assert.equal((await sha256(input)).toHex(), expectedHex)
-    }
-
-    // Check every length 0..130 (covering 55/56/63/64/65/119/120/127/128
-    // padding boundaries) plus lengths around SMALL_SHA256_THRESHOLD, using
-    // non-zero byteOffset subarrays.
-    const backing = new Uint8Array(4096 + 13)
-    for (let i = 0; i < backing.length; i++) backing[i] = (i * 37 + 11) & 0xff
-
-    const lengths: number[] = []
-    for (let len = 0; len <= 130; len++) lengths.push(len)
-    lengths.push(
-      SMALL_SHA256_THRESHOLD - 1,
-      SMALL_SHA256_THRESHOLD,
-      SMALL_SHA256_THRESHOLD + 1,
-      4096
+  it('computes SHA-256 digests via WebCrypto', async () => {
+    assert.equal(
+      (await sha256(new Uint8Array(0))).toHex(),
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
     )
-
-    for (const len of lengths) {
-      const view = backing.subarray(7, 7 + len)
-      const expected = new Uint8Array(
-        await crypto.subtle.digest('SHA-256', view)
-      ).toHex()
-      assert.equal(sha256Sync(view).toHex(), expected)
-      assert.equal((await sha256(view)).toHex(), expected)
-      assert.equal(
-        (await hashBlock(view, RAW_CODEC)).multihash.digest.toHex(),
-        expected
-      )
-    }
+    assert.equal(
+      (await sha256(new TextEncoder().encode('abc'))).toHex(),
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    )
   })
 })
 
@@ -266,7 +216,6 @@ describe('DAG-PB codec', () => {
       decoded.links.map((l) => l.name),
       ['', 'a', 'z', '\uFF00', '🚀']
     )
-    assert.equal(compareLinkNames('\uFF00', '🚀') < 0, true)
   })
 
   it('preserves full uint64 Tsize and leading U+FEFF BOM', () => {
@@ -281,21 +230,6 @@ describe('DAG-PB codec', () => {
     const decoded = decodeDagPb(bytes)
     assert.equal(decoded.links[0]?.name, '\uFEFFreport.txt')
     assert.equal(decoded.links[0]?.tsize, huge)
-  })
-
-  it('supports data-first field order', () => {
-    const cid = CID.parse(
-      'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
-    )
-    const data = encodeUnixfs({ type: 'directory' })
-    const bytes = encodeDagPb(
-      { data, links: [{ hash: cid, name: 'a', tsize: 1n }] },
-      { fieldOrder: 'data-first' }
-    )
-    assert.equal(bytes[0], 0x0a)
-    const decoded = decodeDagPb(bytes)
-    assert.equal(decoded.links.length, 1)
-    assert.equal(decoded.links[0]?.name, 'a')
   })
 
   it('rejects malformed DAG-PB structures', () => {
@@ -386,50 +320,5 @@ describe('DAG-PB codec', () => {
       decoded.links.map((l) => l.tsize),
       [1n, 2n]
     )
-  })
-
-  it('matches TextEncoder UTF-8 byte ordering in compareLinkNames across BMP, emoji, and lone surrogates', () => {
-    const enc = new TextEncoder()
-    const samples: (string | undefined)[] = [
-      undefined,
-      '',
-      'a',
-      'ab',
-      'b',
-      '\u007f',
-      '\u0080',
-      'é',
-      '日本語',
-      '\ud7ff',
-      '\ue000',
-      '\ufeff',
-      '\ufffd',
-      '\uffff',
-      '\ud800', // lone high surrogate -> U+FFFD
-      '\udc00', // lone low surrogate -> U+FFFD
-      '\ud800a', // lone high surrogate followed by ASCII
-      '😀', // U+1F600
-      '😁', // U+1F601
-      '🚀',
-    ]
-    const cmpUtf8 = (a: string | undefined, b: string | undefined): number => {
-      const ba = enc.encode(a ?? '')
-      const bb = enc.encode(b ?? '')
-      const len = Math.min(ba.length, bb.length)
-      for (let i = 0; i < len; i++) {
-        const diff = (ba[i] as number) - (bb[i] as number)
-        if (diff !== 0) return Math.sign(diff)
-      }
-      return Math.sign(ba.length - bb.length)
-    }
-    for (const a of samples) {
-      for (const b of samples) {
-        assert.equal(
-          Math.sign(compareLinkNames(a, b)),
-          cmpUtf8(a, b),
-          `mismatch for ${JSON.stringify(a)} vs ${JSON.stringify(b)}`
-        )
-      }
-    }
   })
 })

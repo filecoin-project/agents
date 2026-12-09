@@ -12,7 +12,7 @@ import {
   type UnixFSType,
   unixfsEncodedLength,
 } from '../src/unixfs.ts'
-import { encodeVarint } from '../src/wire.ts'
+import { encodeVarint } from '../src/varint.ts'
 
 function concat(...parts: Uint8Array[]): Uint8Array {
   const len = parts.reduce((sum, p) => sum + p.length, 0)

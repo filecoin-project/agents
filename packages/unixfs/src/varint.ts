@@ -61,51 +61,27 @@ export function readVarintCursor(cursor: ByteCursor): bigint {
       'Unexpected end of data while reading varint'
     )
   }
-  let b = bytes[pos++] as number
-  if (b < 0x80) {
+  const b0 = bytes[pos++] as number
+  if (b0 < 0x80) {
     cursor.pos = pos
-    return BigInt(b)
+    return BigInt(b0)
   }
-  let lo = b & 0x7f
 
-  if (pos >= len) {
-    throw new UnixFSError(
-      'truncated',
-      'Unexpected end of data while reading varint'
-    )
+  let lo = b0 & 0x7f
+  for (let shift = 7; shift < 28; shift += 7) {
+    if (pos >= len) {
+      throw new UnixFSError(
+        'truncated',
+        'Unexpected end of data while reading varint'
+      )
+    }
+    const b = bytes[pos++] as number
+    lo |= (b & 0x7f) << shift
+    if (b < 0x80) {
+      cursor.pos = pos
+      return BigInt(lo)
+    }
   }
-  b = bytes[pos++] as number
-  if (b < 0x80) {
-    cursor.pos = pos
-    return BigInt(lo | (b << 7))
-  }
-  lo |= (b & 0x7f) << 7
-
-  if (pos >= len) {
-    throw new UnixFSError(
-      'truncated',
-      'Unexpected end of data while reading varint'
-    )
-  }
-  b = bytes[pos++] as number
-  if (b < 0x80) {
-    cursor.pos = pos
-    return BigInt(lo | (b << 14))
-  }
-  lo |= (b & 0x7f) << 14
-
-  if (pos >= len) {
-    throw new UnixFSError(
-      'truncated',
-      'Unexpected end of data while reading varint'
-    )
-  }
-  b = bytes[pos++] as number
-  if (b < 0x80) {
-    cursor.pos = pos
-    return BigInt(lo | (b << 21))
-  }
-  lo |= (b & 0x7f) << 21
 
   let value = BigInt(lo)
   for (let index = 4; index < 10; index++) {
@@ -115,7 +91,7 @@ export function readVarintCursor(cursor: ByteCursor): bigint {
         'Unexpected end of data while reading varint'
       )
     }
-    b = bytes[pos++] as number
+    const b = bytes[pos++] as number
     if (index === 9 && b > 1) {
       throw new UnixFSError('overflow', 'Varint overflows 64 bits')
     }
@@ -187,6 +163,60 @@ export function readMinimalVarint(
 }
 
 /**
+ * Read a minimally-encoded unsigned LEB128 varint up to 8 bytes /
+ * `Number.MAX_SAFE_INTEGER` starting at `offset` in `bytes`.
+ *
+ * Returns `undefined` when `bytes` ends mid-varint (more bytes needed), or
+ * `[value, length]` once complete. Used by streaming framing formats such as
+ * CARv1.
+ *
+ * @param bytes - Input byte buffer.
+ * @param offset - Starting byte offset (defaults to `0`).
+ * @returns A `[value, length]` tuple, or `undefined` if more bytes are needed.
+ * @throws {RangeError} If `offset` is negative or not an integer.
+ * @throws {UnixFSError} `invalid-varint` on non-minimal encodings, or `overflow` when the value exceeds `Number.MAX_SAFE_INTEGER` or 8 bytes.
+ */
+export function tryReadSafeVarint(
+  bytes: Uint8Array,
+  offset = 0
+): [value: number, length: number] | undefined {
+  assertValidOffset(offset)
+  const len = bytes.length
+  if (offset >= len) return undefined
+
+  const b0 = bytes[offset] as number
+  if (b0 < 0x80) return [b0, 1]
+
+  if (offset + 1 >= len) return undefined
+  const b1 = bytes[offset + 1] as number
+  if (b1 < 0x80) {
+    if (b1 === 0) {
+      throw new UnixFSError('invalid-varint', 'Non-minimal varint encoding')
+    }
+    return [(b0 & 0x7f) | (b1 << 7), 2]
+  }
+
+  let value = (b0 & 0x7f) | ((b1 & 0x7f) << 7)
+  let mult = 16_384 // 2^14
+  for (let i = 2; i < 8; i++) {
+    if (offset + i >= len) return undefined
+    const b = bytes[offset + i] as number
+    value += (b & 0x7f) * mult
+    if (b < 0x80) {
+      if (b === 0) {
+        throw new UnixFSError('invalid-varint', 'Non-minimal varint encoding')
+      }
+      if (!Number.isSafeInteger(value)) {
+        throw new UnixFSError('overflow', 'Varint exceeds safe integer range')
+      }
+      return [value, i + 1]
+    }
+    mult *= 128
+  }
+  throw new UnixFSError('overflow', 'Varint exceeds 8 bytes')
+}
+
+/**
  * Validate and convert a non-negative integer to an unsigned 64-bit `bigint`.
  *
  * @param value - Value to validate.
@@ -231,6 +261,14 @@ export function uint64ToSignedInt64(value: bigint): bigint {
   return BigInt.asIntN(64, value)
 }
 
+function uint32VarintLength(n: number): number {
+  if (n < 0x80) return 1
+  if (n < 0x4000) return 2
+  if (n < 0x20_0000) return 3
+  if (n < 0x1000_0000) return 4
+  return 5
+}
+
 /**
  * Byte length of `value` encoded as an unsigned LEB128 varint.
  *
@@ -242,10 +280,7 @@ export function varintLength(value: bigint | number): number {
     if (!Number.isSafeInteger(value) || value < 0) {
       throw new RangeError('varint must be a non-negative safe integer')
     }
-    if (value < 0x80) return 1
-    if (value < 0x4000) return 2
-    if (value < 0x20_0000) return 3
-    if (value < 0x1000_0000) return 4
+    if (value < 0x1000_0000) return uint32VarintLength(value)
     if (value < 0x8_0000_0000) return 5
     if (value < 0x400_0000_0000) return 6
     if (value < 0x2_0000_0000_0000) return 7
@@ -255,20 +290,10 @@ export function varintLength(value: bigint | number): number {
     throw new RangeError('varint must fit in an unsigned 64-bit integer')
   }
   if (value <= 0xffff_ffffn) {
-    const n = Number(value)
-    if (n < 0x80) return 1
-    if (n < 0x4000) return 2
-    if (n < 0x20_0000) return 3
-    if (n < 0x1000_0000) return 4
-    return 5
+    return uint32VarintLength(Number(value))
   }
   const hi = Number(value >> 35n)
-  if (hi === 0) return 5
-  if (hi < 0x80) return 6
-  if (hi < 0x4000) return 7
-  if (hi < 0x20_0000) return 8
-  if (hi < 0x1000_0000) return 9
-  return 10
+  return hi === 0 ? 5 : 5 + uint32VarintLength(hi)
 }
 
 /**
@@ -282,24 +307,13 @@ export function writeVarintFast(
   offset: number,
   value: bigint | number
 ): number {
+  let n: number | undefined
   if (typeof value === 'number') {
-    if (value < 0x80) {
-      target[offset] = value
-      return offset + 1
-    }
-    if (value <= 0xffff_ffff) {
-      let n = value
-      let pos = offset
-      while (n >= 0x80) {
-        target[pos++] = (n & 0x7f) | 0x80
-        n >>>= 7
-      }
-      target[pos++] = n
-      return pos
-    }
-    value = BigInt(value)
+    if (value <= 0xffff_ffff) n = value
   } else if (value <= 0xffff_ffffn) {
-    let n = Number(value)
+    n = Number(value)
+  }
+  if (n !== undefined) {
     if (n < 0x80) {
       target[offset] = n
       return offset + 1
@@ -312,7 +326,7 @@ export function writeVarintFast(
     target[pos++] = n
     return pos
   }
-  let v = value
+  let v = typeof value === 'number' ? BigInt(value) : value
   let pos = offset
   while (v >= 0x80n) {
     target[pos++] = Number(v & 0x7fn) | 0x80

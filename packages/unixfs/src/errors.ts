@@ -11,6 +11,7 @@
 export type UnixFSErrorCode =
   | 'truncated'
   | 'overflow'
+  | 'invalid-varint'
   | 'invalid-tag'
   | 'invalid-wire-type'
   | 'invalid-utf8'

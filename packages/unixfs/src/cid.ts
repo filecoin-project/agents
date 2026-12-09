@@ -13,7 +13,6 @@
  */
 
 import { UnixFSError } from './errors.ts'
-import { SMALL_SHA256_THRESHOLD, sha256Sync } from './sha256.ts'
 import { varintLength, writeVarintFast } from './varint.ts'
 import { isUint8Array, toLocalUint8Array, WireReader } from './wire.ts'
 
@@ -157,76 +156,6 @@ function makeCid(
 }
 
 /**
- * Validate binary CIDv0 or CIDv1 framing without allocating a {@link Cid}
- * object.
- *
- * @param bytes - Exact binary CID bytes.
- * @throws {UnixFSError} `invalid-cid` if `bytes` is empty, truncated, has trailing bytes, or uses an unsupported version.
- * @internal
- */
-export function validateCidBytes(bytes: Uint8Array): void {
-  const len = bytes.length
-  if (len === 0) {
-    throw new UnixFSError('invalid-cid', 'CID bytes cannot be empty')
-  }
-  // Fast path: standard 36-byte CIDv1 with 1-byte codec and sha2-256.
-  if (
-    len === 36 &&
-    bytes[0] === 0x01 &&
-    (bytes[1] as number) < 0x80 &&
-    bytes[2] === SHA256_CODE &&
-    bytes[3] === 0x20
-  ) {
-    return
-  }
-  // Fast path: 34-byte CIDv0 (`0x12 0x20 <32 bytes>`).
-  if (len === 34 && bytes[0] === SHA256_CODE && bytes[1] === 0x20) {
-    return
-  }
-  const reader = new WireReader(bytes)
-  let versionBig: bigint
-  try {
-    versionBig = reader.readMinimalVarint()
-  } catch (error) {
-    if (error instanceof UnixFSError && error.code === 'invalid-cid') {
-      throw error
-    }
-    throw new UnixFSError('invalid-cid', 'Malformed CID version varint', {
-      cause: error,
-    })
-  }
-  if (versionBig !== 1n) {
-    throw new UnixFSError(
-      'invalid-cid',
-      `Unsupported CID version ${versionBig}`
-    )
-  }
-  try {
-    const codecBig = reader.readMinimalVarint()
-    const hashCodeBig = reader.readMinimalVarint()
-    const digestLenBig = reader.readMinimalVarint()
-    if (
-      codecBig > BigInt(Number.MAX_SAFE_INTEGER) ||
-      hashCodeBig > BigInt(Number.MAX_SAFE_INTEGER) ||
-      digestLenBig > BigInt(Number.MAX_SAFE_INTEGER)
-    ) {
-      throw new UnixFSError('invalid-cid', 'CID header integer out of range')
-    }
-    if (reader.pos + Number(digestLenBig) !== len) {
-      throw new UnixFSError(
-        'invalid-cid',
-        'CID multihash digest length does not match byte length'
-      )
-    }
-  } catch (error) {
-    if (error instanceof UnixFSError) throw error
-    throw new UnixFSError('invalid-cid', 'Malformed CID bytes', {
-      cause: error,
-    })
-  }
-}
-
-/**
  * Decode a binary CIDv0 or CIDv1 starting at `offset` in `bytes`, returning
  * the decoded {@link Cid} and the byte offset immediately after it.
  *
@@ -342,7 +271,9 @@ export function decodeCidPrefix(
       nextOffset: end,
     }
   } catch (error) {
-    if (error instanceof UnixFSError) throw error
+    if (error instanceof UnixFSError && error.code === 'invalid-cid') {
+      throw error
+    }
     throw new UnixFSError('invalid-cid', 'Malformed CID bytes', {
       cause: error,
     })
@@ -409,39 +340,13 @@ function asBufferSource(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * Compute the SHA2-256 digest of `bytes`.
- *
- * Uses a synchronous inline SHA-256 for small inputs (`<= 1 KiB`) to avoid the
- * async WebCrypto bridge overhead, and WebCrypto `crypto.subtle.digest` for
- * larger inputs to use hardware SHA-256 acceleration.
+ * Compute the SHA2-256 digest of `bytes` via WebCrypto `crypto.subtle.digest`.
  *
  * @param bytes - Input bytes to hash.
  */
 export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
-  if (bytes.length <= SMALL_SHA256_THRESHOLD) {
-    return sha256Sync(bytes)
-  }
   const digest = await crypto.subtle.digest('SHA-256', asBufferSource(bytes))
   return new Uint8Array(digest)
-}
-
-/**
- * Hash a block with SHA2-256 and return its CIDv1 synchronously for small
- * blocks (`<= SMALL_SHA256_THRESHOLD`), or as a `Promise` via WebCrypto for
- * larger blocks.
- *
- * @internal
- */
-export function hashBlockMaybeSync(
-  bytes: Uint8Array,
-  codec: number
-): Cid | Promise<Cid> {
-  if (bytes.length <= SMALL_SHA256_THRESHOLD) {
-    return createCidV1(codec, sha256Sync(bytes), SHA256_CODE)
-  }
-  return crypto.subtle
-    .digest('SHA-256', asBufferSource(bytes))
-    .then((digest) => createCidV1(codec, new Uint8Array(digest), SHA256_CODE))
 }
 
 /**
@@ -450,8 +355,11 @@ export function hashBlockMaybeSync(
  * @param bytes - Encoded block bytes.
  * @param codec - Multicodec code ({@link RAW_CODEC} or {@link DAG_PB_CODEC}).
  */
-export function hashBlock(bytes: Uint8Array, codec: number): Promise<Cid> {
-  return Promise.resolve(hashBlockMaybeSync(bytes, codec))
+export async function hashBlock(
+  bytes: Uint8Array,
+  codec: number
+): Promise<Cid> {
+  return createCidV1(codec, await sha256(bytes), SHA256_CODE)
 }
 
 /**
@@ -523,9 +431,6 @@ export function canVerifyBlock(cid: Cid): boolean {
 /**
  * Verify that `bytes` match `cid`'s multihash (`sha2-256` or `identity`).
  *
- * Uses synchronous SHA2-256 for small blocks (`<= 1 KiB`) and WebCrypto
- * `crypto.subtle.digest` for larger blocks.
- *
  * @param cid - Expected block CID.
  * @param bytes - Block bytes to verify.
  * @throws {UnixFSError} `block-mismatch` when the digest differs, or `unsupported` for other multihash codes.
@@ -533,12 +438,7 @@ export function canVerifyBlock(cid: Cid): boolean {
 export async function verifyBlock(cid: Cid, bytes: Uint8Array): Promise<void> {
   const { code, digest } = cid.multihash
   if (code === SHA256_CODE) {
-    const hash =
-      bytes.length <= SMALL_SHA256_THRESHOLD
-        ? sha256Sync(bytes)
-        : new Uint8Array(
-            await crypto.subtle.digest('SHA-256', asBufferSource(bytes))
-          )
+    const hash = await sha256(bytes)
     if (!equalBytes(hash, digest)) {
       throw new UnixFSError('block-mismatch', 'Block bytes do not match CID')
     }
