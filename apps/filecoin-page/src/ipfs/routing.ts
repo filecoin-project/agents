@@ -17,10 +17,10 @@ const GATEWAY_PROTOCOL = 'transport-ipfs-gateway-http'
 export const MAX_PROVIDERS = 8
 
 /** Milliseconds one router may take before its answer no longer counts. */
-export const ROUTER_TIMEOUT_MS = 8000
+const ROUTER_TIMEOUT_MS = 8000
 
 /** A peer record of a delegated routing answer. */
-interface PeerRecord {
+export interface PeerRecord {
   Schema?: string
   Addrs?: string[]
   Protocols?: string[]
@@ -65,18 +65,29 @@ export function gatewayOrigin(
 const MAX_PEER_ORIGINS = 2
 
 /**
- * The gateway origins of a peer record that a browser can use, in the order
- * the peer lists them. When the first is down, the peer can still answer on
- * the second.
+ * The HTTP origins of a peer record that speak `protocol` and that a browser
+ * can use, in the order the peer lists them. When the first is down, the peer
+ * can still answer on the second.
+ *
+ * @param record - A delegated routing peer record.
+ * @param options - Protocol filter, plain-http opt-in, and maximum origins per peer.
  */
-function usableOrigins(record: PeerRecord, allowHttp: boolean): string[] {
+export function peerOrigins(
+  record: PeerRecord,
+  options: { protocol?: string; allowHttp?: boolean; limit?: number } = {}
+): string[] {
+  const {
+    protocol = GATEWAY_PROTOCOL,
+    allowHttp = false,
+    limit = MAX_PEER_ORIGINS,
+  } = options
   if (record.Schema !== 'peer') return []
-  if (record.Protocols?.includes(GATEWAY_PROTOCOL) !== true) return []
+  if (record.Protocols?.includes(protocol) !== true) return []
   const origins = new Set<string>()
   for (const addr of record.Addrs ?? []) {
     const origin = gatewayOrigin(addr, allowHttp)
     if (origin != null) origins.add(origin)
-    if (origins.size >= MAX_PEER_ORIGINS) break
+    if (origins.size >= limit) break
   }
   return [...origins]
 }
@@ -113,17 +124,23 @@ async function* readRecords(response: Response): AsyncGenerator<PeerRecord> {
 }
 
 /**
- * The address of a router's provider list for a CID. The router leaves out
- * peers that only speak Bitswap. For a well-known CID that is 2 kB in place
- * of 200 kB. The Worker preloads the same address, so it is built in one place.
+ * The address of a router's provider list for a CID. Filtering by `protocol`
+ * leaves out peers that only speak Bitswap. For a well-known CID that is 2 kB
+ * in place of 200 kB. The Worker preloads the same address, so it is built in
+ * one place.
  *
  * @param router - The router's base URL, such as `https://cid.contact`.
  * @param cid - The CID to look up, as a CID or its text.
+ * @param protocol - The transport protocol filter. Defaults to trustless HTTP gateways.
  */
-export function providersUrl(router: string, cid: Cid | string): string {
+export function providersUrl(
+  router: string,
+  cid: Cid | string,
+  protocol = GATEWAY_PROTOCOL
+): string {
   const base = router.endsWith('/') ? router : `${router}/`
   const url = new URL(`routing/v1/providers/${cid}`, base)
-  url.searchParams.set('filter-protocols', GATEWAY_PROTOCOL)
+  url.searchParams.set('filter-protocols', protocol)
   return url.href
 }
 
@@ -188,10 +205,9 @@ export async function findProviders(
         return
       }
       for await (const record of readRecords(response)) {
-        for (const origin of usableOrigins(
-          record,
-          options.allowHttp === true
-        )) {
+        for (const origin of peerOrigins(record, {
+          allowHttp: options.allowHttp === true,
+        })) {
           if (seen.has(origin)) continue
           seen.add(origin)
           options.onProvider(origin)

@@ -11,14 +11,19 @@
 import { CID } from 'multiformats/cid'
 import { isDomain } from '../ipfs/dnslink.ts'
 import {
+  BAD_CID_ADDRESS_MESSAGE,
+  BAD_PIECE_ADDRESS_MESSAGE,
   isLegacyPiece,
+  LARGE_PIECE_ADDRESS_MESSAGE,
+  LEGACY_PIECE_MESSAGE,
   PROVIDER_ID,
   parsePiece,
   parsePieceLabel,
+  pieceLabel,
   pieceUrl,
 } from './piece.ts'
 
-export { canonicalPath, PathError, pathSegments } from './path.ts'
+export { PathError, pathSegments } from './path.ts'
 
 /** Every path the app keeps for itself on a content origin starts with this. */
 export const RESERVED_PREFIX = '/_fp/'
@@ -37,7 +42,7 @@ export const UNLOCK_PATH = '/unlock'
 const MAX_LABEL = 63
 
 /** A content origin: the root CID in its first DNS label, and the gateway's own host. */
-export interface ContentHost {
+interface ContentHost {
   /** The root CID. */
   cid: CID
   /** The rest of the host, such as `filecoin.page` or `localhost:5173`. */
@@ -226,6 +231,142 @@ function cidInput(cid: CID, rest: string): AddressInput {
   return { kind: 'content', cid, rest }
 }
 
+/** The outcome of resolving a path-form address (`/ipfs/…`, `/ipns/…`, or `/piece/…`). */
+export type PathResolution =
+  | { kind: 'redirect'; url: string }
+  | {
+      kind: 'error'
+      code:
+        | 'legacy-piece'
+        | 'bad-piece-address'
+        | 'bad-cid-address'
+        | 'bad-address'
+      message: string
+      /** Whether a browser tab should show this in the app's error screen rather than plain text. */
+      screen: boolean
+    }
+
+const pathError = (
+  code: Extract<PathResolution, { kind: 'error' }>['code'],
+  message: string,
+  screen = true
+): PathResolution => ({ kind: 'error', code, message, screen })
+
+/**
+ * Resolve a path-form address (`/ipfs/{cid}`, `/ipns/{domain}`, or
+ * `/piece/{pieceCid}`) to its origin redirect or the error that refuses it.
+ * Returns `undefined` when `pathname` is not one of those routes.
+ *
+ * @param pathname - `URL.pathname`.
+ * @param search - `URL.search` (including `?`, or `''`).
+ * @param host - This gateway's apex host.
+ * @param protocol - `https:` or `http:`.
+ * @param hash - Optional `URL.hash` (kept by client-side redirects).
+ */
+export function resolvePathAddress(
+  pathname: string,
+  search: string,
+  host: string,
+  protocol: string,
+  hash = ''
+): PathResolution | undefined {
+  const match = /^\/(ipfs|ipns|piece)\/([^/]+)(\/.*)?$/.exec(pathname)
+  if (match == null) return undefined
+  const [, namespace, target = '', path = '/'] = match
+  const rest = `${path}${search}${hash}`
+  if (namespace === 'ipns') {
+    const domain = target.toLowerCase()
+    if (!isDomain(domain))
+      return pathError(
+        'bad-address',
+        'Only DNSLink names are served under /ipns/, not IPNS keys',
+        false
+      )
+    if (dnslinkLabel(domain) == null)
+      return pathError(
+        'bad-address',
+        'The name is too long for a subdomain (63 characters)',
+        false
+      )
+    return { kind: 'redirect', url: dnslinkUrl(domain, host, protocol, rest) }
+  }
+  const cid = parseCid(target)
+  if (cid == null)
+    return namespace === 'piece'
+      ? pathError('bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE)
+      : pathError('bad-cid-address', BAD_CID_ADDRESS_MESSAGE)
+  if (isLegacyPiece(cid)) return pathError('legacy-piece', LEGACY_PIECE_MESSAGE)
+  if (parsePiece(cid) != null)
+    return pieceLabel(cid) == null
+      ? pathError('bad-piece-address', LARGE_PIECE_ADDRESS_MESSAGE)
+      : { kind: 'redirect', url: pieceUrl(cid, host, protocol, rest) }
+  if (namespace === 'piece')
+    return pathError('bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE)
+  if (cidLabel(cid) == null)
+    return pathError(
+      'bad-address',
+      'The CID is too long for a subdomain (63 characters)',
+      false
+    )
+  return { kind: 'redirect', url: contentUrl(cid, host, protocol, rest) }
+}
+
+/** Ensure a trailing path/query/hash string begins with `/`. */
+const withSlash = (rest: string | undefined): string =>
+  rest == null || rest === '' ? '/' : rest.startsWith('/') ? rest : `/${rest}`
+
+/**
+ * Parse an `ipfs`, `ipns`, `piece`, `public`, or `get` route from either a
+ * full URL or a bare path/URI. Returns `'fallthrough'` when a piece-like path
+ * does not name a piece and the caller should keep checking other forms.
+ */
+function parseRoute(
+  route: string,
+  target: string,
+  tail: string,
+  url: URL | undefined,
+  base: string | undefined
+): AddressInput | 'fallthrough' | undefined {
+  if (route === 'ipfs') {
+    const cid = parseCid(target)
+    return cid == null ? undefined : cidInput(cid, withSlash(tail))
+  }
+  if (route === 'ipns') {
+    const domain = target.toLowerCase()
+    return isDomain(domain)
+      ? { kind: 'dnslink', domain, rest: withSlash(tail) }
+      : undefined
+  }
+  const host = url?.host.toLowerCase()
+  const cid = parseCid(target)
+  // This gateway's own `/piece/` link keeps its path and hints as a visit to it does.
+  const own =
+    route === 'piece' && (host == null || host === base?.toLowerCase())
+  if (own && (cid != null || host != null)) {
+    // Anything but a piece under this gateway's `/piece/` is no address, as on the gateway itself.
+    if (cid == null) return undefined
+    const parsed = cidInput(cid, withSlash(tail))
+    return parsed.kind === 'content' ? undefined : parsed
+  }
+  if (cid == null || !/^(?:\?[^#]*)?$/.test(tail)) return 'fallthrough'
+  if (isLegacyPiece(cid)) return { kind: 'legacy-piece' }
+  if (parsePiece(cid) == null) return 'fallthrough'
+  const given = new URLSearchParams(tail)
+  const query = new URLSearchParams()
+  const network = given.get('network')
+  if (network != null) query.set('network', network)
+  if (route === 'get') {
+    // The API's route names a provider by its number, for a piece that is not indexed yet.
+    const id = given.get('provider')
+    if (id != null && PROVIDER_ID.test(id)) query.set('provider', id)
+  } else if (url != null) {
+    // A provider's own route names that provider.
+    query.set('provider', url.origin.toLowerCase())
+  }
+  const search = query.toString()
+  return { kind: 'piece', cid, rest: search === '' ? '/' : `/?${search}` }
+}
+
 /**
  * Read what a user pasted: a CID, an `ipfs://` URI, a gateway URL in path or
  * subdomain form, a share link (`…#v1/{cid}&d=…`), or a DNSLink name as
@@ -253,93 +394,70 @@ export function parseAddressInput(
     const cid = parseCid(fragment.slice(3).split('&')[0] ?? '')
     return cid == null ? undefined : { kind: 'share', cid, fragment }
   }
-  const withSlash = (rest: string | undefined): string =>
-    rest == null ? '/' : rest.startsWith('/') ? rest : `/${rest}`
+  if (/^https?:\/\//i.test(input)) {
+    let url: URL
+    try {
+      url = new URL(input)
+    } catch {
+      return undefined
+    }
+    const route = /^\/(ipfs|ipns|piece|public|get)\/([^/]+)(\/.*)?$/i.exec(
+      url.pathname
+    )
+    if (route != null) {
+      const tail = `${route[3] ?? ''}${url.search}${url.hash}`
+      const parsed = parseRoute(
+        (route[1] ?? '').toLowerCase(),
+        route[2] ?? '',
+        tail,
+        url,
+        base
+      )
+      if (parsed !== 'fallthrough') return parsed
+    }
+    const rest = withSlash(`${url.pathname}${url.search}${url.hash}`)
+    const host = url.host.toLowerCase()
+    const content = parseContentHost(host)
+    if (content != null) return cidInput(content.cid, rest)
+    const baseLower = base?.toLowerCase()
+    if (baseLower != null && host.endsWith(`.${baseLower}`)) {
+      const site = parseSiteHost(host)
+      if (site?.kind === 'piece' && site.base === baseLower)
+        return { kind: 'piece', cid: site.piece, rest }
+      if (site?.kind === 'dnslink' && site.base === baseLower)
+        return { kind: 'dnslink', domain: site.domain, rest }
+    }
+    const domain = url.hostname.toLowerCase()
+    return isDomain(domain) ? { kind: 'dnslink', domain, rest } : undefined
+  }
+  const route =
+    /^(?:(ipfs|ipns):\/\/|\/(ipfs|ipns|piece|public|get)\/)([^/?#]+)([/?#].*)?$/i.exec(
+      input
+    )
+  if (route != null) {
+    const parsed = parseRoute(
+      (route[1] ?? route[2] ?? '').toLowerCase(),
+      route[3] ?? '',
+      route[4] ?? '',
+      undefined,
+      base
+    )
+    if (parsed !== 'fallthrough') return parsed
+  }
   // A CID of any length: an identity CID is short. A word that is no CID falls through to the names.
   const bare = /^([A-Za-z0-9]+)([/?#].*)?$/.exec(input)
-  const uri = /^ipfs:\/\/([^/?#]+)([/?#].*)?$/i.exec(input)
-  const path = /^(?:https?:\/\/[^/]+)?\/ipfs\/([^/?#]+)([/?#].*)?$/i.exec(input)
-  const match = bare ?? uri ?? path
-  if (match != null) {
-    const cid = parseCid(match[1] ?? '')
-    if (cid != null) return cidInput(cid, withSlash(match[2]))
-    if (bare !== match) return undefined
+  if (bare != null) {
+    const cid = parseCid(bare[1] ?? '')
+    if (cid != null) return cidInput(cid, withSlash(bare[2]))
   }
-  // A piece's URL on a storage provider or on the Filecoin API.
-  const stored =
-    /^(https?:\/\/[^/?#]+)?\/(piece|public|get)\/([^/?#]+)([/?#].*)?$/i.exec(
-      input
-    )
-  const storedCid = stored == null ? undefined : parseCid(stored[3] ?? '')
-  const storedHost = stored?.[1]?.replace(/^https?:\/\//i, '').toLowerCase()
-  const route = stored?.[2]?.toLowerCase()
-  // This gateway's own `/piece/` link, which keeps its path and its hints as a visit to it does.
-  const own =
-    route === 'piece' &&
-    (storedHost == null || storedHost === base?.toLowerCase())
-  if (stored != null && own && (storedCid != null || storedHost != null)) {
-    // Anything but a piece under this gateway's `/piece/` is no address, as on the gateway itself.
-    if (storedCid == null) return undefined
-    const input = cidInput(storedCid, withSlash(stored[4]))
-    return input.kind === 'content' ? undefined : input
-  }
-  const storedQuery = /^\?[^#]*$/.exec(stored?.[4] ?? '?')
-  if (
-    stored != null &&
-    storedCid != null &&
-    storedQuery != null &&
-    isLegacyPiece(storedCid)
+  const name = /^([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)(?::\d+)?([/?#].*)?$/i.exec(
+    input
   )
-    return { kind: 'legacy-piece' }
-  // Any other CID in such a path is not a piece, and the text is read as a name below.
-  if (
-    stored != null &&
-    storedCid != null &&
-    storedQuery != null &&
-    parsePiece(storedCid) != null
-  ) {
-    const cid = storedCid
-    const given = new URLSearchParams(storedQuery[0])
-    const query = new URLSearchParams()
-    const network = given.get('network')
-    if (network != null) query.set('network', network)
-    if (route === 'get') {
-      // The API's route names a provider by its number, for a piece that is not indexed yet.
-      const id = given.get('provider')
-      if (id != null && PROVIDER_ID.test(id)) query.set('provider', id)
-    } else if (stored[1] != null) {
-      // A provider's own route names that provider.
-      query.set('provider', stored[1].toLowerCase())
-    }
-    const search = query.toString()
-    return { kind: 'piece', cid, rest: search === '' ? '/' : `/?${search}` }
-  }
-  // A subdomain gateway's URL. Any gateway's host can start with a CID. A host that starts with
-  // an inlined DNSLink name is read only on this gateway, where the rule for its hosts applies.
-  const url = /^https?:\/\/([^/?#]+)([/?#].*)?$/i.exec(input)
-  if (url != null) {
-    const host = (url[1] ?? '').toLowerCase()
-    const content = parseContentHost(host)
-    if (content != null) return cidInput(content.cid, withSlash(url[2]))
-    const site =
-      base != null && host.endsWith(`.${base.toLowerCase()}`)
-        ? parseSiteHost(host)
-        : undefined
-    if (site?.kind === 'piece' && site.base === base?.toLowerCase())
-      return { kind: 'piece', cid: site.piece, rest: withSlash(url[2]) }
-    if (site?.kind === 'dnslink' && site.base === base?.toLowerCase())
-      return { kind: 'dnslink', domain: site.domain, rest: withSlash(url[2]) }
-  }
-  const name =
-    /^ipns:\/\/([^/?#]+)([/?#].*)?$/i.exec(input) ??
-    /^(?:https?:\/\/[^/]+)?\/ipns\/([^/?#]+)([/?#].*)?$/i.exec(input) ??
-    /^(?:https?:\/\/)?([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)(?::\d+)?([/?#].*)?$/i.exec(
-      input
-    )
   if (name == null) return undefined
   const domain = (name[1] ?? '').toLowerCase()
-  if (!isDomain(domain)) return undefined
-  return { kind: 'dnslink', domain, rest: withSlash(name[2]) }
+  return isDomain(domain)
+    ? { kind: 'dnslink', domain, rest: withSlash(name[2]) }
+    : undefined
 }
 
 /**

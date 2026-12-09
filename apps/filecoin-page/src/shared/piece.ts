@@ -17,7 +17,7 @@ import { CID } from 'multiformats/cid'
 import { create as createDigest } from 'multiformats/hashes/digest'
 
 /** The multihash code of `fr32-sha2-256-trunc254-padded-binary-tree`, which a PieceCID v2 uses. */
-export const PIECE_MULTIHASH = 0x1011
+const PIECE_MULTIHASH = 0x1011
 /** The raw codec, which a PieceCID v2 uses. */
 const RAW = 0x55
 /** The codec of a legacy PieceCID v1: `fil-commitment-unsealed`. */

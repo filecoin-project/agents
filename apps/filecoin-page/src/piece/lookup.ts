@@ -12,10 +12,10 @@
  */
 
 import type { CID } from 'multiformats/cid'
-import { gatewayOrigin } from '../ipfs/routing.ts'
+import { type PeerRecord, peerOrigins, providersUrl } from '../ipfs/routing.ts'
 
 /** The Filecoin networks a piece can be stored on. */
-export const PIECE_NETWORKS = ['mainnet', 'calibration'] as const
+const PIECE_NETWORKS = ['mainnet', 'calibration'] as const
 
 /** A Filecoin network. */
 export type PieceNetwork = (typeof PIECE_NETWORKS)[number]
@@ -190,29 +190,21 @@ export async function* pieceSources(
 
   // IPNI lists the providers that announce a piece endpoint for this multihash.
   for (const router of options.routers) {
-    const base = router.endsWith('/') ? router : `${router}/`
-    const answer = (await json(
-      `${new URL(`routing/v1/providers/${piece}`, base)}?filter-protocols=${PIECE_PROTOCOL}`
-    )) as
-      | {
-          Providers?:
-            | { Schema?: string; Addrs?: string[]; Protocols?: string[] }[]
-            | null
-        }
+    const answer = (await json(providersUrl(router, piece, PIECE_PROTOCOL))) as
+      | { Providers?: PeerRecord[] | null }
       | undefined
     let count = 0
     for (const record of answer?.Providers ?? []) {
-      if (record.Schema !== 'peer') continue
-      if (record.Protocols?.includes(PIECE_PROTOCOL) !== true) continue
-      for (const addr of record.Addrs ?? []) {
-        const origin = gatewayOrigin(addr, allowHttp)
-        if (origin == null) continue
-        const source = providerSource('ipni', origin, piece)
-        if (fresh(source)) {
-          count++
-          yield source
-        }
-        break
+      const [origin] = peerOrigins(record, {
+        protocol: PIECE_PROTOCOL,
+        allowHttp,
+        limit: 1,
+      })
+      if (origin == null) continue
+      const source = providerSource('ipni', origin, piece)
+      if (fresh(source)) {
+        count++
+        yield source
       }
       if (count >= MAX_LISTED) break
     }

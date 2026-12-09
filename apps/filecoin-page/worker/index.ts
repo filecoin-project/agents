@@ -24,28 +24,13 @@
  * @module
  */
 
-import { isDomain } from '../src/ipfs/dnslink.ts'
 import { providersUrl } from '../src/ipfs/routing.ts'
 import {
-  cidLabel,
-  contentUrl,
-  dnslinkLabel,
-  dnslinkUrl,
-  parseCid,
   parseSiteHost,
   pathSegments,
+  resolvePathAddress,
 } from '../src/shared/address.ts'
 import { APEX_HOST, ROUTERS } from '../src/shared/config.ts'
-import {
-  BAD_CID_ADDRESS_MESSAGE,
-  BAD_PIECE_ADDRESS_MESSAGE,
-  isLegacyPiece,
-  LARGE_PIECE_ADDRESS_MESSAGE,
-  LEGACY_PIECE_MESSAGE,
-  parsePiece,
-  pieceLabel,
-  pieceUrl,
-} from '../src/shared/piece.ts'
 
 /** The headers of every shell response. */
 const SHELL_HEADERS: Record<string, string> = {
@@ -136,57 +121,19 @@ export default {
           `${url.protocol}//${parent}${url.pathname}${url.search}`,
           301
         )
-      const named = /^\/ipns\/([^/]+)(\/.*)?$/.exec(url.pathname)
-      if (named != null) {
-        const domain = (named[1] ?? '').toLowerCase()
-        if (!isDomain(domain))
-          return text(
-            'Only DNSLink names are served under /ipns/, not IPNS keys',
-            400
-          )
-        if (dnslinkLabel(domain) == null)
-          return text(
-            'The name is too long for a subdomain (63 characters)',
-            400
-          )
-        const rest = `${named[2] ?? '/'}${url.search}`
-        return Response.redirect(
-          dnslinkUrl(domain, url.host, url.protocol, rest),
-          301
-        )
-      }
-      const match = /^\/(ipfs|piece)\/([^/]+)(\/.*)?$/.exec(url.pathname)
-      if (match != null) {
-        const cid = parseCid(match[2] ?? '')
-        const rest = `${match[3] ?? '/'}${url.search}`
-        if (cid == null) {
-          refused =
-            match[1] === 'piece'
-              ? BAD_PIECE_ADDRESS_MESSAGE
-              : BAD_CID_ADDRESS_MESSAGE
-        } else if (isLegacyPiece(cid)) refused = LEGACY_PIECE_MESSAGE
-        else if (parsePiece(cid) != null) {
-          if (pieceLabel(cid) != null)
-            return Response.redirect(
-              pieceUrl(cid, url.host, url.protocol, rest),
-              301
-            )
-          refused = LARGE_PIECE_ADDRESS_MESSAGE
-        } else if (match[1] === 'piece') refused = BAD_PIECE_ADDRESS_MESSAGE
-        else {
-          if (cidLabel(cid) == null)
-            return text(
-              'The CID is too long for a subdomain (63 characters)',
-              400
-            )
-          return Response.redirect(
-            contentUrl(cid, url.host, url.protocol, rest),
-            301
-          )
-        }
+      const resolved = resolvePathAddress(
+        url.pathname,
+        url.search,
+        url.host,
+        url.protocol
+      )
+      if (resolved?.kind === 'redirect')
+        return Response.redirect(resolved.url, 301)
+      if (resolved?.kind === 'error') {
         // Only a tab can show the app's error screen. Any other client gets the reason as text.
-        if (!acceptsHtml(request.headers.get('accept')))
-          return text(refused, 400)
+        if (!resolved.screen || !acceptsHtml(request.headers.get('accept')))
+          return text(resolved.message, 400)
+        refused = resolved.message
       }
     }
     if (request.method !== 'GET' && request.method !== 'HEAD')

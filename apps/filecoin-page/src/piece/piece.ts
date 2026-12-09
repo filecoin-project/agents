@@ -15,20 +15,22 @@
  * @module
  */
 
+import { sha256 } from '@filecoin-project/unixfs/cid'
 import { create as createHasher } from '@hugomrdias/commp-wasm'
 import type { CID } from 'multiformats/cid'
 import { RetrievalError } from '../ipfs/errors.ts'
 import { type ByteStore, blockKey } from '../ipfs/network.ts'
 import { equalBytes, inlineBytes } from '../ipfs/verify.ts'
+import { evictOldest } from '../shared/cache.ts'
 import { looksEncrypted, typeFromBytes } from '../shared/media.ts'
 import type { Piece } from '../shared/piece.ts'
 import { type BlockPlace, CarIndexer } from './car-index.ts'
 import { type PieceNetwork, type PieceSource, pieceSources } from './lookup.ts'
 
 /** The largest piece the gateway downloads and checks: 2 GiB. */
-export const MAX_PIECE_BYTES = 2 * 1024 ** 3
+const MAX_PIECE_BYTES = 2 * 1024 ** 3
 /** Bytes of one stored chunk. */
-export const CHUNK_BYTES = 1024 * 1024
+const CHUNK_BYTES = 1024 * 1024
 /** Milliseconds a provider may take to send response headers. */
 const HEADERS_TIMEOUT_MS = 20_000
 /** Milliseconds a download may go without a byte before the next provider is tried. */
@@ -106,11 +108,6 @@ interface Meta {
   provider: string
   chunkBytes: number
 }
-
-const sha256 = async (bytes: Uint8Array): Promise<Uint8Array> =>
-  new Uint8Array(
-    await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>)
-  )
 
 /**
  * Everything learned from one pass over a piece's bytes: the commitment,
@@ -269,11 +266,19 @@ export class VerifiedPiece {
       )
     }
     this.#recent.set(index, stored)
-    for (const oldest of this.#recent.keys()) {
-      if (this.#recent.size <= RECENT_CHUNKS) break
-      this.#recent.delete(oldest)
-    }
+    evictOldest(this.#recent, RECENT_CHUNKS)
     return stored
+  }
+
+  /** Read the next slice of bytes starting at `at`, up to `end` and within one chunk. */
+  async #sliceAt(at: number, end: number): Promise<Uint8Array> {
+    const index = Math.floor(at / this.#chunkBytes)
+    const chunk = await this.#chunk(index)
+    const from = at - index * this.#chunkBytes
+    const part = chunk.subarray(from, Math.min(chunk.length, from + end - at))
+    // An empty part would never end the read. The digests rule it out for a checked copy.
+    if (part.length === 0) throw new Error('The piece is cut short')
+    return part
   }
 
   /**
@@ -292,15 +297,7 @@ export class VerifiedPiece {
             return
           }
           try {
-            const index = Math.floor(at / this.#chunkBytes)
-            const chunk = await this.#chunk(index)
-            const from = at - index * this.#chunkBytes
-            const part = chunk.subarray(
-              from,
-              Math.min(chunk.length, from + end - at)
-            )
-            // An empty part would never end the stream. The digests rule it out for a checked copy.
-            if (part.length === 0) throw new Error('The piece is cut short')
+            const part = await this.#sliceAt(at, end)
             at += part.length
             // A copy: the chunk stays in memory for the next read.
             controller.enqueue(part.slice())
@@ -323,11 +320,7 @@ export class VerifiedPiece {
     const out = new Uint8Array(end - start)
     let at = start
     while (at < end) {
-      const index = Math.floor(at / this.#chunkBytes)
-      const chunk = await this.#chunk(index)
-      const from = at - index * this.#chunkBytes
-      const part = chunk.subarray(from, Math.min(chunk.length, from + end - at))
-      if (part.length === 0) throw new Error('The piece is cut short')
+      const part = await this.#sliceAt(at, end)
       out.set(part, at - start)
       at += part.length
     }
@@ -378,9 +371,12 @@ async function readOrStall(
   ms: number
 ): Promise<ReadableStreamReadResult<Uint8Array>> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  const next = reader.read()
+  // A late rejection of a stalled read that lost the race has no reader.
+  next.catch(() => undefined)
   try {
     return await Promise.race([
-      reader.read(),
+      next,
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => reject(new Error('stalled')), ms)
       }),

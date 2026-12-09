@@ -13,11 +13,6 @@ import { CID } from 'multiformats/cid'
 import { MAX_SECTION_BYTES } from '../ipfs/car.ts'
 import { blockKey } from '../ipfs/network.ts'
 
-/** The largest CAR header the indexer accepts. */
-const MAX_HEADER_BYTES = 64 * 1024
-/** Bytes of a section that are enough to read its length and its CID. */
-const SECTION_HEAD_BYTES = 160
-
 /** Where a block's bytes are in the CAR: the offset of the first byte, and how many. */
 export type BlockPlace = readonly [offset: number, length: number]
 
@@ -29,9 +24,7 @@ export class CarIndexer {
   readonly index = new Map<string, BlockPlace>()
 
   readonly #inner = new BaseCarIndexer({
-    maxHeaderBytes: MAX_HEADER_BYTES,
     maxSectionBytes: MAX_SECTION_BYTES,
-    maxSectionHeadBytes: SECTION_HEAD_BYTES,
   })
 
   /** Whether the bytes turned out not to be a CARv1. Nothing is read after that. */
