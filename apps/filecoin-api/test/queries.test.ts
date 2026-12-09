@@ -9,6 +9,7 @@ import {
 } from '../src/pagination.ts'
 import { listDataSets } from '../src/queries/data-sets.ts'
 import { listPieces } from '../src/queries/pieces.ts'
+import { getProvider, listProviders } from '../src/queries/providers.ts'
 import {
   getRail,
   listRailSettlements,
@@ -129,6 +130,49 @@ describe('parseCheckpoint', () => {
     })
     expect(parseCheckpoint(null)).toBeNull()
     expect(parseCheckpoint('123')).toBeNull()
+  })
+})
+
+describe('providers', () => {
+  it('filters by lowercase and EIP-55 checksummed address and payee', async () => {
+    const { db, queries } = fakeDb()
+    await listProviders(db, network, {
+      address: '0xff9fe691b4b01d0d130d2aa2cdd83df013d9eb1f',
+      payee: '0x6bde9de4171e493c18ae1ea045bc37726767820c',
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toContain('from "ozone".providers')
+    expect(q?.text).toContain('provider_address in ($1, $2)')
+    expect(q?.text).toContain('payee in ($3, $4)')
+    expect(q?.params).toEqual([
+      '0xff9fe691b4b01d0d130d2aa2cdd83df013d9eb1f',
+      '0xff9FE691b4B01D0d130D2Aa2CDd83df013d9Eb1F',
+      '0x6bde9de4171e493c18ae1ea045bc37726767820c',
+      '0x6BDe9De4171E493C18AE1EA045bc37726767820C',
+      6,
+    ])
+  })
+
+  it('uses equality when checksummed and lowercase addresses match', async () => {
+    const { db, queries } = fakeDb()
+    const zero = '0x0000000000000000000000000000000000000000'
+    await listProviders(db, network, { payee: zero, limit: 5 })
+    expect(queries[0]?.text).toContain('where payee = $1')
+    expect(queries[0]?.params).toEqual([zero, 6])
+  })
+
+  it('preserves null payee and lowercases checksummed addresses', async () => {
+    const { db } = fakeDb(() => [
+      {
+        ...rows.provider,
+        provider_address: '0x658e67B13F814fa48af1cd0b5695B158E596822E',
+        payee: null,
+      },
+    ])
+    const provider = await getProvider(db, network, '2')
+    expect(provider.address).toBe('0x658e67b13f814fa48af1cd0b5695b158e596822e')
+    expect(provider.payee).toBeNull()
   })
 })
 

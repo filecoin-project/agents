@@ -1,13 +1,16 @@
+import { getAddress } from 'viem'
 import { type Db, table } from '../db.ts'
 import { notFound } from '../errors.ts'
 import type { Network } from '../networks.ts'
 import { decodeCursor, type Page, toPage } from '../pagination.ts'
 import type { Provider } from '../schemas/resources.ts'
-import { raw, sql, where } from '../sql.ts'
-import { reqAddr } from './map.ts'
+import { raw, type Sql, sql, where } from '../sql.ts'
+import { addr, reqAddr } from './map.ts'
 
 /** Filters for {@link listProviders}. */
 export interface ListProvidersParams {
+  address?: string
+  payee?: string
   approved?: boolean
   active?: boolean
   endorsed?: boolean
@@ -19,6 +22,7 @@ export interface ListProvidersParams {
 interface ProviderRow {
   provider_id: string
   provider_address: string | null
+  payee: string | null
   name: string | null
   service_url: string | null
   provider_active: boolean
@@ -29,15 +33,28 @@ interface ProviderRow {
   updated_at_block: string
 }
 
-const COLUMNS = raw(`provider_id, provider_address, name, service_url,
+const COLUMNS = raw(`provider_id, provider_address, payee, name, service_url,
   provider_active, pdp_product_active, approved, endorsed,
   created_at_block, updated_at_block`)
+
+/**
+ * Match a provider address column stored as either lowercase or EIP-55
+ * checksummed text while keeping btree index usage.
+ *
+ * @see https://eips.ethereum.org/EIPS/eip-55
+ */
+function matchAddress(column: string, value: string): Sql {
+  const checksummed = getAddress(value)
+  if (checksummed === value) return sql`${raw(column)} = ${value}`
+  return sql`${raw(column)} in (${value}, ${checksummed})`
+}
 
 /** Map a `providers` row to the API shape. */
 function mapProvider(row: ProviderRow): Provider {
   return {
     providerId: row.provider_id,
     address: reqAddr(row.provider_address),
+    payee: addr(row.payee),
     name: row.name,
     serviceUrl: row.service_url,
     active: row.provider_active,
@@ -58,6 +75,9 @@ export async function listProviders(
   const [id] = params.cursor ? decodeCursor(params.cursor, ['int8']) : []
   const rows = await db.query<ProviderRow>(
     sql`select ${COLUMNS} from ${table(network, 'providers')} ${where([
+      params.address !== undefined &&
+        matchAddress('provider_address', params.address),
+      params.payee !== undefined && matchAddress('payee', params.payee),
       params.approved !== undefined && sql`approved = ${params.approved}`,
       params.active !== undefined && sql`provider_active = ${params.active}`,
       params.endorsed !== undefined && sql`endorsed = ${params.endorsed}`,
