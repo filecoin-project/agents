@@ -161,7 +161,11 @@ export function providerColumns(network: Network): Column<Provider>[] {
       ),
     }),
     c.accessor('address', {
-      header: 'Address',
+      header: 'Worker',
+      cell: (info) => <Address network={network} value={info.getValue()} />,
+    }),
+    c.accessor('payee', {
+      header: 'Payee',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
     c.accessor('serviceUrl', {

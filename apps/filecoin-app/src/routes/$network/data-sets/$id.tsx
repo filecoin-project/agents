@@ -43,6 +43,20 @@ export const Route = createFileRoute('/$network/data-sets/$id')({
   component: DataSetPage,
 })
 
+/**
+ * Prefer a live on-chain rail id once loaded, falling back to the indexed id.
+ *
+ * @param onChainId - Rail id from Warm Storage; `0n` means absent.
+ * @param indexedId - Rail id from filecoin-api.
+ */
+function resolveRailId(
+  onChainId: bigint | undefined,
+  indexedId: string | null
+) {
+  if (onChainId === undefined) return indexedId
+  return onChainId > 0n ? onChainId.toString() : null
+}
+
 /** Data set detail: fields, payment rails, metadata and pieces. */
 function DataSetPage() {
   const { network, id } = Route.useParams()
@@ -56,6 +70,11 @@ function DataSetPage() {
   const pieces = useInfiniteQuery(dataSetPiecesInfinite(network, id, removed))
   const columns = useMemo(() => pieceColumns(network), [network])
   const chainData = onChain.data
+  const pdpRailId = resolveRailId(chainData?.pdpRailId, dataSet.pdpRailId)
+  const cdnRails = [
+    resolveRailId(chainData?.cdnRailId, dataSet.cdnRailId),
+    resolveRailId(chainData?.cacheMissRailId, dataSet.cacheMissRailId),
+  ].filter((railId): railId is string => Boolean(railId))
 
   return (
     <div className="flex flex-col gap-6">
@@ -95,8 +114,8 @@ function DataSetPage() {
           },
           {
             label: 'PDP rail',
-            value: chainData?.pdpRailId ? (
-              <RailLink id={chainData.pdpRailId.toString()} network={network} />
+            value: pdpRailId ? (
+              <RailLink id={pdpRailId} network={network} />
             ) : (
               '—'
             ),
@@ -104,16 +123,11 @@ function DataSetPage() {
           {
             label: 'CDN rails',
             value:
-              chainData?.cdnRailId && chainData.cdnRailId > 0n ? (
+              cdnRails.length > 0 ? (
                 <span className="flex gap-2">
-                  <RailLink
-                    id={chainData.cdnRailId.toString()}
-                    network={network}
-                  />
-                  <RailLink
-                    id={chainData.cacheMissRailId.toString()}
-                    network={network}
-                  />
+                  {cdnRails.map((railId) => (
+                    <RailLink id={railId} key={railId} network={network} />
+                  ))}
                 </span>
               ) : (
                 '—'

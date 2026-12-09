@@ -177,7 +177,16 @@
           },
           "address": {
             "type": "string",
-            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
+            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+            "description": "Worker address (serviceProvider) that controls the registration"
+          },
+          "payee": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+            "description": "Address that receives the provider's Warm Storage payments"
           },
           "name": {
             "type": [
@@ -235,6 +244,7 @@
         "required": [
           "providerId",
           "address",
+          "payee",
           "name",
           "serviceUrl",
           "active",
@@ -340,7 +350,7 @@
           },
           "pdpRailId": {
             "type": "string",
-            "description": "Filecoin Pay storage rail",
+            "description": "Current Filecoin Pay storage rail",
             "example": "1"
           },
           "cacheMissRailId": {
@@ -348,7 +358,7 @@
               "string",
               "null"
             ],
-            "description": "CDN cache-miss rail; null without CDN",
+            "description": "Current CDN cache-miss rail; null without CDN",
             "example": "1"
           },
           "cdnRailId": {
@@ -705,7 +715,7 @@
               "string",
               "null"
             ],
-            "description": "Warm Storage data set the rail pays for; null for other operators",
+            "description": "Warm Storage data set the rail currently pays for; null for other operators or rails replaced by payee retargeting",
             "example": "1"
           },
           "createdAtBlock": {
@@ -1174,6 +1184,28 @@
             "required": false,
             "description": "Opaque cursor from a previous response `nextCursor`",
             "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+              "description": "Worker address (serviceProvider)"
+            },
+            "required": false,
+            "description": "Worker address (serviceProvider)",
+            "name": "address",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+              "description": "Payment recipient address"
+            },
+            "required": false,
+            "description": "Payment recipient address",
+            "name": "payee",
             "in": "query"
           },
           {
