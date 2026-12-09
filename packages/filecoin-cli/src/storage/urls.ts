@@ -14,7 +14,7 @@ export type RetrievalUrls = {
   piece: string
   /**
    * Content a browser renders: `/get/<rootCid>?browser=true` redirects a
-   * folder to inbrowser.link, and `/get/<pieceCid>?browser=true` redirects a
+   * folder to filecoin.page, and `/get/<pieceCid>?browser=true` redirects a
    * file to a provider's `/public/<pieceCid>`. Absent for an encrypted
    * upload, which a browser would show only as ciphertext.
    */
@@ -49,7 +49,7 @@ export function getUrl(
 /**
  * Build filecoin-api retrieval URLs for a piece and, for folders, its IPFS root.
  * The folder's browser URL names the root CID, so filecoin-api redirects it to
- * inbrowser.link without waiting for its indexer. `providerId` names the
+ * filecoin.page without waiting for its indexer. `providerId` names the
  * provider holding the piece, which filecoin-api redirects to until its indexer
  * has a copy, so a `/public` link works as soon as the provider has parked
  * the piece. `put` adds it only to the links it reports before the commit
