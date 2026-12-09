@@ -120,19 +120,19 @@ export function WebMcpReadTools() {
   useWebMcpTool({
     name: 'list_data_sets',
     description:
-      "List a wallet's Warm Storage data sets, with their provider, CDN setting and metadata. Use list_pieces to see what a data set holds. Read-only.",
+      'List the Warm Storage data sets that a payer wallet pays for, with the providerId, withCdn, and metadata of each. Use list_pieces to see what a data set holds. Read-only.',
     inputSchema: toInputSchema(listDataSetsInput),
     annotations: { readOnlyHint: true },
     execute: (input) =>
       runTool(listDataSetsInput, input, async (data) => {
         const network = data.network ?? pageNetwork
-        const owner = walletFor(data.owner)
+        const payer = walletFor(data.payer)
         const page = unwrap(
           await api.GET('/v1/{network}/data-sets', {
             params: {
               path: { network },
               query: {
-                payer: owner,
+                payer,
                 deleted: data.includeDeleted ? undefined : 'false',
                 limit: data.limit ?? DEFAULT_LIMIT,
                 cursor: data.cursor,
@@ -142,7 +142,7 @@ export function WebMcpReadTools() {
         )
         return {
           network,
-          owner,
+          payer,
           dataSets: page.data.map((dataSet) =>
             dataSetResult(dataSet, network, links())
           ),
@@ -154,7 +154,7 @@ export function WebMcpReadTools() {
   useWebMcpTool({
     name: 'list_pieces',
     description:
-      'List the pieces in a data set, with their PieceCID, size, metadata, and a retrievalUrl that downloads each one. Read-only.',
+      'List the pieces in a data set, with each pieceCid, rootCid, size in bytes, metadata, and a retrievalUrl that downloads the piece. Read-only.',
     inputSchema: toInputSchema(listPiecesInput),
     annotations: { readOnlyHint: true },
     execute: (input) =>
@@ -186,7 +186,7 @@ export function WebMcpReadTools() {
   useWebMcpTool({
     name: 'lookup_piece',
     description:
-      'Find which data sets hold a PieceCID, with each owner and provider, and a retrievalUrl that downloads the piece. Takes a PieceCID v2 (bafkzcib…), not a legacy v1 PieceCID or an IPFS root CID. Read-only.',
+      'Find which data sets hold a pieceCid, with the payer and providerId of each, and a retrievalUrl that downloads the piece. Takes a PieceCID v2 (bafkzcib…), not a legacy v1 PieceCID or an IPFS root CID. Read-only.',
     inputSchema: toInputSchema(lookupPieceInput),
     annotations: { readOnlyHint: true },
     execute: (input) =>
@@ -197,7 +197,7 @@ export function WebMcpReadTools() {
             params: {
               path: { network },
               query: {
-                pieceCid: data.cid,
+                pieceCid: data.pieceCid,
                 limit: data.limit ?? DEFAULT_LIMIT,
                 cursor: data.cursor,
               },
@@ -206,7 +206,7 @@ export function WebMcpReadTools() {
         )
         return {
           network,
-          cid: data.cid,
+          pieceCid: data.pieceCid,
           found: page.data.length > 0,
           pieces: page.data.map((piece) =>
             pieceResult(piece, network, links())
@@ -219,19 +219,19 @@ export function WebMcpReadTools() {
   useWebMcpTool({
     name: 'list_session_keys',
     description:
-      "List the session keys a wallet has authorized, with each permission's expiry and the name (origin) recorded on chain. Revoking a key needs a wallet transaction on the dashboard's session keys page. Read-only.",
+      "List the session keys that a rootAddress wallet has authorized, with the sessionAddress and expiresAt of each. Each permission has a name, such as createDataSet, an expiresAt, and the origin recorded on chain. Revoking a key needs a wallet transaction on the dashboard's session keys page. Read-only.",
     inputSchema: toInputSchema(listSessionKeysInput),
     annotations: { readOnlyHint: true },
     execute: (input) =>
       runTool(listSessionKeysInput, input, async (data) => {
         const network = data.network ?? pageNetwork
-        const owner = walletFor(data.owner)
+        const rootAddress = walletFor(data.rootAddress)
         const page = unwrap(
           await api.GET('/v1/{network}/session-keys', {
             params: {
               path: { network },
               query: {
-                rootAddress: owner,
+                rootAddress,
                 active: data.includeExpired ? undefined : 'true',
                 limit: data.limit ?? DEFAULT_LIMIT,
                 cursor: data.cursor,
@@ -241,7 +241,7 @@ export function WebMcpReadTools() {
         )
         return {
           network,
-          owner,
+          rootAddress,
           sessionKeys: page.data.map(sessionKeyResult),
           nextCursor: page.nextCursor,
         }

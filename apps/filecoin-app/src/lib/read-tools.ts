@@ -59,10 +59,6 @@ const cursor = z
   .optional()
   .describe('`nextCursor` from the previous page, to read the next one.')
 
-const owner = address(
-  'Wallet that owns the data. Default: the connected wallet. Ask the user to connect one when there is none.'
-)
-
 /** Input of `get_account_summary`. */
 export const accountSummaryInput = z.strictObject({
   network,
@@ -74,7 +70,9 @@ export const accountSummaryInput = z.strictObject({
 /** Input of `list_data_sets`. */
 export const listDataSetsInput = z.strictObject({
   network,
-  owner,
+  payer: address(
+    'Wallet that pays for the data sets. Default: the connected wallet. Ask the user to connect one when there is none.'
+  ),
   includeDeleted: z
     .boolean()
     .optional()
@@ -109,7 +107,7 @@ export const listPiecesInput = z.strictObject({
 /** Input of `lookup_piece`. */
 export const lookupPieceInput = z.strictObject({
   network,
-  cid: z
+  pieceCid: z
     .string()
     .trim()
     .transform((value, ctx) => {
@@ -131,7 +129,7 @@ export const lookupPieceInput = z.strictObject({
 /** Input of `list_session_keys`. */
 export const listSessionKeysInput = z.strictObject({
   network,
-  owner: address(
+  rootAddress: address(
     'Wallet that authorized the keys. Default: the connected wallet.'
   ),
   includeExpired: z
@@ -151,7 +149,7 @@ export interface ResultLinks {
 }
 
 /**
- * Tool result for a filecoin-api data set. `owner` is the data set's payer.
+ * Tool result for a filecoin-api data set.
  *
  * @param dataSet - filecoin-api data set.
  * @param network - Network it is on.
@@ -164,7 +162,7 @@ export function dataSetResult(
 ) {
   return {
     dataSetId: dataSet.dataSetId,
-    owner: dataSet.payer,
+    payer: dataSet.payer,
     providerId: dataSet.providerId,
     withCdn: dataSet.withCdn ?? false,
     deleted: dataSet.deleted ?? false,
@@ -176,7 +174,6 @@ export function dataSetResult(
 
 /**
  * Tool result for a filecoin-api piece, with links to view and retrieve it.
- * `owner` is the payer of the piece's data set.
  *
  * @param piece - filecoin-api piece, optionally with its data set's payer and provider.
  * @param network - Network it is on.
@@ -188,36 +185,39 @@ export function pieceResult(
   network: Network,
   links: ResultLinks
 ) {
-  const cid = piece.pieceCid
+  const { pieceCid } = piece
   return {
     dataSetId: piece.dataSetId,
     pieceId: piece.pieceId,
-    cid,
+    pieceCid,
     rootCid: piece.rootCid,
-    rawSize: piece.size === null ? null : String(piece.size),
+    size: piece.size,
     removed: piece.removed ?? false,
     metadata: piece.metadata ?? {},
-    ...(piece.payer === undefined ? {} : { owner: piece.payer }),
+    ...(piece.payer === undefined ? {} : { payer: piece.payer }),
     ...(piece.providerId === undefined ? {} : { providerId: piece.providerId }),
     addedAtBlock: piece.addedAtBlock,
-    url: cid ? `${links.app}/${network}/pieces/${cid}` : null,
-    retrievalUrl: cid ? retrievalUrl(links.api, network, cid) : null,
+    url: pieceCid ? `${links.app}/${network}/pieces/${pieceCid}` : null,
+    retrievalUrl: pieceCid ? retrievalUrl(links.api, network, pieceCid) : null,
   }
 }
 
 /**
- * Tool result for a filecoin-api session key.
+ * Tool result for a filecoin-api session key. Each permission has its EIP-712
+ * typehash as `permission`, and its id, such as `createDataSet`, as `name`,
+ * which is `null` for a typehash filecoin-api does not know.
  *
  * @param key - filecoin-api session key.
  */
 export function sessionKeyResult(key: SessionKey) {
   return {
-    signer: key.sessionAddress,
-    owner: key.rootAddress,
+    rootAddress: key.rootAddress,
+    sessionAddress: key.sessionAddress,
     active: key.active,
     expiresAt: key.expiresAt,
     permissions: key.permissions.map((permission) => ({
-      name: permission.name ?? permission.permission,
+      permission: permission.permission,
+      name: permission.name,
       active: permission.active,
       expiresAt: permission.expiresAt,
       origin: permission.origin,

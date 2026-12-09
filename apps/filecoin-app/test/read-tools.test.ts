@@ -11,7 +11,7 @@ import {
 } from '../src/lib/read-tools.ts'
 import { parseToolInput, toInputSchema } from '../src/lib/webmcp.ts'
 
-const OWNER = '0xB959b6fF9ED21CfD15EEC2BEC15d1C5b87df7F42'
+const WALLET = '0xB959b6fF9ED21CfD15EEC2BEC15d1C5b87df7F42'
 const CID = 'bafkzcibd6qdqm52lehedaebnfgf2xkzjdkodqr72cer7yhajmmvo3sfsbgcaikrz'
 const LINKS = {
   app: 'https://filecoin-app.example',
@@ -21,8 +21,8 @@ const LINKS = {
 describe('parseToolInput', () => {
   it('parses a valid input and lowercases addresses', () => {
     assert.deepEqual(
-      parseToolInput(listDataSetsInput, { owner: OWNER, limit: 5 }),
-      { ok: true, data: { owner: OWNER.toLowerCase(), limit: 5 } }
+      parseToolInput(listDataSetsInput, { payer: WALLET, limit: 5 }),
+      { ok: true, data: { payer: WALLET.toLowerCase(), limit: 5 } }
     )
   })
 
@@ -47,23 +47,23 @@ describe('parseToolInput', () => {
 
   it('reports each problem with its field', () => {
     const result = parseToolInput(listDataSetsInput, {
-      owner: '0x1234',
+      payer: '0x1234',
       limit: 500,
-      address: OWNER,
+      address: WALLET,
     })
     assert.ok(!result.ok)
     assert.deepEqual(result.errors, [
-      'owner: must be a 0x-prefixed 20-byte hex address',
+      'payer: must be a 0x-prefixed 20-byte hex address',
       'limit: Too big: expected number to be <=100',
       'Unrecognized key: "address"',
     ])
   })
 
   it('accepts only a PieceCID v2', () => {
-    assert.deepEqual(parseToolInput(lookupPieceInput, { cid: ` ${CID} ` }), {
-      ok: true,
-      data: { cid: CID },
-    })
+    assert.deepEqual(
+      parseToolInput(lookupPieceInput, { pieceCid: ` ${CID} ` }),
+      { ok: true, data: { pieceCid: CID } }
+    )
     const rejected = [
       // Legacy v1 PieceCID.
       'baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq',
@@ -71,10 +71,10 @@ describe('parseToolInput', () => {
       'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
       'not a cid',
     ]
-    for (const cid of rejected) {
-      assert.deepEqual(parseToolInput(lookupPieceInput, { cid }), {
+    for (const pieceCid of rejected) {
+      assert.deepEqual(parseToolInput(lookupPieceInput, { pieceCid }), {
         ok: false,
-        errors: ['cid: must be a PieceCID v2, starting with bafkzcib'],
+        errors: ['pieceCid: must be a PieceCID v2, starting with bafkzcib'],
       })
     }
   })
@@ -111,7 +111,7 @@ describe('results', () => {
       {
         dataSetId: '7',
         providerId: '2',
-        payer: OWNER.toLowerCase(),
+        payer: WALLET.toLowerCase(),
         source: null,
         metadata: null,
         withCdn: null,
@@ -131,6 +131,7 @@ describe('results', () => {
       result.url,
       'https://filecoin-app.example/calibration/data-sets/7'
     )
+    assert.equal(result.payer, WALLET.toLowerCase())
     assert.equal(result.deleted, false)
     assert.deepEqual(result.metadata, {})
   })
@@ -160,13 +161,14 @@ describe('results', () => {
       result.retrievalUrl,
       `https://filecoin-api.example/get/${CID}?network=mainnet&browser=true`
     )
-    assert.equal(result.rawSize, '1024')
-    assert.ok(!('owner' in result))
+    assert.equal(result.pieceCid, CID)
+    assert.equal(result.size, 1024)
+    assert.ok(!('payer' in result))
   })
 
-  it('maps session key addresses and expiries', () => {
+  it('passes session key addresses, expiries and permissions through', () => {
     const result = sessionKeyResult({
-      rootAddress: OWNER.toLowerCase(),
+      rootAddress: WALLET.toLowerCase(),
       sessionAddress: '0x6551d89b91cb6d777bb638864877ff976f47f1d1',
       active: true,
       expiresAt: '2026-11-05T14:46:08.000Z',
@@ -190,12 +192,16 @@ describe('results', () => {
         },
       ],
     })
-    assert.equal(result.owner, OWNER.toLowerCase())
-    assert.equal(result.signer, '0x6551d89b91cb6d777bb638864877ff976f47f1d1')
+    assert.equal(result.rootAddress, WALLET.toLowerCase())
+    assert.equal(
+      result.sessionAddress,
+      '0x6551d89b91cb6d777bb638864877ff976f47f1d1'
+    )
     assert.equal(result.expiresAt, '2026-11-05T14:46:08.000Z')
     assert.equal(result.permissions[0].name, 'createDataSet')
     assert.deepEqual(result.permissions[1], {
-      name: '0x5415',
+      permission: '0x5415',
+      name: null,
       active: false,
       expiresAt: null,
       origin: null,
@@ -220,7 +226,7 @@ describe('results', () => {
         },
       },
       'calibration',
-      OWNER.toLowerCase(),
+      WALLET.toLowerCase(),
       LINKS
     )
     assert.equal(result.funds, '2.5')
@@ -247,7 +253,7 @@ describe('results', () => {
         costs: { ready: true, needsFwssMaxApproval: false, depositNeeded: 0n },
       },
       'mainnet',
-      OWNER.toLowerCase(),
+      WALLET.toLowerCase(),
       LINKS
     )
     assert.equal(result.runway, '1 day')
