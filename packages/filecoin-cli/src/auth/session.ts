@@ -24,15 +24,26 @@ export function savedScopes(session: StoredSession): ScopeId[] {
   return scopes.length > 0 ? scopes : DEFAULT_SCOPES
 }
 
-/** The Filecoin Pay console setup link of a saved session. */
-export function authorizeUrl(app: App, session: StoredSession): string {
+/**
+ * The Filecoin Pay console setup link of a saved session.
+ *
+ * For an already-approved key (`rootAddress` set), omits saved `name` and
+ * `days` unless explicitly passed in `overrides`, because `/console/setup`
+ * prefers link parameters over the key's existing name and remaining expiry.
+ */
+export function authorizeUrl(
+  app: App,
+  session: StoredSession,
+  overrides?: { name?: string | undefined; days?: number | undefined }
+): string {
+  const existing = session.rootAddress !== undefined
   return buildAuthorizeUrl({
     consoleUrl: app.consoleUrl,
     address: session.address as Address,
     scopes: savedScopes(session),
     network: app.network,
-    name: session.name,
-    days: session.days,
+    name: existing ? overrides?.name : (overrides?.name ?? session.name),
+    days: existing ? overrides?.days : (overrides?.days ?? session.days),
     grant: session.grantRequest,
     tags: app.linkTags,
   })
