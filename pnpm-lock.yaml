@@ -472,8 +472,8 @@ importers:
         specifier: 'catalog:'
         version: 26.6.11
       ipfs-unixfs:
-        specifier: ^13.1.2
-        version: 13.1.2
+        specifier: ^14.0.0
+        version: 14.0.0
       ipfs-unixfs-importer:
         specifier: ^17.1.1
         version: 17.1.1(supports-color@10.2.2)
@@ -3080,6 +3080,9 @@ packages:
 
   ipfs-unixfs@13.1.2:
     resolution: {integrity: sha512-N8LDphmWAEQbRXu35l4iOXrFbBGmYl0o1PKw9kxsp1dcOHG+CCLdF68gt6jREObFsC48VXm4fbgNXIfoNUIcuA==}
+
+  ipfs-unixfs@14.0.0:
+    resolution: {integrity: sha512-92GTMAo+P5cKEZpShALexhCmXfR8KqGy2X5/2o2BKioIes0cvQqBnsTX7kAml7cDm/RiXg8I4hN9oH5CXNAhGA==}
 
   is-docker@2.2.1:
     resolution: {integrity: sha512-F+i2BKsFrH66iaUFc0woD8sLy8getkwTwtOBjvs56Cx4CgJDeKQeqfz8wAYiSb8JOprWhHH5p77PbmYCvvUuXQ==}
@@ -7093,6 +7096,12 @@ snapshots:
       - supports-color
 
   ipfs-unixfs@13.1.2:
+    dependencies:
+      protons-runtime: 8.0.2
+      uint8arraylist: 3.0.2
+      uint8arrays: 6.1.1
+
+  ipfs-unixfs@14.0.0:
     dependencies:
       protons-runtime: 8.0.2
       uint8arraylist: 3.0.2
