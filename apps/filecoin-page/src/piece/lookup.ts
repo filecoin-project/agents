@@ -163,7 +163,7 @@ export async function* pieceSources(
     // The API keeps its choice for ten minutes and cannot learn that a download failed,
     // so the other copies it has indexed come next.
     const listed = (await json(
-      `${api}/v1/${network}/pieces?cid=${piece}&limit=50`
+      `${api}/v1/${network}/pieces?pieceCid=${piece}&limit=50`
     )) as { data?: { providerId?: unknown; removed?: unknown }[] } | undefined
     const ids = new Set<string>()
     for (const copy of listed?.data ?? []) {

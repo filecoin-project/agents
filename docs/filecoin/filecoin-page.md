@@ -113,7 +113,7 @@ A legacy PieceCID v1 (`baga6ea4seaq…`) gets an error that asks for the v2. A v
 `pieceSources` in `src/piece/lookup.ts` yields providers in this order, and the loader stops at the first one whose bytes match:
 
 1. `GET {api}/get/{pieceCid}?network={network}` on `api.filecoin.io`, which redirects to a provider that holds the piece. A provider number from the link goes along as `&provider={id}`, and the API falls back to that provider when its index has no copy.
-2. `GET {api}/v1/{network}/pieces?cid={pieceCid}`, which lists provider ids, and `GET {api}/v1/{network}/providers/{id}` for each one's URL. Removed pieces and inactive providers are skipped.
+2. `GET {api}/v1/{network}/pieces?pieceCid={pieceCid}`, which lists provider ids, and `GET {api}/v1/{network}/providers/{id}` for each one's URL. Removed pieces and inactive providers are skipped.
 3. The routers, asked for `transport-filecoin-piece-http` providers of the PieceCID.
 4. The `?provider=` hint from the link.
 
@@ -226,7 +226,7 @@ Four rules protect the person who opens a share:
 An owner can open their own upload without a share link. The prompt for the link on a root CID's origin has an **Open with your wallet** button, which goes to `https://filecoin.page/unlock/{cid}`. That page, in `src/app/unlock.tsx` and `src/app/owner.ts`, runs these steps:
 
 1. It fetches the root with a `Gateway` of its own, in the page, and checks every block against its CID. The root must be the envelope alone: the file itself, or a folder that holds only `encrypted.fee`. A folder's listing must end untruncated, because a listing cut at its budget can show one entry and leave out the rest.
-2. It reads the envelope's header and shows the owner that `foc/own` names. It also starts to look up the owner's data sets on mainnet and calibration through the Filecoin API's `/v1/{network}/data-sets?owner=`, for the commitment (`foc/kc`) they record for the envelope's group key id.
+2. It reads the envelope's header and shows the owner that `foc/own` names. It also starts to look up the owner's data sets on mainnet and calibration through the Filecoin API's `/v1/{network}/data-sets?payer=`, for the commitment (`foc/kc`) they record for the envelope's group key id.
 3. It lists the browser's wallets with [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963), or `window.ethereum` when none answers within 400 ms. It keeps listening, so a wallet that loads late still joins the list. The visitor picks one, and the page asks it for its accounts with viem. An account other than the owner gets an error before anything is signed.
 4. `ownerKeyResolver` asks the wallet to sign `GroupKey`. With the commitment it asks once, and Keysmith checks the derived key against the commitment. Without one it asks twice, and Keysmith compares the two signatures to check that the wallet signs deterministically. `openArchive` then decrypts the upload's metadata with the piece key.
 5. `createShare` writes an open share link for `https://{cid}.filecoin.page/_fp/share`, and the page replaces itself with it. From there the share path above takes over.

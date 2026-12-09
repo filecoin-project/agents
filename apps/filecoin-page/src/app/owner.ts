@@ -304,7 +304,7 @@ export async function findCommitment(
     let cursor: string | null = null
     for (let page = 0; page < MAX_PAGES; page++) {
       const url = new URL(`/v1/${network}/data-sets`, api)
-      url.searchParams.set('owner', owner.toLowerCase())
+      url.searchParams.set('payer', owner.toLowerCase())
       url.searchParams.set('limit', '200')
       if (cursor != null) url.searchParams.set('cursor', cursor)
       const response = await get(url, { signal })

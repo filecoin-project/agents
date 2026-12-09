@@ -196,10 +196,10 @@ export function fakePieceWeb(
         return await handle(new URL(target), init)
       }
       if (url.pathname.endsWith('/pieces')) {
-        const cid = url.searchParams.get('cid') ?? ''
+        const pieceCid = url.searchParams.get('pieceCid') ?? ''
         return json({
-          data: (index[cid] ?? []).map((origin) => ({
-            cid,
+          data: (index[pieceCid] ?? []).map((origin) => ({
+            pieceCid,
             removed: false,
             providerId: String(ids.indexOf(origin) + 1),
           })),
