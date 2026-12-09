@@ -18,7 +18,7 @@ function apiDataSet(overrides: Partial<DataSet> = {}): DataSet {
   return {
     dataSetId: '39723',
     providerId: '9',
-    owner: ROOT,
+    payer: ROOT,
     source: 'filecoin-cli',
     metadata: { source: 'filecoin-cli', withIPFSIndexing: '' },
     withCdn: false,
@@ -91,7 +91,7 @@ test("datasets ls asks filecoin-api for the payer's live data sets", async () =>
   const json = await run(['datasets', 'ls', '--limit', '2'])
   assert.deepEqual(
     Object.fromEntries(seen[0]?.searchParams ?? []),
-    { owner: ROOT, limit: '2', deleted: 'false' },
+    { payer: ROOT, limit: '2', deleted: 'false' },
     'query'
   )
   assert.deepEqual(json, {
@@ -143,10 +143,10 @@ test('datasets ls passes --provider, --cursor, and --all through', async () => {
     '--all',
   ])
   assert.deepEqual(Object.fromEntries(seen[0]?.searchParams ?? []), {
-    owner: ROOT,
+    payer: ROOT,
     limit: '20',
     cursor: 'abc',
-    provider_id: '9',
+    providerId: '9',
   })
   assert.deepEqual(json, { data: { network: 'calibration', dataSets: [] } })
 })
@@ -161,8 +161,8 @@ test('datasets inspect links pieces to managed resources', async () => {
   mockDataSet(
     apiDataSet(),
     [
-      apiPiece('39723', '0', { cid: 'bafkzcibpiece0' }),
-      apiPiece('39723', '1', { cid: 'bafkzcibpiece1' }),
+      apiPiece('39723', '0', { pieceCid: 'bafkzcibpiece0' }),
+      apiPiece('39723', '1', { pieceCid: 'bafkzcibpiece1' }),
     ],
     seen
   )
@@ -229,7 +229,7 @@ test('datasets inspect of an unknown or foreign data set is not_found', async ()
     },
   ])
 
-  mockDataSet(apiDataSet({ owner: OTHER }), [])
+  mockDataSet(apiDataSet({ payer: OTHER }), [])
   const foreign = await run(['datasets', 'inspect', '39723'])
   assert.equal((foreign.error as { code: string }).code, 'not_found')
 })

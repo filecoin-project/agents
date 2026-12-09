@@ -19,10 +19,10 @@ export default defineHandler(ls, async (ctx) => {
       params: {
         path: { network: app.network },
         query: {
-          owner: payer,
+          payer,
           limit: ctx.input.limit,
           ...(ctx.input.cursor ? { cursor: ctx.input.cursor } : {}),
-          ...(ctx.input.provider ? { provider_id: ctx.input.provider } : {}),
+          ...(ctx.input.provider ? { providerId: ctx.input.provider } : {}),
           ...(ctx.input.all ? {} : { deleted: 'false' as const }),
         },
       },

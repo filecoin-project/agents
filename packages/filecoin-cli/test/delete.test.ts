@@ -91,7 +91,7 @@ function mockApi(data: PieceWithDataSet[]): string[] {
       return HttpResponse.json({
         data: {
           dataSetId: params.id,
-          owner: ROOT,
+          payer: ROOT,
           providerId: '9',
           source: 'filecoin-pin',
         } as DataSet,
@@ -179,10 +179,10 @@ test('delete <pieceCid> --dry-run lists every copy and what the chain shows', as
   const pieceCid = pieceCidOf('shared')
   const resource = saveFile('res_shared', pieceCid, '200', '0')
   const seen = mockApi([
-    apiPiece('200', '0', { cid: pieceCid }),
-    apiPiece('201', '4', { cid: pieceCid }),
-    apiPiece('202', '1', { cid: pieceCid }),
-    apiPiece('203', '2', { cid: pieceCid, removed: true }),
+    apiPiece('200', '0', { pieceCid: pieceCid }),
+    apiPiece('201', '4', { pieceCid: pieceCid }),
+    apiPiece('202', '1', { pieceCid: pieceCid }),
+    apiPiece('203', '2', { pieceCid: pieceCid, removed: true }),
   ])
   mockChain()
   chain.set('202/1', 'scheduled')
@@ -191,7 +191,7 @@ test('delete <pieceCid> --dry-run lists every copy and what the chain shows', as
   assert.deepEqual(seen.sort(), [
     '/v1/calibration/data-sets/201',
     '/v1/calibration/data-sets/202',
-    `/v1/calibration/pieces?owner=${ROOT}&limit=200&cid=${pieceCid}`,
+    `/v1/calibration/pieces?payer=${ROOT}&limit=200&pieceCid=${pieceCid}`,
     '/v1/calibration/providers/9',
   ])
   assert.deepEqual(json, {
@@ -292,7 +292,7 @@ test('delete of a piece newer than the index uses the local copy', async () => {
 
   const json = await run(['delete', pieceCid, '--dry-run'])
   assert.deepEqual(seen, [
-    `/v1/calibration/pieces?owner=${ROOT}&limit=200&cid=${pieceCid}`,
+    `/v1/calibration/pieces?payer=${ROOT}&limit=200&pieceCid=${pieceCid}`,
   ])
   assert.deepEqual(
     (json.data as { removals: { resourceRef?: string }[] }).removals.map(
@@ -304,7 +304,7 @@ test('delete of a piece newer than the index uses the local copy', async () => {
 
 test('delete of a target with nothing left to remove fails before signing', async () => {
   const pieceCid = pieceCidOf('gone')
-  mockApi([apiPiece('230', '0', { cid: pieceCid, removed: true })])
+  mockApi([apiPiece('230', '0', { pieceCid: pieceCid, removed: true })])
   const removed = await run(['delete', pieceCid, '--yes'])
   assert.equal(code(removed), 'invalid_input')
   assert.match(
@@ -312,7 +312,7 @@ test('delete of a target with nothing left to remove fails before signing', asyn
     /already removed/
   )
 
-  mockApi([apiPiece('231', '0', { cid: pieceCid })])
+  mockApi([apiPiece('231', '0', { pieceCid: pieceCid })])
   mockChain()
   chain.set('231/0', 'scheduled')
   const scheduled = await run(['delete', pieceCid, '--dry-run'])
@@ -339,8 +339,8 @@ test('delete <rootCid> of several PieceCIDs asks for one', async () => {
   const [a, b] = [pieceCidOf('root-a'), pieceCidOf('root-b')]
   const metadata = { ipfsRootCID: root }
   mockApi([
-    apiPiece('240', '0', { cid: a, metadata }),
-    apiPiece('241', '0', { cid: b, metadata }),
+    apiPiece('240', '0', { pieceCid: a, metadata }),
+    apiPiece('241', '0', { pieceCid: b, metadata }),
   ])
   const json = await run(['delete', root, '--yes'])
   assert.equal(code(json), 'invalid_input')
@@ -390,7 +390,7 @@ test('delete <pieceCid> reads every page of pieces', async () => {
       seen.push(`${url.pathname}${url.search}`)
       const first = url.searchParams.get('cursor') !== 'page-2'
       return HttpResponse.json({
-        data: [apiPiece(first ? '260' : '261', '0', { cid: pieceCid })],
+        data: [apiPiece(first ? '260' : '261', '0', { pieceCid: pieceCid })],
         nextCursor: first ? 'page-2' : null,
       })
     })
@@ -401,8 +401,8 @@ test('delete <pieceCid> reads every page of pieces', async () => {
   assert.deepEqual(
     seen.filter((path) => path.includes('/pieces')),
     [
-      `/v1/calibration/pieces?owner=${ROOT}&limit=200&cid=${pieceCid}`,
-      `/v1/calibration/pieces?owner=${ROOT}&limit=200&cid=${pieceCid}&cursor=page-2`,
+      `/v1/calibration/pieces?payer=${ROOT}&limit=200&pieceCid=${pieceCid}`,
+      `/v1/calibration/pieces?payer=${ROOT}&limit=200&pieceCid=${pieceCid}&cursor=page-2`,
     ]
   )
   assert.deepEqual(
@@ -417,8 +417,8 @@ test('delete --provider looks up only that provider', async () => {
   const pieceCid = pieceCidOf('two-providers')
   // No handler answers /providers/13, so a lookup of it fails the test.
   const seen = mockApi([
-    apiPiece('270', '0', { cid: pieceCid }),
-    apiPiece('271', '0', { cid: pieceCid, providerId: '13' }),
+    apiPiece('270', '0', { pieceCid: pieceCid }),
+    apiPiece('271', '0', { pieceCid: pieceCid, providerId: '13' }),
   ])
   mockChain()
 

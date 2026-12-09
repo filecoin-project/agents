@@ -46,7 +46,7 @@ test("ls asks filecoin-api for the payer's live pieces and links local refs", as
           apiPiece('39723', '0', {
             metadata: { name: 'site', ipfsRootCID: 'bafyroot' },
           }),
-          apiPiece('39700', '3', { cid: null, rawSize: null }),
+          apiPiece('39700', '3', { pieceCid: null, size: null }),
         ],
         nextCursor: 'next-page',
       })
@@ -55,7 +55,7 @@ test("ls asks filecoin-api for the payer's live pieces and links local refs", as
   const json = await run(['ls', '--limit', '4'])
   assert.deepEqual(
     Object.fromEntries(seen[0]?.searchParams ?? []),
-    { owner: ROOT, limit: '4', removed: 'false' },
+    { payer: ROOT, limit: '4', removed: 'false' },
     'query'
   )
   const browser = (cid: string) =>
@@ -128,10 +128,10 @@ test('ls passes --provider, --cursor, and --all through', async () => {
   )
   const json = await run(['ls', '--provider', '9', '--cursor', 'abc', '--all'])
   assert.deepEqual(Object.fromEntries(seen[0]?.searchParams ?? []), {
-    owner: ROOT,
+    payer: ROOT,
     limit: '20',
     cursor: 'abc',
-    provider_id: '9',
+    providerId: '9',
   })
   assert.deepEqual(json, { data: { network: 'calibration', pieces: [] } })
 })

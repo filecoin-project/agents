@@ -73,11 +73,11 @@ test('inspect <ref> shows the resource and every indexed piece with its PieceCID
   const resource = saveFolder('res_site', pieceCid, rootCid, '100', '0')
   const metadata = { name: 'site', ipfsRootCID: rootCid }
   const seen = mockPieces([
-    apiPiece('101', '4', { cid: pieceCid, metadata }),
-    apiPiece('100', '0', { cid: pieceCid, metadata, removed: true }),
+    apiPiece('101', '4', { pieceCid: pieceCid, metadata }),
+    apiPiece('100', '0', { pieceCid: pieceCid, metadata, removed: true }),
   ])
   const json = await run(['inspect', 'res_site'])
-  assert.deepEqual(seen, [{ owner: ROOT, limit: '200', cid: pieceCid }])
+  assert.deepEqual(seen, [{ payer: ROOT, limit: '200', pieceCid }])
   const piece = (dataSetId: string, pieceId: string, removed: boolean) => ({
     dataSetId,
     pieceId,
@@ -128,22 +128,23 @@ test('inspect <dataSetId>/<pieceId> reads the piece and its data set', async () 
   const piece: ApiPiece = {
     dataSetId: '120',
     pieceId: '3',
-    cid: pieceCid,
-    rawSize: '2048',
+    pieceCid,
+    rootCid,
+    size: 2048,
     metadata: { name: 'site', ipfsRootCID: rootCid },
     removed: false,
     addedAtBlock: '3000002',
     removedAtBlock: null,
     updatedAtBlock: '3000002',
   }
-  let owner = ROOT
+  let payer = ROOT
   server.use(
     http.get(`${API}/v1/calibration/data-sets/120/pieces/3`, () =>
       HttpResponse.json({ data: piece })
     ),
     http.get(`${API}/v1/calibration/data-sets/120`, () =>
       HttpResponse.json({
-        data: { dataSetId: '120', owner, providerId: '9' } as DataSet,
+        data: { dataSetId: '120', payer, providerId: '9' } as DataSet,
       })
     )
   )
@@ -161,7 +162,7 @@ test('inspect <dataSetId>/<pieceId> reads the piece and its data set', async () 
     browser: getUrl(rootCid, true),
   })
 
-  owner = OTHER
+  payer = OTHER
   const foreign = await run(['inspect', '120/3'])
   assert.equal((foreign.error as { code: string }).code, 'not_found')
   assert.deepEqual(foreign.next, [
@@ -176,10 +177,13 @@ test('inspect <dataSetId>/<pieceId> reads the piece and its data set', async () 
 test('inspect <pieceCid> of a piece stored elsewhere has no resource', async () => {
   const pieceCid = pieceCidOf('elsewhere')
   const seen = mockPieces([
-    apiPiece('130', '1', { cid: pieceCid, metadata: { name: 'notes.txt' } }),
+    apiPiece('130', '1', {
+      pieceCid: pieceCid,
+      metadata: { name: 'notes.txt' },
+    }),
   ])
   const json = await run(['inspect', pieceCid])
-  assert.deepEqual(seen, [{ owner: ROOT, limit: '200', cid: pieceCid }])
+  assert.deepEqual(seen, [{ payer: ROOT, limit: '200', pieceCid }])
   const data = json.data as Record<string, unknown>
   assert.equal(data.resource, undefined)
   assert.equal((data.pieces as unknown[]).length, 1)
@@ -194,12 +198,12 @@ test('inspect <rootCid> searches the ipfsRootCID metadata in CIDv1', async () =>
   const [a, b] = [pieceCidOf('root-a'), pieceCidOf('root-b')]
   const metadata = { ipfsRootCID: root.toString() }
   const seen = mockPieces([
-    apiPiece('140', '0', { cid: a, metadata }),
-    apiPiece('141', '0', { cid: a, metadata }),
+    apiPiece('140', '0', { pieceCid: a, metadata }),
+    apiPiece('141', '0', { pieceCid: a, metadata }),
   ])
   const json = await run(['inspect', root.toV1().toString()])
   assert.deepEqual(seen, [
-    { owner: ROOT, limit: '200', ipfs_cid: root.toString() },
+    { payer: ROOT, limit: '200', rootCid: root.toString() },
   ])
   assert.deepEqual((json.data as { urls: unknown }).urls, {
     piece: getUrl(a),
@@ -207,8 +211,8 @@ test('inspect <rootCid> searches the ipfsRootCID metadata in CIDv1', async () =>
   })
 
   mockPieces([
-    apiPiece('140', '0', { cid: a, metadata }),
-    apiPiece('142', '0', { cid: b, metadata }),
+    apiPiece('140', '0', { pieceCid: a, metadata }),
+    apiPiece('142', '0', { pieceCid: b, metadata }),
   ])
   const ambiguous = await run(['inspect', root.toString()])
   assert.equal((ambiguous.error as { code: string }).code, 'invalid_input')
@@ -239,7 +243,7 @@ test('inspect rejects a target that names nothing', async () => {
 
 test('inspect --check probes the piece URL of any target', async () => {
   const pieceCid = pieceCidOf('check')
-  mockPieces([apiPiece('150', '0', { cid: pieceCid })])
+  mockPieces([apiPiece('150', '0', { pieceCid: pieceCid })])
   const probed: string[] = []
   server.use(
     http.head(`${API}/get/:cid`, ({ request }) => {

@@ -95,14 +95,14 @@ export default defineHandler(inspect, async (ctx) => {
   let found: PieceWithDataSet[]
   if (target.kind === 'ref') {
     resource = findResource(app, target.ref)
-    found = await piecesByCid(app, scope, { cid: resource.pieceCid })
+    found = await piecesByCid(app, scope, { pieceCid: resource.pieceCid })
   } else if (target.kind === 'piece') {
     const piece = await pieceById(app, scope, target.dataSetId, target.pieceId)
     found = piece ? [piece] : []
   } else if (target.kind === 'pieceCid') {
-    found = await piecesByCid(app, scope, { cid: target.pieceCid })
+    found = await piecesByCid(app, scope, { pieceCid: target.pieceCid })
   } else {
-    found = await piecesByCid(app, scope, { ipfs_cid: target.rootCid })
+    found = await piecesByCid(app, scope, { rootCid: target.rootCid })
   }
   if (!resource && found.length === 0) {
     throw notIndexed(app, scope, ctx.input.target, target)

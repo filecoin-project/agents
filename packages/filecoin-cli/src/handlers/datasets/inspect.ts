@@ -40,7 +40,7 @@ export default defineHandler(inspect, async (ctx) => {
   ])
   if (
     !dataSet ||
-    dataSet.data.owner?.toLowerCase() !== scope.payer.toLowerCase()
+    dataSet.data.payer?.toLowerCase() !== scope.payer.toLowerCase()
   ) {
     throw notFound(
       `filecoin-api has no data set ${ctx.input.id} paid for by ${scope.payer}. A data set created in the last few minutes may not be indexed yet.`,

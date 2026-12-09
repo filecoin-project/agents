@@ -115,14 +115,15 @@ export function apiPiece(
   return {
     dataSetId,
     pieceId,
-    cid: `bafkzcibpiece${dataSetId}x${pieceId}`,
-    rawSize: '2048',
+    pieceCid: `bafkzcibpiece${dataSetId}x${pieceId}`,
+    rootCid: null,
+    size: 2048,
     metadata: null,
     removed: false,
     addedAtBlock: '3000002',
     removedAtBlock: null,
     updatedAtBlock: '3000002',
-    owner: ROOT,
+    payer: ROOT,
     providerId: '9',
     ...overrides,
   }
