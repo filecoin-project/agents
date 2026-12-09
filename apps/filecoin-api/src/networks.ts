@@ -47,8 +47,8 @@ export const NETWORK_NAMES = Object.keys(NETWORKS) as [
 /**
  * Worker bindings. Every network's Hyperdrive binding is optional so a
  * network can be served before its database is configured. The vars are
- * plain strings, because `wrangler types` reads only the production values,
- * and Previews and local dev set others.
+ * plain strings, because `cf workers types` infers literal values from the
+ * config, and tests override them.
  */
 export type Bindings = Omit<
   Env,

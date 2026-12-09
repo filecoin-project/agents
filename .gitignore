@@ -13,7 +13,7 @@ packages/filecoin-cli/skills/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
-.wrangler/
+.cloudflare/
 
 # Logs and editor files
 logs/

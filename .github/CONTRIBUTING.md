@@ -20,7 +20,7 @@ Each app's README covers its own development commands and the `.env` file it rea
 
 - Add a short JSDoc description for every new type, class, function, or method, with links to relevant references.
 - Keep [docs/filecoin/README.md](../docs/filecoin/README.md) and [docs/filecoin/architecture.md](../docs/filecoin/architecture.md) current in the same change as the code, including the open questions a change answers and the follow-ups it completes.
-- Before changing `apps/filecoin-api` or `apps/filecoin-app` server code, `wrangler.jsonc`, or Cloudflare resources, read the Cloudflare [Workers best practices](https://developers.cloudflare.com/workers/best-practices/workers-best-practices/) and [Wrangler](https://developers.cloudflare.com/workers/wrangler/) docs. Agents load them as the `workers-best-practices` and `wrangler` skills.
+- Before changing `apps/filecoin-api`, `apps/filecoin-app`, or `apps/filecoin-page` server code, `cloudflare.config.ts`, or Cloudflare resources, read the Cloudflare [Workers best practices](https://developers.cloudflare.com/workers/best-practices/workers-best-practices/) and [Cloudflare CLI](https://developers.cloudflare.com/cf/) docs. Agents load `workers-best-practices` as a skill.
 - Edit the published agent skills only in `plugins/filecoin/skills/`. The CLI build, filecoin-app's build, and `npx skills add` all read that directory.
 
 Before you push, run the checks CI runs:

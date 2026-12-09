@@ -72,7 +72,7 @@ After the `Sunset` date, v1 routes can return `410` with the error code `gone`. 
 
 ### MCP hosts
 
-The hostnames in the `MCP_HOSTS` variable of `wrangler.jsonc`, separated by commas, serve only the MCP server and its server card. In production, they are `mcp.filecoin.io` and `mcp.filecoin.cloud`. Adding a hostname needs no code change. [`src/mcp-host.ts`](src/mcp-host.ts) wraps the Hono app and rewrites each request to an MCP host before the app sees it. The MCP hosts therefore share the `/mcp` handler, its rate limit, CORS, request ids, and tracing:
+The hostnames in the `MCP_HOSTS` variable of `cloudflare.config.ts`, separated by commas, serve only the MCP server and its server card. In production, they are `mcp.filecoin.io` and `mcp.filecoin.cloud`. Adding a hostname needs no code change. [`src/mcp-host.ts`](src/mcp-host.ts) wraps the Hono app and rewrites each request to an MCP host before the app sees it. The MCP hosts therefore share the `/mcp` handler, its rate limit, CORS, request ids, and tracing:
 
 | Request on an MCP host                                                                                 | Result                                                                                     |
 | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
@@ -115,7 +115,7 @@ The server serves two protocol eras over stateless Streamable HTTP. [`src/mcp/ht
 
 ## Development
 
-Copy `.env.example` to `.env` (gitignored) and fill in a connection string for every Hyperdrive binding in `wrangler.jsonc`. Wrangler reads these from `.env` or the shell, not from `.dev.vars`. The `dev` script sets `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false` so the connection strings are not also exposed to the Worker as secrets:
+Copy `.env.example` to `.env` (gitignored) and fill in a connection string for every Hyperdrive binding in `cloudflare.config.ts`. `cf dev` reads these from `.env` or the shell, not from `.dev.vars`:
 
 ```bash
 cp .env.example .env
@@ -127,32 +127,32 @@ Then start the dev server:
 pnpm --filter filecoin-api dev
 ```
 
-The `dev` script passes `--var MCP_PUBLIC_URL:`, so the server card advertises the dev server's own `/mcp` instead of production. Wrangler sets the request host to the first route in `wrangler.jsonc`, so the card's URL, like the OpenAPI document's server URL, shows `http://api.filecoin.cloud` instead of `localhost`.
+In development mode (`mode === 'development'`), `cloudflare.config.ts` sets `MCP_PUBLIC_URL` to an empty string, so the server card advertises the dev server's own `/mcp` instead of production. `vite.config.ts` pins the dev server to port `8787`.
 
 Scripts:
 
 - `pnpm test`: vitest in workerd via `@cloudflare/vitest-plugin`, with a fake database. It fails when `openapi.json` differs from the document the Worker serves.
 - `pnpm gen:openapi`: rewrites `openapi.json` from the routes. Run it after changing a route or schema, then `pnpm --filter @filecoin-project/api-client gen` to update the [client](../../packages/filecoin-api-client/README.md) types.
-- `pnpm typecheck`: checks that the generated worker types are current and runs `tsc`
-- `pnpm cf-typegen`: regenerates `worker-configuration.d.ts` after changing `wrangler.jsonc`
+- `pnpm typecheck`: regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `tsc`
+- `pnpm cf-typegen`: regenerates `.cloudflare/types/index.d.ts` from `cloudflare.config.ts`
 
 ## Deploy
 
 [`.github/workflows/filecoin-api.yml`](../../.github/workflows/filecoin-api.yml) deploys automatically:
 
-| Trigger                        | Result                                                                                                                                                                                                                                                                                 |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Push to `main`                 | Runs typecheck, tests and lint, then `wrangler deploy` to https://api.filecoin.io and https://mcp.filecoin.io, and to https://api.filecoin.cloud and https://mcp.filecoin.cloud. Probes `/health` on https://api.filecoin.io, and sends an MCP `initialize` to https://mcp.filecoin.io |
-| Pull request opened or updated | `wrangler preview --name pr-<number>` creates a [Worker Preview](https://developers.cloudflare.com/workers/previews/) on `workers.dev`, probes `/health` and comments its URL on the PR                                                                                                |
-| Pull request closed            | `wrangler preview delete` removes the preview                                                                                                                                                                                                                                          |
+| Trigger                        | Result                                                                                                                                                                                                                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Push to `main`                 | Runs build (`cf build`), typecheck, tests and lint, then `cf deploy --prebuilt` to https://api.filecoin.io and https://mcp.filecoin.io, and to https://api.filecoin.cloud and https://mcp.filecoin.cloud. Probes `/health` on https://api.filecoin.io, and sends an MCP `initialize` to https://mcp.filecoin.io |
+| Pull request opened or updated | `cf previews deploy --preview-name pr-<number>` creates a [Worker Preview](https://developers.cloudflare.com/workers/previews/) on `workers.dev`, probes `/health` and comments its URL on the PR                                                                                                               |
+| Pull request closed            | `cf previews delete pr-<number> --worker fil-api --force` removes the preview                                                                                                                                                                                                                                   |
 
 The production deploy uses the `fil-api-production` GitHub environment, so its deployment history, URL and any protection rules stay separate from filecoin-app's. The workflow only runs when `apps/filecoin-api`, the lockfile, `pnpm-workspace.yaml`, `turbo.json` or the workflow itself changes. Pull requests from forks get no preview, because they can't read the secrets.
 
-Previews don't inherit production bindings, so the `previews` block in `wrangler.jsonc` repeats both Hyperdrive bindings. Previews read the same read-only databases as production but use separate rate-limit namespaces.
+When `isPreview` is `true`, `cloudflare.config.ts` binds the same read-only Hyperdrive databases as production and uses separate rate-limit namespaces.
 
 ### Setup
 
-Both Workers deploy to the FilOz Cloudflare account, which `account_id` in `wrangler.jsonc` pins, so Wrangler never asks which account to use and CI needs no account secret.
+Both Workers deploy to the FilOz Cloudflare account, which `accountId` in `cloudflare.config.ts` pins, so `cf` never asks which account to use and CI needs no account secret.
 
 1. Create a Cloudflare API token from the **Edit Cloudflare Workers** template. Scope it to the FilOz account and the `filecoin.cloud` zone.
 2. Add it as a repository secret:
@@ -160,24 +160,25 @@ Both Workers deploy to the FilOz Cloudflare account, which `account_id` in `wran
    ```bash
    gh secret set CLOUDFLARE_API_TOKEN
    ```
-3. Create a Hyperdrive config for each network and put the ids in `wrangler.jsonc`, in both the top-level `hyperdrive` list and `previews.hyperdrive`:
+3. Create a Hyperdrive config for each network, put the ids in `HYPERDRIVE` in `cloudflare.config.ts`, and set its cache policy:
 
    ```bash
-   wrangler hyperdrive create fil-api-calibration --connection-string="postgresql://user:password@host:5432/indexers" --max-age 5 --swr 0 --origin-connection-limit 60
+   cf hyperdrive create --name fil-api-calibration --origin-scheme postgresql --origin-host <host> --origin-port 5432 --origin-database indexers --origin-user <user> --origin-password <password> --origin-connection-limit 60
+   cf hyperdrive edit <id> --caching-disabled=false --caching-max-age 5 --caching-stale-while-revalidate 0
    ```
 
-   Hyperdrive caches read queries for 60 seconds by default and never invalidates them, which would make the indexer status, and every read after a write, up to 75 seconds stale. Both configs cache for 5 seconds with no stale-while-revalidate. To change an existing config, run `wrangler hyperdrive update <id> --caching-disabled=false --max-age 5 --swr 0`.
+   Hyperdrive caches read queries for 60 seconds by default and never invalidates them, which would make the indexer status, and every read after a write, up to 75 seconds stale. Both configs cache for 5 seconds with no stale-while-revalidate.
 4. Connect `api.filecoin.io` and `mcp.filecoin.io`, whose DNS is on DNSimple, as Cloudflare for SaaS custom hostnames on the `filecoin.cloud` zone. These are one-time dashboard steps, described in [Deployments and domains](../../docs/filecoin/deployments.md#subdomains-of-filecoinio). The deploy token can create the Worker routes but not the custom hostnames.
 
-To deploy manually, run `pnpm --filter filecoin-api deploy`.
+To deploy manually, run `pnpm turbo run deploy --filter=filecoin-api` (or `pnpm --filter filecoin-api build && pnpm --filter filecoin-api deploy`).
 
 Each network needs its own Hyperdrive binding. Run `pnpm cf-typegen` after changing bindings. A network without a binding returns `503 network_unavailable`.
 
 ### Placement
 
-The Worker runs in Frankfurt, set by `placement.region: "gcp:europe-west3"` in `wrangler.jsonc`. The `cf-placement` response header shows where a request ran, such as `remote-FRA`.
+The Worker runs in Frankfurt, set by `placement.region: "gcp:europe-west3"` in `cloudflare.config.ts`. The `cf-placement` response header shows where a request ran, such as `remote-FRA`.
 
-Previews run without placement. Cloudflare documents that Previews inherit top-level placement, and `wrangler preview` sends it, but on 2026-10-07 the API stored the Preview deployment with `"placement": {}`, and responses carried no `cf-placement` header. Preview timings therefore do not show production's placement.
+Previews run without placement. Cloudflare documents that Previews inherit top-level placement, but on 2026-10-07 the API stored the Preview deployment with `"placement": {}`, and responses carried no `cf-placement` header. Preview timings therefore do not show production's placement.
 
 Both indexer databases run on Hetzner in Helsinki, and Hyperdrive keeps their connection pool in Frankfurt. Each query travels from the Worker to the pool and from there to Helsinki. The query itself takes about 0.05 ms on Postgres, so network distance makes up nearly all of the database time. A request's first query costs about two round trips to the pool, so a Worker far from Frankfurt pays that distance twice, even though every route runs one query.
 
@@ -206,10 +207,10 @@ If the databases move, measure again. A database a few milliseconds from Frankfu
 
 ## Observability and limits
 
-- **Workers Logs and traces** are enabled in `wrangler.jsonc`. Cloudflare writes one invocation log per request (method, URL, status, CPU and wall time). The app adds no per-request log line; it only logs unexpected errors.
+- **Workers Logs and traces** are enabled in `cloudflare.config.ts`. Cloudflare writes one invocation log per request (method, URL, status, CPU and wall time). The app adds no per-request log line; it only logs unexpected errors.
 - **Trace spans:** the root span gets `http.route`, `filecoin.network` and `filecoin.db.queries` attributes, and every database query runs in a `db.query` child span with its SQL text and returned row count. Workers tracing only records a `hyperdrive_connect` span for opening the connection, so these spans are the only place query time shows up. `/get/{cid}` adds [its own attributes](../../docs/filecoin/retrieval.md#request-and-responses). Unexpected errors are recorded on the root span.
 - **Request ids:** `X-Request-Id` is the Cloudflare Ray ID, the same value as `$metadata.rayId` on every log and span, so one id from a client finds the whole request. Client-sent `X-Request-Id` headers are ignored.
 - **Response headers:** `X-Request-Id`, `Server-Timing` with `db` and `total` metrics, and `RateLimit-Policy` on rate-limited routes.
 - **Unknown paths:** only `/v1/calibration/...`, `/v1/mainnet/...`, and their unversioned aliases reach the network middleware and API rate limiter. Other paths, such as crawler requests for `/sitemap.xml`, get a plain `404 not_found`. A valid route under an unsupported network, such as `/v1/filecoin/providers`, gets `404 unknown_network`.
-- **Rate limits:** [Workers Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per client IP, at 120 requests/min for the REST API, `/health`, and the server card, and 60 requests/min for MCP. Every rate-limited response, including `429`, sends the limit in a `RateLimit-Policy` header in the [IETF RateLimit header fields](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/) format: `"api";q=120;w=60` for the REST API and `/health`, and `"mcp";q=60;w=60` for MCP. Workers Rate Limiting does not report remaining requests, so there is no `RateLimit` header. Over the limit, requests get a `429` with `Retry-After`. The policy values in [`src/middleware/rate-limit.ts`](src/middleware/rate-limit.ts) must match the `simple` limits in `wrangler.jsonc`.
+- **Rate limits:** [Workers Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per client IP, at 120 requests/min for the REST API, `/health`, and the server card, and 60 requests/min for MCP. Every rate-limited response, including `429`, sends the limit in a `RateLimit-Policy` header in the [IETF RateLimit header fields](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/) format: `"api";q=120;w=60` for the REST API and `/health`, and `"mcp";q=60;w=60` for MCP. Workers Rate Limiting does not report remaining requests, so there is no `RateLimit` header. Over the limit, requests get a `429` with `Retry-After`. The policy values in [`src/middleware/rate-limit.ts`](src/middleware/rate-limit.ts) must match the `simple` limits in `cloudflare.config.ts`.
 - **Caching:** data responses carry no `max-age`, so browsers and proxies never serve a stored copy and every request reaches the Worker; `/health` sends `no-store`. Indexed data changes every 30-second epoch, and a cached response would show a write as missing after the indexer had it. Data reads are only cached by Hyperdrive's 5-second query cache (see the setup steps). Responses that do not depend on fresh indexer data keep a `max-age`: `/openapi.json` (`300`) only changes on deploy, the server card (`3600`, with an `ETag`) only changes with a release or `MCP_PUBLIC_URL`, and `/get/{cid}` redirects set [their own](../../docs/filecoin/retrieval.md#request-and-responses). MCP `search_docs` results are cached for an hour, because the docs do not depend on the chain.

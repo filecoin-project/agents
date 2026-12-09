@@ -17,10 +17,10 @@ on:
 permissions:
   contents: read
 
-# Cloudflare credentials are set only on the step that calls wrangler, so
+# Cloudflare credentials are set only on the step that calls cf, so
 # dependency install scripts never see them.
 env:
-  WRANGLER_SEND_METRICS: "false"
+  CF_SEND_TELEMETRY: "false"
   PRODUCTION_URL: https://filecoin.page
 
 jobs:

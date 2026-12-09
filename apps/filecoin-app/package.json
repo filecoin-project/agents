@@ -5,14 +5,15 @@
   "type": "module",
   "description": "Filecoin explorer and wallet dashboard",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
+    "dev": "cf dev",
+    "build": "cf build",
     "preview": "vite preview",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "cf-typegen": "cf workers types",
+    "typecheck": "cf workers types && tsc -p tsconfig.json --noEmit",
     "test": "node --test 'test/**/*.test.ts'",
     "lint": "biome check .",
-    "deploy": "wrangler deploy",
-    "cf-preview": "wrangler preview",
+    "deploy": "cf deploy --prebuilt",
+    "cf-preview": "cf previews deploy",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
@@ -43,7 +44,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.72.1",
+    "@cloudflare/vite-plugin": "2.0.1",
     "@hugomrdias/vite-plugin-agent-skills": "0.1.0",
     "@tailwindcss/typography": "0.5.20",
     "@tailwindcss/vite": "4.3.5",
@@ -51,10 +52,10 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "cf": "1.0.0",
     "shadcn": "4.24.1",
     "tailwindcss": "4.3.5",
     "typescript": "catalog:",
-    "vite": "8.4.1",
-    "wrangler": "4.171.0"
+    "vite": "8.4.1"
   }
 }

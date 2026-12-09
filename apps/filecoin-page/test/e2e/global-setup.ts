@@ -476,9 +476,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
   return () => {
     process.kill(-(preview.pid as number))
     fixture.close()
-    // The build in `dist` asks the local router and gateway of these tests. It goes, so that
+    // The build in `.cloudflare/output` asks the local router and gateway of these tests. It goes, so that
     // nothing deploys it by mistake. A real build comes from `pnpm build`, or from Turborepo's cache.
-    rmSync(`${here}dist`, { recursive: true, force: true })
-    rmSync(`${here}.wrangler/deploy`, { recursive: true, force: true })
+    rmSync(`${here}.cloudflare/output`, { recursive: true, force: true })
   }
 }

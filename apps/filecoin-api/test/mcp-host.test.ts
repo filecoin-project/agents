@@ -41,7 +41,7 @@ interface Card {
 /**
  * Send a request through {@link withMcpHosts} with the test app.
  *
- * @param bindings - Bindings that override the ones in `wrangler.jsonc`.
+ * @param bindings - Bindings that override the ones in `cloudflare.config.ts`.
  */
 async function request(
   url: string,

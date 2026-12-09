@@ -39,7 +39,7 @@ pnpm --filter filecoin-app dev
 
 The dev server runs the app in workerd through the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/), as in production.
 
-The app advertises `https://api.filecoin.io`, but its API client calls `https://api.filecoin.cloud` by default, because the explorer's server renders run on the `filecoin.cloud` zone ([Same-zone fetches](../../docs/filecoin/deployments.md#same-zone-fetches)). Set `VITE_FILECOIN_API_URL` to point both elsewhere, for example a local `wrangler dev` of filecoin-api (see `.env.example`). `VITE_FILECOIN_MCP_URL` sets the MCP server URL that the site advertises, and defaults to `https://mcp.filecoin.io`, or to the API URL plus `/mcp` when only `VITE_FILECOIN_API_URL` is set. `VITE_SITE_URL` sets the site origin used in canonical and Open Graph URLs, and defaults to `https://poc.filecoin.cloud`.
+The app advertises `https://api.filecoin.io`, but its API client calls `https://api.filecoin.cloud` by default, because the explorer's server renders run on the `filecoin.cloud` zone ([Same-zone fetches](../../docs/filecoin/deployments.md#same-zone-fetches)). Set `VITE_FILECOIN_API_URL` to point both elsewhere, for example a local `cf dev` of filecoin-api (see `.env.example`). `VITE_FILECOIN_MCP_URL` sets the MCP server URL that the site advertises, and defaults to `https://mcp.filecoin.io`, or to the API URL plus `/mcp` when only `VITE_FILECOIN_API_URL` is set. `VITE_SITE_URL` sets the site origin used in canonical and Open Graph URLs, and defaults to `https://poc.filecoin.cloud`.
 
 Scripts:
 
@@ -153,12 +153,12 @@ The ChatGPT desktop app's built-in browser calls WebMCP tools "site tools", and 
 
 ## Deploy
 
-The app deploys as a Worker (`wrangler.jsonc`) at https://poc.filecoin.cloud. The Worker renders pages, and Cloudflare serves the client build from `dist/client` as static assets. `public/_headers` sets the cache headers for those assets. [`.github/workflows/filecoin-app.yml`](../../.github/workflows/filecoin-app.yml) mirrors filecoin-api's workflow:
+The app deploys as a Worker (`cloudflare.config.ts`) at https://poc.filecoin.cloud. The Worker renders pages, and Cloudflare serves the client build from `.cloudflare/output/v1/workers/default/assets` as static assets. `public/_headers` sets the cache headers for those assets. [`.github/workflows/filecoin-app.yml`](../../.github/workflows/filecoin-app.yml) mirrors filecoin-api's workflow:
 
-| Trigger                        | Result                                                                                                                                                                                                                      |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Push to `main`                 | Waits until `https://api.filecoin.cloud` answers a `/v1` request, so the app never deploys before the routes it calls. Then runs typecheck, tests, lint and build, then `wrangler deploy` and probes a server-rendered page |
-| Pull request opened or updated | Builds, creates a `wrangler preview --name pr-<number>`, probes it and comments the URL on the PR                                                                                                                           |
-| Pull request closed            | `wrangler preview delete`                                                                                                                                                                                                   |
+| Trigger                        | Result                                                                                                                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Push to `main`                 | Waits until `https://api.filecoin.cloud` answers a `/v1` request, so the app never deploys before the routes it calls. Then runs typecheck, tests, lint and `cf build`, then `cf deploy --prebuilt` and probes a server-rendered page |
+| Pull request opened or updated | Runs `cf previews deploy --preview-name pr-<number>`, probes the preview, and comments the URL on the PR                                                                                                                              |
+| Pull request closed            | `cf previews delete pr-<number> --worker fil-app --force`                                                                                                                                                                             |
 
-The production deploy uses its own `fil-app-production` GitHub environment. The workflow uses the same `CLOUDFLARE_API_TOKEN` repository secret as filecoin-api, and `wrangler.jsonc` pins the same FilOz account ([setup](../filecoin-api/README.md#setup)).
+The production deploy uses its own `fil-app-production` GitHub environment. The workflow uses the same `CLOUDFLARE_API_TOKEN` repository secret as filecoin-api, and `cloudflare.config.ts` pins the same FilOz account ([setup](../filecoin-api/README.md#setup)).

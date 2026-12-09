@@ -5,16 +5,17 @@
   "type": "module",
   "description": "filecoin.page: a verifying IPFS gateway and encrypted share viewer that runs in a service worker",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build && vite build -c vite.sw.config.ts",
+    "dev": "cf dev",
+    "build": "cf build && vite build -c vite.sw.config.ts",
     "preview": "vite preview",
-    "typecheck": "wrangler types --check && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "cf-typegen": "cf workers types",
+    "typecheck": "cf workers types && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run --project unit",
     "test:browser": "vitest run --project browser",
     "test:e2e": "vitest run --project e2e",
     "lint": "biome check .",
-    "deploy": "wrangler deploy",
-    "cf-preview": "wrangler preview",
+    "deploy": "cf deploy --prebuilt",
+    "cf-preview": "cf previews deploy",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
@@ -41,7 +42,7 @@
     "viem": "2.58.10"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.72.1",
+    "@cloudflare/vite-plugin": "2.0.1",
     "@ipld/car": "6.2.1",
     "@tailwindcss/typography": "0.5.20",
     "@tailwindcss/vite": "4.3.5",
@@ -50,6 +51,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/browser-playwright": "5.1.2",
+    "cf": "1.0.0",
     "ipfs-unixfs-importer": "17.1.1",
     "playwright": "1.65.2",
     "shadcn": "4.24.1",
@@ -57,7 +59,6 @@
     "typescript": "catalog:",
     "vite": "8.4.1",
     "vitest": "5.1.2",
-    "vitest-browser-react": "2.3.0",
-    "wrangler": "4.171.0"
+    "vitest-browser-react": "2.3.0"
   }
 }

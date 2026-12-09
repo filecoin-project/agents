@@ -75,11 +75,11 @@ All tests run on [Vitest](https://vitest.dev/), as three projects in `vitest.con
 
 `test:browser` uses [Vitest Browser Mode](https://vitest.dev/guide/browser/). It runs the unit tests again in Chromium, where the retrieval code runs for real, and the tests in `test/browser`, which render one component each.
 
-`test:e2e` writes its own build into `dist` and removes it when it ends, so a build made for the tests is never deployed. It builds the app against a local router, gateway, and DNS resolver, serves it with `vite preview`, and drives Chromium with Playwright through a stored website, a file tree, every viewer, DNSLink names, and open and restricted share links. Set `E2E_SHOTS` to a directory to save screenshots of each view: as it is, in the dark scheme, and at a phone's width.
+`test:e2e` writes its own build into `.cloudflare/output` and removes it when it ends, so a build made for the tests is never deployed. It builds the app against a local router, gateway, and DNS resolver, serves it with `vite preview`, and drives Chromium with Playwright through a stored website, a file tree, every viewer, DNSLink names, and open and restricted share links. Set `E2E_SHOTS` to a directory to save screenshots of each view: as it is, in the dark scheme, and at a phone's width.
 
 ## Deploy
 
-`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker, and the zone has a proxied wildcard DNS record: `*` as `AAAA` to `100::`.
+`cloudflare.config.ts` routes `filecoin.page` and `*.filecoin.page/*` to the Worker, and the zone has a proxied wildcard DNS record: `*` as `AAAA` to `100::`.
 
 The [`filecoin-page` workflow](../../.github/workflows/filecoin-page.yml) deploys on every push to `main` that changes the app, the encryption package, or the lockfile, and then checks that `https://filecoin.page` answers. The zone is in a different Cloudflare account from the other apps, so the workflow reads its own secrets from the `fil-page-production` environment:
 
@@ -90,10 +90,10 @@ The [`filecoin-page` workflow](../../.github/workflows/filecoin-page.yml) deploy
 
 The workflow has no preview job, because a preview URL on `workers.dev` has no wildcard subdomains for content origins.
 
-To deploy by hand, log Wrangler in to that account and run:
+To deploy by hand, sign in with `cf auth login` and run:
 
 ```bash
 CLOUDFLARE_ACCOUNT_ID=<account id> pnpm turbo run deploy --filter=filecoin-page
 ```
 
-Turborepo builds the app, runs the type check, the unit tests, and the linter, and then runs the `deploy` script, which is `wrangler deploy`. The script on its own deploys whatever is in `dist`.
+Turborepo builds the app, runs the type check, the unit tests, and the linter, and then runs the `deploy` script, which is `cf deploy --prebuilt`. The script on its own deploys whatever is in `.cloudflare/output`.

@@ -13,7 +13,8 @@
   "include": [
     "worker",
     "test/worker.test.ts",
-    "worker-configuration.d.ts",
+    "cloudflare.config.ts",
+    ".cloudflare/types",
     "src/vite-env.d.ts"
   ]
 }
