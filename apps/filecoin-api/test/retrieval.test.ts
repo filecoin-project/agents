@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { httpsOrigin, IPNI_MAX_PROVIDERS } from '../src/ipni.ts'
 import { NETWORK_NAMES } from '../src/networks.ts'
 import {
-  INBROWSER_URL,
+  FILECOIN_PAGE_URL,
   PROVIDER_REDIRECT_CACHE_CONTROL,
   providersCacheKey,
 } from '../src/routes/retrieval.ts'
@@ -141,7 +141,7 @@ describe('GET /get/{cid}', () => {
     expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
   })
 
-  it('opens PieceCIDs with an IPFS root in inbrowser.link with browser=true', async () => {
+  it('opens PieceCIDs with an IPFS root in filecoin.page with browser=true', async () => {
     const cid = await uniquePieceCid()
     const { request, fake } = testApp(() => [
       { ...providerRow, ipfs_root_cid: ROOT_CID },
@@ -149,7 +149,7 @@ describe('GET /get/{cid}', () => {
     const res = await request(`/get/${cid}?browser=true&filename=a.txt`)
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe(
-      `${INBROWSER_URL}/ipfs/${ROOT_CID}?filename=a.txt`
+      `${FILECOIN_PAGE_URL}/ipfs/${ROOT_CID}?filename=a.txt`
     )
     expect(res.headers.get('x-cache')).toBe('miss')
     expect(fake.queries[0]?.text).toContain(
@@ -159,7 +159,7 @@ describe('GET /get/{cid}', () => {
     // The cached entry keeps the root, and plain requests still get bytes.
     const cached = await request(`/get/${cid}?browser=true`)
     expect(cached.headers.get('location')).toBe(
-      `${INBROWSER_URL}/ipfs/${ROOT_CID}`
+      `${FILECOIN_PAGE_URL}/ipfs/${ROOT_CID}`
     )
     expect(cached.headers.get('x-cache')).toBe('hit')
     const raw = await request(`/get/${cid}`)
@@ -208,14 +208,14 @@ describe('GET /get/{cid}', () => {
     expect(fake.queries[0]?.params).toEqual([v1])
   })
 
-  it('redirects IPFS CIDs to inbrowser.link with browser=true', async () => {
+  it('redirects IPFS CIDs to filecoin.page with browser=true', async () => {
     const { request, fake } = testApp()
     const res = await request(
       '/get/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG?browser=true&filename=a.txt'
     )
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe(
-      `${INBROWSER_URL}/ipfs/bafybeie5nqv6kd3qnfjupgvz34woh3oksc3iau6abmyajn7qvtf6d2ho34?filename=a.txt`
+      `${FILECOIN_PAGE_URL}/ipfs/bafybeie5nqv6kd3qnfjupgvz34woh3oksc3iau6abmyajn7qvtf6d2ho34?filename=a.txt`
     )
     expect(res.headers.get('x-cache')).toBe('none')
     expect(fake.queries).toHaveLength(0)

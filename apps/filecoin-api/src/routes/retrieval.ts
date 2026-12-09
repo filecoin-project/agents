@@ -39,14 +39,14 @@ export const PROVIDER_MAX_AGE_S = 24 * 60 * 60
 /**
  * Service Worker IPFS gateway that verifies content in the browser.
  *
- * @see https://inbrowser.link
+ * @see https://filecoin.page
  */
-export const INBROWSER_URL = 'https://inbrowser.link'
+export const FILECOIN_PAGE_URL = 'https://filecoin.page'
 
 /** Cache-Control for redirects to a provider, which can change. */
 export const PROVIDER_REDIRECT_CACHE_CONTROL = 'public, max-age=60'
 
-/** Cache-Control for redirects to inbrowser.link, which never change. */
+/** Cache-Control for redirects to filecoin.page, which never change. */
 const GATEWAY_REDIRECT_CACHE_CONTROL = 'public, max-age=86400'
 
 /** Query parameters consumed by the route rather than forwarded. */
@@ -76,9 +76,9 @@ const route = createRoute({
     'Redirects a PieceCID to `/public/{cid}` on a storage provider serving it,',
     'or to `/piece/{cid}` when found through IPNI. With `browser=true`, a',
     'PieceCID with `ipfsRootCID` metadata in an IPFS-indexed data set',
-    'redirects to inbrowser.link.',
+    'redirects to filecoin.page.',
     'Redirects any other CID to `/ipfs/{cid}` on a provider with a piece',
-    'whose `ipfsRootCID` metadata matches, or to inbrowser.link with',
+    'whose `ipfsRootCID` metadata matches, or to filecoin.page with',
     '`browser=true`.',
     'When the indexer has no copy, `provider` names the provider to redirect',
     'to instead. Without a usable hint, the route looks the CID up in IPNI',
@@ -94,7 +94,7 @@ const route = createRoute({
       network: NetworkSchema.default('mainnet'),
       browser: BooleanQuery.optional().openapi({
         description:
-          'Open IPFS content, or a piece with an IPFS root, in the browser through inbrowser.link',
+          'Open IPFS content, or a piece with an IPFS root, in the browser through filecoin.page',
       }),
       provider: UintInput.optional().openapi({
         description:
@@ -114,7 +114,7 @@ const route = createRoute({
         },
         'X-Source': {
           description:
-            'Where the provider came from: index, hint or ipni. Absent for a redirect to inbrowser.link without a lookup',
+            'Where the provider came from: index, hint or ipni. Absent for a redirect to filecoin.page without a lookup',
           schema: { type: 'string' },
         },
       },
@@ -344,7 +344,7 @@ export function retrievalRoutes(
       c.header('Cache-Control', GATEWAY_REDIRECT_CACHE_CONTROL)
       c.header('X-Cache', 'none')
       return c.redirect(
-        retrievalUrl(INBROWSER_URL, `ipfs/${cid.cid}`, query),
+        retrievalUrl(FILECOIN_PAGE_URL, `ipfs/${cid.cid}`, query),
         302
       )
     }
@@ -412,7 +412,10 @@ export function retrievalRoutes(
     c.header('X-Source', target.source)
     const root = browser ? ipfsRoot(target.ipfsRootCid) : undefined
     if (root) {
-      return c.redirect(retrievalUrl(INBROWSER_URL, `ipfs/${root}`, query), 302)
+      return c.redirect(
+        retrievalUrl(FILECOIN_PAGE_URL, `ipfs/${root}`, query),
+        302
+      )
     }
     return c.redirect(
       retrievalUrl(target.serviceUrl, retrievalPath(cid, target.source), query),
