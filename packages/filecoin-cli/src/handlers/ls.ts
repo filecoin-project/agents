@@ -22,10 +22,10 @@ export default defineHandler(ls, async (ctx) => {
       params: {
         path: { network: app.network },
         query: {
-          owner: scope.payer,
+          payer: scope.payer,
           limit: ctx.input.limit,
           ...(ctx.input.cursor ? { cursor: ctx.input.cursor } : {}),
-          ...(ctx.input.provider ? { provider_id: ctx.input.provider } : {}),
+          ...(ctx.input.provider ? { providerId: ctx.input.provider } : {}),
           ...(ctx.input.all ? {} : { removed: 'false' as const }),
         },
       },

@@ -50,7 +50,7 @@ async function fetchPiecesPage(
   api: ApiClient,
   network: Network,
   payer: string,
-  filter: { cid: string } | { ipfs_cid: string },
+  filter: { pieceCid: string } | { rootCid: string },
   cursor?: string
 ) {
   return unwrap(
@@ -58,7 +58,7 @@ async function fetchPiecesPage(
       params: {
         path: { network },
         query: {
-          owner: payer,
+          payer,
           limit: PIECE_LIMIT,
           ...filter,
           ...(cursor ? { cursor } : {}),
@@ -75,7 +75,7 @@ async function fetchPiecesPage(
 export async function piecesByCid(
   app: App,
   scope: AccountScope,
-  filter: { cid: string } | { ipfs_cid: string }
+  filter: { pieceCid: string } | { rootCid: string }
 ): Promise<PieceWithDataSet[]> {
   const page = await fetchPiecesPage(
     apiClientFor(app),
@@ -93,7 +93,7 @@ export async function piecesByCid(
 export async function allPiecesByCid(
   app: App,
   scope: AccountScope,
-  filter: { cid: string } | { ipfs_cid: string }
+  filter: { pieceCid: string } | { rootCid: string }
 ): Promise<PieceWithDataSet[]> {
   const api = apiClientFor(app)
   const pieces: PieceWithDataSet[] = []
@@ -113,7 +113,7 @@ export async function allPiecesByCid(
 }
 
 /**
- * One piece by data set and piece ID, with its data set's owner and provider.
+ * One piece by data set and piece ID, with its data set's payer and provider.
  * The single-piece route has neither, so the data set is read in parallel.
  * Returns `undefined` when filecoin-api has no such piece, or another wallet
  * pays for its data set.
@@ -142,9 +142,9 @@ export async function pieceById(
     ),
   ])
   if (!piece || !dataSet) return undefined
-  const owner = dataSet.data.owner
-  if (owner?.toLowerCase() !== scope.payer.toLowerCase()) return undefined
-  return { ...piece.data, owner, providerId: dataSet.data.providerId }
+  const payer = dataSet.data.payer
+  if (payer?.toLowerCase() !== scope.payer.toLowerCase()) return undefined
+  return { ...piece.data, payer, providerId: dataSet.data.providerId }
 }
 
 /**

@@ -134,13 +134,13 @@ async function targetCopies(
     local = ref ? [getResource(db, ref, scope) ?? []].flat() : []
     matches = (copy) => keyOf(copy) === keyOf(target)
   } else if (target.kind === 'pieceCid') {
-    found = await allPiecesByCid(app, scope, { cid: target.pieceCid })
+    found = await allPiecesByCid(app, scope, { pieceCid: target.pieceCid })
     local = findResourcesByCid(db, scope, target.pieceCid)
   } else {
-    found = await allPiecesByCid(app, scope, { ipfs_cid: target.rootCid })
+    found = await allPiecesByCid(app, scope, { rootCid: target.rootCid })
     local = findResourcesByCid(db, scope, target.rootCid)
     const pieceCids = new Set([
-      ...found.flatMap((piece) => piece.cid ?? []),
+      ...found.flatMap((piece) => piece.pieceCid ?? []),
       ...local.map((resource) => resource.pieceCid),
     ])
     if (pieceCids.size > 1) {

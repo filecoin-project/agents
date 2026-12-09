@@ -74,8 +74,8 @@ export function toDataSet(ds: DataSet) {
 export function toPiece(piece: Piece) {
   return {
     pieceId: piece.pieceId,
-    pieceCid: present(piece.cid),
-    rawSize: present(piece.rawSize),
+    pieceCid: present(piece.pieceCid),
+    rawSize: piece.size == null ? undefined : String(piece.size),
     metadata: piece.metadata ?? {},
     removed: piece.removed ?? false,
     addedAtBlock: present(piece.addedAtBlock),
