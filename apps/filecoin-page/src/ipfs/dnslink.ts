@@ -30,7 +30,7 @@ const CNAME = 5
 const MAX_HOPS = 4
 
 /** Milliseconds one resolver may take. */
-export const RESOLVER_TIMEOUT_MS = 5000
+const RESOLVER_TIMEOUT_MS = 5000
 
 /** Seconds a record is fresh, at least and at most, whatever its TTL says. */
 const MIN_TTL = 60

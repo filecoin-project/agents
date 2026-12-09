@@ -92,7 +92,7 @@ const TEXT_NAMES = new Set(
  *
  * @param name - The file name.
  */
-export function extension(name: string): string {
+function extension(name: string): string {
   const dot = name.lastIndexOf('.')
   return dot === -1 ? '' : name.slice(dot + 1).toLowerCase()
 }

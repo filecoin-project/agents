@@ -27,7 +27,7 @@ const PERSIST_FILE_BYTES = 8 * 1024 * 1024
 /** Bytes of a file read to guess its type when its name says nothing. */
 const SNIFF_BYTES = 512
 /** Entries one tree listing returns at most. */
-export const MAX_TREE_ENTRIES = 5000
+const MAX_TREE_ENTRIES = 5000
 /** The most path text one listing returns, in UTF-16 code units: the paths of 5,000 entries at about 800 each. */
 const MAX_TREE_PATH_LENGTH = 4 * 1024 * 1024
 /** Block requests in flight while a listing learns which children are directories. */
@@ -66,6 +66,8 @@ export interface OpenFile {
   end: number
   /** Whether a range picked the bytes. */
   partial: boolean
+  /** Whether the path named a directory, and this file is its `index.html`. */
+  directory?: boolean
   /** The verified bytes. Cancelling it stops the download. */
   body: ReadableStream<Uint8Array>
 }
@@ -261,14 +263,12 @@ export class Gateway {
             : range.suffix > 0
               ? ([-range.suffix, undefined] as const)
               : undefined
-      // `bytes=-0` asks for no byte and ends in a 416, so only the file's own block is needed
-      // to learn its size. An entity CAR without a range would bring every block of the file.
-      const scope: Plan['scope'] =
-        range != null && 'suffix' in range && range.suffix === 0
-          ? 'block'
-          : 'entity'
       let name = segments.at(-1) ?? ''
-      let node = await resolve(retrieval, root, segments, { scope, bytes })
+      let directory = false
+      let node = await resolve(retrieval, root, segments, {
+        scope: 'entity',
+        bytes,
+      })
       if (node.kind === 'directory') {
         if (options.index !== true) {
           const stat = await this.#describe(retrieval, node, name)
@@ -278,7 +278,7 @@ export class Gateway {
         const plan: Plan = {
           cid: node.cid,
           path: ['index.html'],
-          scope,
+          scope: 'entity',
           bytes,
         }
         // Until the directory is read, the file is a guess, and one provider's 404 ends the plan.
@@ -296,6 +296,7 @@ export class Gateway {
         // The verified directory lists the file, so the path is no longer a guess.
         retrieval.plan = plan
         name = 'index.html'
+        directory = true
         node = decodeNode(index, await retrieval.get(index))
         if (node.kind !== 'file')
           throw new RetrievalError(
@@ -344,43 +345,16 @@ export class Gateway {
         },
         { highWaterMark: 0 }
       )
-      return { stat, start, end, partial, body }
+      return {
+        stat,
+        start,
+        end,
+        partial,
+        ...(directory && { directory }),
+        body,
+      }
     } catch (error) {
       retrieval.close()
-      // A provider may refuse a range past the file's end with a 400, and then no bytes say how
-      // large the file is. The metadata alone answers that, and the range gets its 416.
-      // It is asked only when a provider did refuse the range, so providers that are down are not asked twice.
-      const { range } = options
-      if (
-        range != null &&
-        retrieval.rangeRefused &&
-        error instanceof RetrievalError &&
-        error.code === 'unavailable'
-      ) {
-        const { signal } = options
-        let stat = await this.stat(root, segments, signal).catch(
-          () => undefined
-        )
-        // A directory is served through its index.html, so that file's size decides.
-        if (
-          stat?.kind === 'directory' &&
-          stat.index === true &&
-          options.index === true
-        )
-          stat = await this.stat(
-            root,
-            [...segments, 'index.html'],
-            signal
-          ).catch(() => undefined)
-        if (stat?.kind === 'file' && resolveRange(range, stat.size) == null) {
-          const refused = new RetrievalError(
-            'bad-range',
-            'No byte of the file is in the range'
-          )
-          refused.size = stat.size
-          throw refused
-        }
-      }
       throw error
     }
   }

@@ -10,29 +10,24 @@
  */
 
 import { CID } from 'multiformats/cid'
-import { isDomain, resolveDnsLink } from '../ipfs/dnslink.ts'
+import { resolveDnsLink } from '../ipfs/dnslink.ts'
 import { findProviders } from '../ipfs/routing.ts'
 import {
   asksDownload,
   contentUrl,
-  dnslinkUrl,
   HELP_PATH,
-  originUrl,
   parseCid,
   parseSiteHost,
   pathSegments,
+  resolvePathAddress,
   type Site,
   UNLOCK_PATH,
 } from '../shared/address.ts'
 import { ALLOW_HTTP, DNS_RESOLVERS, ROUTERS } from '../shared/config.ts'
 import {
   BAD_CID_ADDRESS_MESSAGE,
-  BAD_PIECE_ADDRESS_MESSAGE,
   isLegacyPiece,
-  LARGE_PIECE_ADDRESS_MESSAGE,
-  LEGACY_PIECE_MESSAGE,
   parsePiece,
-  pieceLabel,
 } from '../shared/piece.ts'
 import {
   BROWSE_PREFIX,
@@ -364,37 +359,19 @@ async function openApex(): Promise<void> {
     }
   }
   // A service worker from before 2026-12-04 answers these paths with the shell, so the page redirects too.
-  const linked = /^\/(ipfs|ipns|piece)\/([^/]+)(\/.*)?$/.exec(location.pathname)
-  if (linked != null && (linked[1] !== 'ipns' || isDomain(linked[2] ?? ''))) {
-    const [, namespace, target = '', path = '/'] = linked
-    const rest = `${path}${location.search}${location.hash}`
-    const { host, protocol } = location
-    /** What is wrong with the address, which the error screen shows. */
-    let refused: [code: string, message: string] | undefined
-    try {
-      if (namespace === 'ipns')
-        location.replace(dnslinkUrl(target, host, protocol, rest))
-      else {
-        const cid = CID.parse(target)
-        const piece = parsePiece(cid)
-        if (isLegacyPiece(cid)) refused = ['legacy-piece', LEGACY_PIECE_MESSAGE]
-        else if (piece != null && pieceLabel(cid) == null)
-          refused = ['bad-piece-address', LARGE_PIECE_ADDRESS_MESSAGE]
-        else if (piece == null && namespace === 'piece')
-          refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
-        // A PieceCID goes to the piece's own origin, under either path.
-        else location.replace(originUrl(cid, host, protocol, rest))
-      }
-      if (refused == null) return
-    } catch {
-      // A path that names nothing valid gets the error screen. A bad name under `/ipns/` never gets here.
-      if (namespace === 'piece')
-        refused = ['bad-piece-address', BAD_PIECE_ADDRESS_MESSAGE]
-      else if (namespace === 'ipfs')
-        refused = ['bad-cid-address', BAD_CID_ADDRESS_MESSAGE]
-    }
-    if (refused != null) throw new AppError(...refused)
+  const resolved = resolvePathAddress(
+    location.pathname,
+    location.search,
+    location.host,
+    location.protocol,
+    location.hash
+  )
+  if (resolved?.kind === 'redirect') {
+    location.replace(resolved.url)
+    return
   }
+  if (resolved?.kind === 'error' && resolved.screen)
+    throw new AppError(resolved.code, resolved.message)
   void ensureServiceWorker().catch(() => undefined)
   const unlock = new RegExp(`^${UNLOCK_PATH}/([^/]+)/?$`).exec(
     location.pathname

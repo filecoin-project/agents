@@ -591,7 +591,7 @@ describe('gateway', async () => {
     expect(kept.buffer.byteLength).toBe(100)
   })
 
-  it('keeps the fallback last when the provider list is refreshed', async () => {
+  it('keeps fallbacks separate from listed origins across refresh and seeding', async () => {
     const fallback = 'https://fallback.test'
     const web = fakeWeb([dag])
     const network = new Network({
@@ -601,18 +601,19 @@ describe('gateway', async () => {
     })
     const before = network.providers(dag.root)
     await before.at(5)
-    expect([...before.fallbacks]).toStrictEqual([fallback])
+    expect(before.origins).not.toContain(fallback)
+    expect(network.fallbacks).toStrictEqual([fallback])
     const now = Date.now
     Date.now = () => now() + 11 * 60 * 1000
     try {
       const after = network.providers(dag.root)
       expect(after).not.toBe(before)
       await after.at(5)
-      expect([...after.fallbacks]).toStrictEqual([fallback])
-      expect(after.origins.at(-1)).toBe(fallback)
-      // A provider found late still goes ahead of the fallback.
+      expect(after.origins).not.toContain(fallback)
+      // A provider found late joins the listed origins, while fallbacks remain separate.
       network.seed(dag.root, ['https://late.test'])
-      expect(after.origins.at(-1)).toBe(fallback)
+      expect(after.origins).toContain('https://late.test')
+      expect(after.origins).not.toContain(fallback)
     } finally {
       Date.now = now
     }
