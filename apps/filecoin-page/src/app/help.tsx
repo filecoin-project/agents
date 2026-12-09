@@ -40,6 +40,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { FALLBACK_GATEWAYS, FILECOIN_API, ROUTERS } from '../shared/config.ts'
+import { ERROR_COPY, type ErrorCopyCode } from './error.tsx'
 import { addressUrl, EXAMPLES } from './examples.ts'
 import { homeUrl, mount, Page } from './ui.tsx'
 
@@ -59,6 +60,27 @@ const SECTIONS: readonly (readonly [id: string, title: string, LucideIcon])[] =
     ['errors', 'Errors', CircleAlert],
     ['limits', 'Limits', Ruler],
   ]
+
+/** Error codes documented in the Errors table, in display order. */
+const HELP_ERRORS: readonly ErrorCopyCode[] = [
+  'no-providers',
+  'unavailable',
+  'not-found',
+  'bad-redirects',
+  'bad-block',
+  'no-dnslink',
+  'unsupported',
+  'no-piece',
+  'bad-piece',
+  'too-large',
+  'no-space',
+]
+
+/** Extra copy for error codes whose screen text comes from the error itself. */
+const HELP_ERROR_NOTES: Partial<Record<ErrorCopyCode, string>> = {
+  'bad-redirects':
+    "A line of the site's _redirects file breaks the format, and the page names it. Paths that exist still open.",
+}
 
 /** The host of a URL from the build's settings, as the page names it. */
 const hostOf = (url: string): string => new URL(url).host
@@ -620,11 +642,10 @@ function Help() {
               a rule names it.
             </P>
             <P>
-              The rules work the same on a DNSLink name and in a CAR piece. In a
-              share they stay inside the share: a rule that leads to another
-              site gets a 404, because following it would tell that site who
-              opened the share. A decrypted page still runs no script, so a
-              single-page app shows only its HTML there.
+              The rules apply to sites served by the gateway, including DNSLink
+              names and CAR pieces. Encrypted shares do not run{' '}
+              <C>_redirects</C> rules, so a missing path in a share returns a
+              404.
             </P>
           </Section>
 
@@ -860,58 +881,10 @@ function Help() {
             </P>
             <Rows
               head={['Message', 'Meaning']}
-              rows={[
-                {
-                  name: 'No provider found',
-                  text: 'No storage provider that a browser can reach lists this CID. Content stored a moment ago can take a minute to appear.',
-                },
-                {
-                  name: 'Providers did not answer',
-                  text: 'Providers list the content, but none returned it. Try again in a moment.',
-                },
-                {
-                  name: 'Nothing at this path',
-                  text: 'The CID is stored, but it has no file or folder at that path. Open the root takes you to what it does hold.',
-                },
-                {
-                  name: 'This site has a broken _redirects file',
-                  text: "A line of the site's _redirects file breaks the format, and the page names it. Paths that exist still open.",
-                },
-                {
-                  name: 'Content failed verification',
-                  text: "Every provider returned bytes that don't match the CID, so nothing was shown.",
-                },
-                {
-                  name: 'No DNSLink record',
-                  text: 'The domain has no DNSLink record that points at a CID.',
-                },
-                {
-                  name: 'Format not supported',
-                  text: 'The content uses a format or a hash the gateway cannot read.',
-                },
-                {
-                  name: 'No provider has this piece',
-                  text: (
-                    <>
-                      No index lists a provider for the PieceCID. Name the
-                      network or the provider with <C>?network=</C> and{' '}
-                      <C>?provider=</C>.
-                    </>
-                  ),
-                },
-                {
-                  name: 'Piece failed verification',
-                  text: "Every provider returned bytes that don't match the PieceCID.",
-                },
-                {
-                  name: 'Piece too large to verify here',
-                  text: "The piece is over 2 GiB. The page links to the provider's copy, which nothing checks.",
-                },
-                {
-                  name: 'Not enough room in this browser',
-                  text: "The piece doesn't fit in the storage the browser allows.",
-                },
-              ]}
+              rows={HELP_ERRORS.map((code) => {
+                const [name, next] = ERROR_COPY[code]
+                return { name, text: next || HELP_ERROR_NOTES[code] }
+              })}
             />
           </Section>
 

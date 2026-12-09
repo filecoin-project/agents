@@ -44,6 +44,7 @@ import {
   ensureServiceWorker,
   fromApi,
   pieceStatus,
+  reloadOnce,
   statPath,
 } from './sw-client.ts'
 
@@ -194,30 +195,6 @@ export function takeShareLink(): string {
 
 /** Where the last reload for a stored page is noted, so one URL never reloads in a loop. */
 const RELOAD_KEY = 'fp-reload'
-/** Milliseconds within which a second reload of one URL counts as a loop. */
-const RELOAD_LOOP_MS = 10_000
-
-/**
- * Reload the page, unless this URL was reloaded a moment ago. A second
- * reload would mean the service worker answers this URL with the shell
- * again, and the page would reload without end.
- *
- * @returns Whether the page reloads.
- */
-function reloadOnce(): boolean {
-  try {
-    const [href, at] = (sessionStorage.getItem(RELOAD_KEY) ?? '').split(' ')
-    if (href === location.href && Date.now() - Number(at) < RELOAD_LOOP_MS)
-      return false
-    sessionStorage.setItem(RELOAD_KEY, `${location.href} ${Date.now()}`)
-  } catch {
-    // Without session storage only a first visit reloads.
-    if (!firstLoad) return false
-  }
-  location.reload()
-  return true
-}
-
 /** Whether no service worker controlled this page when its script started. */
 const firstLoad = navigator.serviceWorker?.controller == null
 
@@ -256,8 +233,7 @@ async function openContent(site: Site): Promise<void> {
     site.kind !== 'dnslink' && location.hash.startsWith('#v1/')
       ? takeShareLink()
       : undefined
-  const firstVisit = navigator.serviceWorker?.controller == null
-  const early = firstVisit && site.kind !== 'piece' ? prepare(site) : undefined
+  const early = firstLoad && site.kind !== 'piece' ? prepare(site) : undefined
   await ensureServiceWorker()
   const piece = site.kind === 'piece' ? await waitForPiece() : undefined
   // Every outcome but a stored web page's first visit draws a screen, so the
@@ -319,7 +295,7 @@ async function openContent(site: Site): Promise<void> {
     }
     // The worker now controls the origin, so the same URL returns the stored page.
     // If it returned this shell a moment ago all the same, the viewer opens instead of a second reload.
-    if (reloadOnce()) return
+    if (reloadOnce(RELOAD_KEY, firstLoad)) return
   }
   if (locked && own != null) {
     const { showUnlock } = await import('./encrypted.tsx')

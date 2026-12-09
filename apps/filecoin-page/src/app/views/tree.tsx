@@ -89,7 +89,7 @@ function listingOf(source: Source): Listing {
       say(`${items(count)}…`)
       if (listing.wanted != null && select(listing, listing.wanted))
         listing.wanted = undefined
-    }, new AbortController().signal)
+    })
     .then(({ truncated }) => {
       say(
         truncated ? `First ${count} items. This folder has more.` : items(count)

@@ -38,6 +38,18 @@ export interface ViewProps {
 export const MAX_TEXT_BYTES = 4 * 1024 * 1024
 
 /**
+ * Build the service-worker download URL for a file. Uses query parameters
+ * instead of the `download` attribute so the request reaches the service
+ * worker rather than the server shell.
+ *
+ * @see https://specs.ipfs.tech/http-gateways/path-gateway/#download-request-query-parameter
+ * @param url - The URL that serves the file's bytes.
+ * @param name - The name the file is saved under.
+ */
+export const downloadUrl = (url: string, name: string): string =>
+  `${url}${url.includes('?') ? '&' : '?'}download=true&filename=${encodeURIComponent(name)}`
+
+/**
  * A link that downloads a file, drawn as a button. The link has no
  * `download` attribute: Chromium sends such a request past the service
  * worker, and the server answers it with the shell. A plain navigation
@@ -61,11 +73,7 @@ export function DownloadButton(props: {
   return (
     <Button
       nativeButton={false}
-      render={
-        <a
-          href={`${props.url}${props.url.includes('?') ? '&' : '?'}download=true&filename=${encodeURIComponent(props.name)}`}
-        />
-      }
+      render={<a href={downloadUrl(props.url, props.name)} />}
       size={props.size ?? 'default'}
       variant={props.variant ?? 'default'}
     >
@@ -108,7 +116,7 @@ export function NoPreview(
 
 /**
  * A spinner in the middle of the pane, shown only when loading takes long
- * enough to notice. A viewer that is ready in 150 ms never flashes one.
+ * enough to notice. A viewer that is ready in 300 ms never flashes one.
  */
 export function Loading() {
   return (

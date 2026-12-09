@@ -1,6 +1,5 @@
 /**
- * The page's side of the service worker: registration and the two JSON
- * endpoints.
+ * The page's side of the service worker: registration and the JSON endpoints.
  *
  * @module
  */
@@ -57,6 +56,43 @@ export function fromApi(
 
 /** Milliseconds to wait for the worker to take control before one reload. */
 const CONTROL_TIMEOUT_MS = 4000
+/** Session storage key for the service-worker control-timeout reload guard. */
+const SW_RELOAD_KEY = 'fp-reloaded'
+/** Milliseconds within which a second reload of one URL counts as a loop. */
+const RELOAD_LOOP_MS = 10_000
+
+/**
+ * Reload the page once for `key`, unless this URL was reloaded under the same
+ * key within {@link RELOAD_LOOP_MS}. When `sessionStorage` is unavailable,
+ * reloads only if `fallback` is true.
+ *
+ * @param key - Session storage key for this reload guard.
+ * @param fallback - Whether to reload when `sessionStorage` throws.
+ * @returns Whether `location.reload()` was triggered.
+ */
+export function reloadOnce(key: string, fallback = false): boolean {
+  try {
+    const [href, at] = (sessionStorage.getItem(key) ?? '').split(' ')
+    if (href === location.href && Date.now() - Number(at) < RELOAD_LOOP_MS)
+      return false
+    sessionStorage.setItem(key, `${location.href} ${Date.now()}`)
+  } catch {
+    if (!fallback) return false
+  }
+  location.reload()
+  return true
+}
+
+/** Fetch a service worker JSON endpoint, throwing if the worker did not answer with JSON. */
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url)
+  if (!(response.headers.get('content-type') ?? '').includes('json'))
+    throw new AppError(
+      'failed',
+      'The service worker did not answer. Reload the page.'
+    )
+  return (await response.json()) as T
+}
 
 /**
  * Register the service worker and wait until it controls this page. A page
@@ -91,14 +127,14 @@ export async function ensureServiceWorker(): Promise<void> {
     setTimeout(() => resolve('timeout'), CONTROL_TIMEOUT_MS)
   )
   if ((await Promise.race([controlled, timeout])) !== 'timeout') {
-    sessionStorage.removeItem('fp-reloaded')
+    try {
+      sessionStorage.removeItem(SW_RELOAD_KEY)
+    } catch {
+      // Session storage can be blocked in restricted private windows.
+    }
     return
   }
-  if (sessionStorage.getItem('fp-reloaded') == null) {
-    sessionStorage.setItem('fp-reloaded', '1')
-    location.reload()
-    await new Promise(() => undefined)
-  }
+  if (reloadOnce(SW_RELOAD_KEY)) await new Promise(() => undefined)
   throw new AppError(
     'no-service-worker',
     'The service worker did not start. Reload the page.'
@@ -123,13 +159,7 @@ export async function statPath(
   if (guess) query.set('guess', '1')
   // A redirect keeps the page's own query, as the spec asks.
   else if (location.search !== '') query.set('search', location.search)
-  const response = await fetch(`${STAT_PATH}?${query}`)
-  if (!(response.headers.get('content-type') ?? '').includes('json'))
-    throw new AppError(
-      'failed',
-      'The service worker did not answer. Reload the page.'
-    )
-  const reply = (await response.json()) as StatReply
+  const reply = await fetchJson<StatReply>(`${STAT_PATH}?${query}`)
   if ('error' in reply) throw fromApi(reply.error)
   if ('redirect' in reply) {
     // An HTTP redirect keeps the fragment of the address when its target has none, and so does this one.
@@ -149,12 +179,9 @@ export async function statPath(
  */
 export async function listProviders(root = false): Promise<ProvidersReply> {
   try {
-    const response = await fetch(
+    return await fetchJson<ProvidersReply>(
       root ? `${PROVIDERS_PATH}?${PROVIDERS_ROOT_PARAM}` : PROVIDERS_PATH
     )
-    if (!(response.headers.get('content-type') ?? '').includes('json'))
-      return { providers: [] }
-    return (await response.json()) as ProvidersReply
   } catch {
     return { providers: [] }
   }
@@ -175,13 +202,7 @@ export async function pieceStatus(start: boolean): Promise<PieceReply> {
     if (value != null) query.set(name, value)
   }
   if (start) query.set('start', '1')
-  const response = await fetch(`${PIECE_PATH}?${query}`)
-  if (!(response.headers.get('content-type') ?? '').includes('json'))
-    throw new AppError(
-      'failed',
-      'The service worker did not answer. Reload the page.'
-    )
-  return (await response.json()) as PieceReply
+  return await fetchJson<PieceReply>(`${PIECE_PATH}?${query}`)
 }
 
 /**

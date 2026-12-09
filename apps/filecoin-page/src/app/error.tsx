@@ -25,8 +25,8 @@ import { RESERVED_PREFIX } from '../shared/address.ts'
 import { BROWSE_PREFIX } from '../shared/protocol.ts'
 import { mount, Page } from './ui.tsx'
 
-/** A title and a next step for each code. */
-const COPY: Record<string, [title: string, next: string]> = {
+/** A title and a next step for each error code, shared with the help page. */
+export const ERROR_COPY = {
   'no-providers': [
     'No provider found',
     'No storage provider that a browser can reach lists this CID. This gateway fetches over HTTPS, so content held only by IPFS peers does not load here. Content stored a moment ago can take a minute to appear.',
@@ -72,7 +72,10 @@ const COPY: Record<string, [title: string, next: string]> = {
   'bad-piece-address': ['Not a PieceCID v2', ''],
   'bad-cid-address': ['Not a CID', ''],
   'bad-redirects': ['This site has a broken _redirects file', ''],
-}
+} as const satisfies Record<string, readonly [title: string, next: string]>
+
+/** Every error code that has dedicated copy. */
+export type ErrorCopyCode = keyof typeof ERROR_COPY
 
 /** The errors that say the address itself is wrong, which a retry cannot fix. */
 const ADDRESS_ERRORS = new Set([
@@ -95,10 +98,9 @@ export function ErrorNotice(props: { error: unknown }) {
   const direct = (error as { direct?: unknown } | null)?.direct
   const message =
     error instanceof Error ? error.message : 'Something went wrong'
-  const [title, next] = (typeof code === 'string' ? COPY[code] : undefined) ?? [
-    'Something went wrong',
-    message,
-  ]
+  const [title, next] = (typeof code === 'string' && code in ERROR_COPY
+    ? ERROR_COPY[code as ErrorCopyCode]
+    : undefined) ?? ['Something went wrong', message]
   const { pathname } = location
   const browsing =
     pathname === BROWSE_PREFIX || pathname.startsWith(`${BROWSE_PREFIX}/`)

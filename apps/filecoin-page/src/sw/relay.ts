@@ -184,27 +184,12 @@ export async function relay(
               head || request.headers.has('if-range')
                 ? null
                 : request.headers.get('range'),
-            search: new URL(request.url).search,
             port: port2,
           }
           holder.postMessage(message, [port2])
         })
   const first = answer.head
   const port1 = answer.port
-  // A rule of the share's `_redirects` sends the frame elsewhere in the same share, and nowhere
-  // else. The check reads the URL as the browser will, after it resolves the path.
-  if (!first.ok && first.location != null) {
-    const target = new URL(first.location, self.location.origin)
-    const inShare =
-      target.origin === self.location.origin &&
-      target.pathname.startsWith(`${ENCRYPTED_PREFIX}${session}/`)
-    if (inShare && [301, 302, 303, 307, 308].includes(first.status))
-      return Response.redirect(target.href, first.status)
-    return new Response('Not found', {
-      status: 404,
-      headers: { 'cache-control': 'no-store' },
-    })
-  }
   if (!first.ok || port1 == null) {
     const headers = new Headers({ 'cache-control': 'no-store' })
     if (!first.ok && first.size != null)
@@ -246,7 +231,7 @@ export async function relay(
       'content-range',
       `bytes ${first.start}-${first.end - 1}/${first.size}`
     )
-  const status = first.partial ? 206 : (first.status ?? 200)
+  const status = first.partial ? 206 : 200
   if (head) {
     // Nothing is read, so the page's side of the read is told to stop.
     stop()

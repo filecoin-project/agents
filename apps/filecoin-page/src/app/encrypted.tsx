@@ -37,6 +37,10 @@ import { contentUrl, parseSiteHost } from '../shared/address.ts'
 import { SHARE_PATH } from '../shared/protocol.ts'
 import { AppError } from './sw-client.ts'
 import { mount, Page, unlockUrl } from './ui.tsx'
+import { downloadUrl } from './views/shared.tsx'
+
+/** Monotonic counter used to reset the Access-key form between retry attempts. */
+let promptAttempt = 0
 
 /** What the reference viewer says when a reload finds the key gone. */
 const KEY_REMOVED =
@@ -168,7 +172,7 @@ function askAccessKey(share: ParsedShare, note = ''): void {
     <Ask
       description="The sender has it. It starts with fak1_ and travels apart from the link."
       // A new key each time, so the form starts over with the new note.
-      key={crypto.randomUUID()}
+      key={++promptAttempt}
       title="This share needs its Access key"
     >
       <AnswerForm
@@ -276,9 +280,7 @@ export function showUnlock(
             nativeButton={false}
             render={
               // No `download` attribute: such a request would go past the service worker.
-              <a
-                href={`${envelopePath}?download=true&filename=${ENCRYPTED_FILE_NAME}`}
-              />
+              <a href={downloadUrl(envelopePath, ENCRYPTED_FILE_NAME)} />
             }
             variant="ghost"
           >
