@@ -243,7 +243,7 @@ export interface paths {
         };
         /**
          * Redirect to where content can be retrieved
-         * @description Redirects a PieceCID to `/public/{cid}` on a storage provider serving it, or to `/piece/{cid}` when found through IPNI. With `browser=true`, a PieceCID with `ipfsRootCID` metadata in an IPFS-indexed data set redirects to inbrowser.link. Redirects any other CID to `/ipfs/{cid}` on a provider with a piece whose `ipfsRootCID` metadata matches, or to inbrowser.link with `browser=true`. When the indexer has no copy, `provider` names the provider to redirect to instead. Without a usable hint, the route looks the CID up in IPNI (cid.contact) and redirects to a provider that serves it over https, including providers outside Filecoin Warm Storage. Other query parameters are forwarded.
+         * @description Redirects a PieceCID to `/public/{cid}` on a storage provider serving it, or to `/piece/{cid}` when found through IPNI. With `browser=true`, a PieceCID with `ipfsRootCID` metadata in an IPFS-indexed data set redirects to filecoin.page. Redirects any other CID to `/ipfs/{cid}` on a provider with a piece whose `ipfsRootCID` metadata matches, or to filecoin.page with `browser=true`. When the indexer has no copy, `provider` names the provider to redirect to instead. Without a usable hint, the route looks the CID up in IPNI (cid.contact) and redirects to a provider that serves it over https, including providers outside Filecoin Warm Storage. Other query parameters are forwarded.
          */
         get: operations["retrieve"];
         put?: never;
@@ -1636,7 +1636,7 @@ export interface operations {
             query?: {
                 /** @description Filecoin network */
                 network?: "calibration" | "mainnet";
-                /** @description Open IPFS content, or a piece with an IPFS root, in the browser through inbrowser.link */
+                /** @description Open IPFS content, or a piece with an IPFS root, in the browser through filecoin.page */
                 browser?: "true" | "false";
                 /** @description Provider ID to redirect to when no indexed copy exists yet, such as a piece the provider has but has not committed on chain */
                 provider?: string;
@@ -1659,7 +1659,7 @@ export interface operations {
                     Location?: string;
                     /** @description Provider cache status: hit, stale, miss or none */
                     "X-Cache"?: string;
-                    /** @description Where the provider came from: index, hint or ipni. Absent for a redirect to inbrowser.link without a lookup */
+                    /** @description Where the provider came from: index, hint or ipni. Absent for a redirect to filecoin.page without a lookup */
                     "X-Source"?: string;
                     [name: string]: unknown;
                 };
