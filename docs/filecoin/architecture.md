@@ -212,18 +212,18 @@ A file becomes a resource of kind `file`, and a folder becomes a resource of kin
 
 A file's CAR holds the file with no directory around it, so its root CID is the file's own CID. A file of one 1 MiB chunk or less has a raw block root (`bafkrei…`). A larger file has a UnixFS file node root (`bafybei…`). The operation saves `format` (`car` or `raw`) in its input. It also saves `includeHidden`, which `put --include-hidden` sets to pack a folder's [dot-named entries](#car-packing).
 
-The CAR adds a few bytes per chunk. On 2026-11-16, a 4,096-byte file packed into a 4,193-byte CAR, and a 10 MiB file into a CAR 996 bytes larger than the file. The real cost is the `/public` URL. For a raw file it serves the exact bytes, which a browser renders with a detected content type. For a CAR it serves the CAR, so the browser link goes through inbrowser.link. Use `--raw` when a download must be the exact file.
+The CAR adds a few bytes per chunk. On 2026-11-16, a 4,096-byte file packed into a 4,193-byte CAR, and a 10 MiB file into a CAR 996 bytes larger than the file. The real cost is the `/public` URL. For a raw file it serves the exact bytes, which a browser renders with a detected content type. For a CAR it serves the CAR, so the browser link goes through filecoin.page. Use `--raw` when a download must be the exact file.
 
 `put` returns two [filecoin-api retrieval URLs](retrieval.md), and `resource.url` holds the browser URL:
 
 - **`urls.piece`** is `<api>/get/<pieceCid>?network=<net>`. filecoin-api redirects it to `/public/<pieceCid>` on a provider that stores the piece, which serves the exact stored bytes: the CAR, or the raw file.
-- **`urls.browser`** is the URL in the table. filecoin-api redirects a root CID to inbrowser.link, which fetches and verifies the blocks in the browser. It redirects a raw file to the same `/public` URL, and a browser renders it.
+- **`urls.browser`** is the URL in the table. filecoin-api redirects a root CID to filecoin.page, which fetches and verifies the blocks in the browser. It redirects a raw file to the same `/public` URL, and a browser renders it.
 
-filecoin-api finds an FWSS piece only in its indexer, because FWSS providers don't advertise PieceCIDs to IPNI yet ([what Curio announces](retrieval.md#what-curio-announces-for-fwss)). `urls.piece` and a raw file's `urls.browser` therefore return 404 until the indexer has the piece. A root CID's browser URL goes to inbrowser.link without a lookup.
+filecoin-api finds an FWSS piece only in its indexer, because FWSS providers don't advertise PieceCIDs to IPNI yet ([what Curio announces](retrieval.md#what-curio-announces-for-fwss)). `urls.piece` and a raw file's `urls.browser` therefore return 404 until the indexer has the piece. A root CID's browser URL goes to filecoin.page without a lookup.
 
 Before the commit confirms, `put` reports early links as `link` progress, with `pieceCid` and `urls` in `data`. The early `/public` links add `provider=<id>`, and filecoin-api redirects to that provider until its indexer has the piece. Curio serves `/public/<pieceCid>` for a parked piece, so a raw file's early link works as soon as the upload finishes. The result's links carry no hint, so once the indexer has the piece, its ranking of the copies applies.
 
-A root CID's browser URL carries no hint, because filecoin-api never looks it up. inbrowser.link finds the blocks through IPNI, and Curio advertises them shortly after it receives the commit, before the transaction confirms ([what Curio announces](retrieval.md#what-curio-announces-for-fwss)). `put` therefore reports a CAR's early link once the commit is sent.
+A root CID's browser URL carries no hint, because filecoin-api never looks it up. filecoin.page finds the blocks through IPNI, and Curio advertises them shortly after it receives the commit, before the transaction confirms ([what Curio announces](retrieval.md#what-curio-announces-for-fwss)). `put` therefore reports a CAR's early link once the commit is sent.
 
 `<api>` is `https://api.filecoin.io` unless `FILECOIN_API_URL` sets another origin. `inspect` rebuilds the URLs from the resource, or else from the PieceCID and root CID of its pieces. `ls` builds the browser URL from the piece. Both follow `FILECOIN_API_URL`.
 
@@ -581,7 +581,7 @@ The tests use the Node test runner and need no network. msw replaces `fetch` for
 - A CAR put keeps every UnixFS node of its DAG in memory between the passes: 1 to 2 KiB of heap per file in a folder of small files, and about 200 bytes per MiB of a large file.
 - Nothing removes the staging folder of an unfinished encrypted put that is never resumed.
 - A put that fails before any external change, such as with `insufficient_funds`, stays listed as an incomplete operation.
-- `inspect --check` sends a HEAD request to `urls.piece` and follows filecoin-api's redirect. It does not check each file of a folder or the inbrowser.link page.
+- `inspect --check` sends a HEAD request to `urls.piece` and follows filecoin-api's redirect. It does not check each file of a folder or the filecoin.page gateway.
 - `urls.piece` and a raw file's `urls.browser` return 404 until filecoin-api's indexer has the piece.
 - `datasets ls` and `datasets inspect` show only what filecoin-api's indexer has. A new data set or piece can be missing for a few minutes.
 - `logout` deletes the local key but does not revoke it on chain. It returns the console's revoke link, which the owner signs. `logout` doesn't read the chain, so a second `logout` repeats the link even after the owner revoked the key or its scopes expired, until the next `login`.
