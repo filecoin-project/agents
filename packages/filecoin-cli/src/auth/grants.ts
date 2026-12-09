@@ -20,11 +20,11 @@ import type { App } from '../app.ts'
 import type { GrantRequest, StoredGrant, StoredSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
-import { isScopeId, type ScopeId } from './scopes.ts'
+import { DEFAULT_SCOPES, isScopeId, type ScopeId } from './scopes.ts'
 import {
-  afterUserAgrees,
   grantImportCommand,
   loginCommand,
+  logoutCommand,
   resolveCredentials,
   type SessionCredentials,
   shellQuote,
@@ -115,16 +115,21 @@ export function grantRequestCommand(network: Network, group?: string): string {
 }
 
 /**
- * The scopes a new key needs to get a Grant, when the saved key's `scopes`
- * leave out `addPieces`: its known scopes and `addPieces`. Undefined when
- * they include it, or when the key lists none and so has the defaults.
+ * Scopes to spell out in a post-logout `filecoin login` step for a Grant:
+ * omits `--scopes` when the saved scopes match {@link DEFAULT_SCOPES}.
  */
-export function withAddPieces(
+function postLogoutScopes(
   scopes: readonly string[] | undefined
 ): ScopeId[] | undefined {
   const known = (scopes ?? []).filter(isScopeId)
-  if (known.length === 0 || known.includes('addPieces')) return undefined
-  return [...known, 'addPieces']
+  if (
+    known.length === 0 ||
+    (new Set(known).size === DEFAULT_SCOPES.length &&
+      DEFAULT_SCOPES.every((s) => known.includes(s)))
+  ) {
+    return undefined
+  }
+  return known
 }
 
 /**
@@ -174,11 +179,7 @@ const PASTE_REASONS = new Set([
 export type GrantRefusedOptions = {
   /** The group the login asked for, kept in the step that asks again. */
   group?: string | undefined
-  /**
-   * The saved key's scopes. A key without `addPieces` can't ask for a
-   * Grant, so the step replaces it with one that has it, after the user
-   * agrees.
-   */
+  /** Saved key's scopes, kept in the post-logout `filecoin login` step for `wrong-group-key`. */
   scopes?: readonly string[] | undefined
   /**
    * Where the Grant came from. A `--grant` or `FILECOIN_GRANT` Grant gets a
@@ -204,17 +205,27 @@ function grantRefusedNext(
     ]
   }
   if (error.code === 'wrong-group-key') {
-    // Live Grants of another group key keep working, so the user decides
-    // whether to replace the key that holds them.
-    return afterUserAgrees(
-      'Decide whether to replace the saved session key, whose Grants open another group key, with a new key the wallet owner approves',
-      loginCommand({
-        network,
-        fresh: true,
-        scopes: withAddPieces(options.scopes),
-        node: nodeOf(group),
-      })
-    )
+    return [
+      {
+        by: 'user',
+        description:
+          'Decide whether to log out of the saved session key, whose Grants open another group key, and authorize a new key',
+      },
+      {
+        by: 'agent',
+        command: logoutCommand(network),
+        description: 'Run after the user agrees to forget the saved key',
+      },
+      {
+        by: 'agent',
+        command: loginCommand({
+          network,
+          scopes: postLogoutScopes(options.scopes),
+          node: nodeOf(group),
+        }),
+        description: 'Authorize a new key and ask for the Grant',
+      },
+    ]
   }
   if (PASTE_REASONS.has(error.code)) {
     return [

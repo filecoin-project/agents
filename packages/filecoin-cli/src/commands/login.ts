@@ -14,15 +14,18 @@ import {
  * `filecoin login`: authorize a session key in the Filecoin Pay console. A human
  * waits for approval; an agent gets the approval link back as a
  * `login_pending` error and runs `filecoin login --check` once the user approves.
- * Flags left out keep the saved key's request, and only `--fresh` replaces a
- * key that is pending or still valid.
+ * Flags left out keep the saved key's request. Passing additional `--scopes`, a
+ * different `--name`, or updated `--days` updates the saved key in place; a new
+ * key is generated only when no key is saved or every scope on chain has
+ * expired.
  *
  * `--encrypt` (or `--group`) also asks the console for a group key Grant during
- * a new, `--fresh`, or pending login, so the owner approves the key and issues
- * the Grant in one console visit. A human pastes the Grant at a prompt once
- * approved; an agent runs `filecoin login --check` and `filecoin grants import`
- * (or receives `grant_pending` if it re-runs `login --encrypt` after approval).
- * To add or renew a Grant on an already-approved key, use `filecoin grants request`.
+ * a new, pending, or re-authorized login, so the owner approves the key and
+ * issues the Grant in one console visit. A human pastes the Grant at a prompt
+ * once approved; an agent runs `filecoin login --check` and
+ * `filecoin grants import` (or receives `grant_pending` if it re-runs
+ * `login --encrypt` after approval). To add or renew a Grant on an
+ * already-approved key whose scopes are live, use `filecoin grants request`.
  *
  * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
  */
@@ -34,7 +37,7 @@ export const login = defineCommand({
     'filecoin login --scopes createDataSet --scopes addPieces',
     'filecoin login --check',
     'filecoin login --name "filecoin on laptop" --days 7',
-    'filecoin login --network mainnet --fresh',
+    'filecoin login --network mainnet',
     'filecoin login --encrypt',
     'filecoin login --group photos/2026',
   ],
@@ -46,7 +49,7 @@ export const login = defineCommand({
       .min(1)
       .optional()
       .describe(
-        "Scopes to request (default: the saved key's, else createDataSet, addPieces, schedulePieceRemovals)"
+        "Scopes to request (adds to a saved pending or live key, or pass live scopes to drop unapproved ones; default: the saved key's, else createDataSet, addPieces, schedulePieceRemovals)"
       ),
     name: z
       .string()
@@ -74,10 +77,6 @@ export const login = defineCommand({
       .boolean()
       .default(true)
       .describe('Open the approval page in a browser; never for agents'),
-    fresh: z
-      .boolean()
-      .default(false)
-      .describe('Generate a new key, replacing a pending or valid saved key'),
     check: z
       .boolean()
       .default(false)
@@ -92,7 +91,7 @@ export const login = defineCommand({
       .boolean()
       .default(false)
       .describe(
-        'Also ask the console for a group key Grant during login, which put --encrypt needs'
+        'Also ask the console for a group key Grant during login, which encrypted puts and reads need'
       ),
     group: groupInput.describe(
       'Ask for a Grant of this group path only during login, not the whole group key; implies --encrypt'

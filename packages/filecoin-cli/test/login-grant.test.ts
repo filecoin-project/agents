@@ -207,10 +207,13 @@ describe('login --encrypt', () => {
     }
   })
 
-  test('needs addPieces in --scopes', async () => {
+  test('allows --encrypt without addPieces (e.g. read-only keys)', async () => {
     const result = await login(['--encrypt', '--scopes', 'createDataSet'])
-    assert.equal(result.error?.code, 'invalid_input')
-    assert.match(result.error?.message ?? '', /addPieces/)
+    assert.equal(result.error?.code, 'login_pending')
+    const url = new URL(String(result.error?.details?.url))
+    assert.equal(url.searchParams.get('scopes'), 'createDataSet')
+    assert.equal(url.searchParams.get('node'), 'groupKey')
+    assert.equal(saved().grantRequest?.node, 'groupKey')
   })
 
   test('rejects --grant as an unknown flag and ignores ambient FILECOIN_GRANT', async () => {
@@ -231,36 +234,60 @@ describe('login --encrypt', () => {
     }
   })
 
-  test('a bare login while pending keeps asking for the Grant', async () => {
+  test('a bare login or widening while pending keeps the same key and Grant request', async () => {
     await login(['--group', 'a'])
     const key = saved()
     const again = await login()
     assert.equal(again.error?.code, 'login_pending')
-    const url = new URL(String(again.error?.details?.url))
-    assert.equal(url.searchParams.get('node'), 'group:a')
+    assert.equal(
+      new URL(String(again.error?.details?.url)).searchParams.get('node'),
+      'group:a'
+    )
     assert.equal(saved().address, key.address)
+
+    const widened = await login([
+      '--group',
+      'photos/2026',
+      '--scopes',
+      'terminateService',
+    ])
+    assert.equal(widened.error?.code, 'login_pending')
+    assert.equal(saved().address, key.address)
+    const widenedUrl = new URL(String(widened.error?.details?.url))
+    assert.equal(
+      widenedUrl.searchParams.get('scopes'),
+      'createDataSet,addPieces,schedulePieceRemovals,terminateService'
+    )
+    assert.equal(widenedUrl.searchParams.get('node'), 'group:photos/2026')
   })
 
-  test('--fresh inherits the Grant request unless addPieces is omitted', async () => {
+  test('replacing an expired key inherits the Grant request even without addPieces', async () => {
     await login(['--group', 'a'])
     const key = saved()
-    const fresh = await login(['--fresh'])
-    assert.equal(fresh.error?.code, 'login_pending')
-    const url = new URL(String(fresh.error?.details?.url))
+    approve(key.address, DEFAULT_SCOPES, 0n)
+    config().set('sessions.calibration', { ...key, rootAddress: OWNER })
+
+    const renewed = await login()
+    assert.equal(renewed.error?.code, 'login_pending')
+    const url = new URL(String(renewed.error?.details?.url))
     assert.notEqual(saved().address, key.address)
     assert.equal(url.searchParams.get('node'), 'group:a')
     assert.notEqual(url.searchParams.get('pubkey'), key.grantRequest?.pubkey)
 
-    // Without addPieces, the inherited Grant request is dropped.
-    const noAdd = await login(['--fresh', '--scopes', 'createDataSet'])
+    // Without addPieces, the inherited Grant request is still kept.
+    const nextKey = saved()
+    approve(nextKey.address, DEFAULT_SCOPES, 0n)
+    config().set('sessions.calibration', { ...nextKey, rootAddress: OWNER })
+    const noAdd = await login(['--scopes', 'createDataSet'])
     assert.equal(noAdd.error?.code, 'login_pending')
     const noAddUrl = new URL(String(noAdd.error?.details?.url))
-    assert.equal(noAddUrl.searchParams.get('node'), null)
-    assert.equal(noAddUrl.searchParams.get('pubkey'), null)
-    assert.equal(saved().grantRequest, undefined)
+    assert.equal(noAddUrl.searchParams.get('scopes'), 'createDataSet')
+    assert.equal(noAddUrl.searchParams.get('node'), 'group:a')
+    assert.equal(saved().grantRequest?.node, 'group:a')
     assert.deepEqual(steps(noAdd), [
       ['user', undefined],
       ['agent', CHECK],
+      ['agent', IMPORT],
     ])
   })
 
@@ -307,10 +334,16 @@ describe('login --encrypt', () => {
   })
 
   test('non-interactive login --encrypt returns grant_pending idempotently once approved', async () => {
-    await login(['--encrypt'])
+    await login(['--group', 'a'])
     approve(saved().address, DEFAULT_SCOPES)
-    const first = await login(['--encrypt'])
-    const second = await login(['--encrypt'])
+    // Asking for a different group points to grants request instead of returning group:a.
+    const other = await login(['--group', 'b'])
+    assert.equal(other.error?.code, 'session_conflict')
+    assert.deepEqual(steps(other), [
+      ['agent', 'filecoin grants request --network calibration --group b'],
+    ])
+    const first = await login(['--group', 'a'])
+    const second = await login(['--group', 'a'])
     assert.equal(first.error?.code, 'grant_pending')
     assert.equal(second.error?.code, 'grant_pending')
     assert.equal(first.error?.details?.url, second.error?.details?.url)
@@ -377,7 +410,7 @@ describe('login --encrypt', () => {
     assert.equal(saved().grantRequest?.node, 'group:photos')
   })
 
-  test('a paste never saves over a key replaced by --fresh or removed by logout', async () => {
+  test('a paste never saves over a key replaced by logout + login or removed by logout', async () => {
     await login(['--encrypt'])
     const firstKey = saved()
     approve(firstKey.address, DEFAULT_SCOPES)
@@ -385,7 +418,8 @@ describe('login --encrypt', () => {
       sessionKey: firstKey.privateKey as Hex,
     })
     const replaced = await pasting(async () => {
-      await login(['--fresh'])
+      await invoke(cli, ['logout', '--json'], { env })
+      await login(['--encrypt'])
       return firstGrant
     })
     assert.equal(replaced.error?.code, 'session_conflict')
@@ -409,71 +443,115 @@ describe('login --encrypt', () => {
     )
   })
 
-  test('partial approval is permission_denied before any Grant and keeps the group in --fresh', async () => {
+  test('re-authorizing on partial approval, lapsed scope, or --days keeps the key and Grant', async () => {
     await login(['--encrypt'])
-    approve(saved().address, ['addPieces'])
+    const key = saved()
+    const sessionKey = key.privateKey as Hex
+    approve(key.address, ['addPieces'])
     assert.equal((await login()).error?.code, 'permission_denied')
+    assert.equal(saved().address, key.address)
 
-    // --encrypt checks every scope of the key in one RPC, not only --scopes.
-    hooks.calls = 0
-    const result = await login(['--group', 'photos', '--scopes', 'addPieces'])
-    assert.equal(result.error?.code, 'permission_denied')
-    assert.equal(hooks.calls, 1, 'one read of every scope')
+    // Save a broader groupKey Grant before requesting narrower photos during re-auth.
     assert.equal(
-      steps(result)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --group photos'
+      (await grantsCmd(['import', await makeGrant({ sessionKey })])).error,
+      undefined
     )
+
+    // Re-authorizing with --group keeps the same key in one RPC.
+    hooks.calls = 0
+    const reauth = await login(['--group', 'photos'])
+    assert.equal(reauth.error?.code, 'login_pending')
+    assert.equal(hooks.calls, 1, 'one read of every scope')
+    assert.equal(saved().address, key.address)
+    assert.equal(
+      new URL(String(reauth.error?.details?.url)).searchParams.get('node'),
+      'group:photos'
+    )
+    assert.deepEqual(steps(reauth), [
+      ['user', undefined],
+      ['agent', CHECK],
+      ['agent', IMPORT],
+    ])
+
+    // Once scopes are live, retrying still waits for the narrower photos Grant.
+    approve(key.address, DEFAULT_SCOPES)
+    const retry = await login(['--group', 'photos'])
+    assert.equal(retry.error?.code, 'grant_pending')
+    const retryUrl = new URL(String(retry.error?.details?.url))
+    assert.equal(retryUrl.searchParams.get('scopes'), null)
+    assert.equal(retryUrl.searchParams.get('node'), 'group:photos')
+
+    // Changing --days updates the same key in place and preserves saved Grants.
+    const daysUpdate = await login(['--days', '90'])
+    assert.equal(daysUpdate.error?.code, 'login_pending')
+    const daysUrl = new URL(String(daysUpdate.error?.details?.url))
+    assert.equal(
+      daysUrl.searchParams.get('authorize'),
+      key.address.toLowerCase()
+    )
+    assert.equal(daysUrl.searchParams.get('days'), '90')
+    assert.equal(saved().address, key.address)
+    assert.equal(saved().grants?.length, 1)
   })
 
-  test('a conflicting key steps to --fresh with the Grant only when scopes include addPieces', async () => {
-    await login(['--encrypt'])
-    const withAdd = await login([
-      '--group',
-      'photos/2026',
-      '--scopes',
+  test('resuming a pending Grant persists live scope changes and uses a Grant-only link', async () => {
+    await login(['--scopes', 'createDataSet', '--scopes', 'addPieces'])
+    const key = saved()
+    approve(key.address, ['createDataSet', 'addPieces'])
+    assert.equal((await login(['--check'])).error, undefined)
+
+    assert.equal(
+      (await login(['--scopes', 'terminateService', '--group', 'photos'])).error
+        ?.code,
+      'login_pending'
+    )
+    const cancelled = await pasting(
+      () => Promise.resolve(undefined),
+      [
+        '--scopes',
+        'createDataSet',
+        '--scopes',
+        'addPieces',
+        '--group',
+        'photos',
+      ]
+    )
+    assert.equal(cancelled.error?.code, 'grant_pending')
+    const url = new URL(String(cancelled.error?.details?.url))
+    assert.equal(url.searchParams.get('scopes'), null)
+    assert.equal(url.searchParams.get('node'), 'group:photos')
+    assert.deepEqual(saved().scopes, ['createDataSet', 'addPieces'])
+
+    approve(key.address, ['terminateService'])
+    const grant = await makeGrant({
+      sessionKey: key.privateKey as Hex,
+      group: 'photos',
+    })
+    const done = await pasting(
+      () => Promise.resolve(grant),
+      ['--scopes', 'terminateService', '--group', 'photos']
+    )
+    assert.equal(done.error, undefined, String(done.error?.message))
+    assert.deepEqual(saved().scopes, [
+      'createDataSet',
       'addPieces',
-      '--scopes',
       'terminateService',
     ])
-    assert.equal(withAdd.error?.code, 'session_conflict')
-    assert.equal(
-      steps(withAdd)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --scopes addPieces --scopes terminateService --group photos/2026'
-    )
-
-    const withoutAdd = await login(['--scopes', 'terminateService'])
-    assert.equal(withoutAdd.error?.code, 'session_conflict')
-    assert.equal(
-      steps(withoutAdd)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --scopes terminateService'
-    )
-  })
-
-  test('--encrypt on an approved key whose request lacks --scopes asks for --fresh', async () => {
-    await login(['--scopes', 'createDataSet'])
-    approve(saved().address, ['createDataSet', 'addPieces'])
-    assert.equal((await login(['--check'])).error, undefined)
-    const result = await login(['--encrypt', '--scopes', 'addPieces'])
-    assert.equal(result.error?.code, 'session_conflict')
-    assert.equal(saved().grantRequest, undefined)
-    assert.equal(
-      steps(result)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --scopes addPieces --encrypt'
-    )
   })
 })
 
 describe('filecoin grants request', () => {
-  test('requests a Grant for an approved key and returns grant_pending for agents', async () => {
+  test('requests a Grant offline (0 RPCs) with a Grant-only link and returns grant_pending for agents', async () => {
     const key = await approved()
-    hooks.calls = 0
+    hooks.requests = 0
     const result = await grantsCmd(['request'])
-    assert.equal(hooks.calls, 1, 'one on-chain scope check')
+    assert.equal(hooks.requests, 0, 'grants request makes no chain RPC')
     assert.equal(result.error?.code, 'grant_pending')
     assert.match(result.error?.message ?? '', /waiting for a group key Grant/)
     const url = new URL(String(result.error?.details?.url))
     assert.equal(url.pathname, '/console/setup')
     assert.equal(url.searchParams.get('authorize'), key.address.toLowerCase())
+    assert.equal(url.searchParams.get('scopes'), null)
     assert.equal(url.searchParams.get('node'), 'groupKey')
     assert.equal(url.searchParams.get('maxdepth'), '0')
     assert.deepEqual(steps(result), [
@@ -614,7 +692,8 @@ describe('filecoin grants request', () => {
     ])
 
     // Pending with matching grantRequest points straight to grants import.
-    await login(['--fresh', '--encrypt'])
+    await invoke(cli, ['logout', '--json'], { env })
+    await login(['--encrypt'])
     hooks.requests = 0
     const pendingGrant = await grantsCmd(['request'])
     assert.equal(hooks.requests, 0)
@@ -637,86 +716,40 @@ describe('filecoin grants request', () => {
     }
   })
 
-  test('checks on-chain scopes and points expired, partial, or non-addPieces keys to login --fresh', async () => {
-    // Key without addPieces -> permission_denied with --fresh adding addPieces.
-    await login(['--scopes', 'createDataSet'])
-    approve(saved().address, ['createDataSet'])
-    assert.equal((await login(['--check'])).error, undefined)
-    const noAdd = await grantsCmd(['request', '--group', 'photos'])
-    assert.equal(noAdd.error?.code, 'permission_denied')
-    assert.deepEqual(noAdd.error?.details, { missing: ['addPieces'] })
-    assert.equal(
-      steps(noAdd)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --scopes createDataSet --scopes addPieces --group photos'
-    )
-
-    // Key whose saved scope was revoked while addPieces is live still includes addPieces in --fresh.
-    approve(saved().address, ['createDataSet'], 0n)
-    approve(saved().address, ['addPieces'])
-    const missingSaved = await grantsCmd(['request', '--group', 'photos'])
-    assert.equal(missingSaved.error?.code, 'permission_denied')
-    assert.equal(
-      steps(missingSaved)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --scopes createDataSet --scopes addPieces --group photos'
-    )
-
-    // Key whose scopes all expired -> session_expired with --fresh.
-    const key = await approved([
-      '--fresh',
-      '--scopes',
-      'createDataSet',
-      '--scopes',
-      'addPieces',
-      '--scopes',
-      'schedulePieceRemovals',
-    ])
-    approve(key.address, DEFAULT_SCOPES, 0n)
-    const expired = await grantsCmd(['request', '--group', 'photos'])
-    assert.equal(expired.error?.code, 'session_expired')
-    assert.equal(
-      steps(expired)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --group photos'
-    )
-
-    // Partially approved key -> permission_denied with --fresh.
-    approve(key.address, ['addPieces'])
-    const partial = await grantsCmd(['request', '--group', 'photos'])
-    assert.equal(partial.error?.code, 'permission_denied')
-    assert.equal(
-      steps(partial)?.at(-1)?.[1],
-      'filecoin login --network calibration --fresh --group photos'
-    )
-  })
-
-  test('accepts a key that holds addPieces on chain even if saved scopes omitted it', async () => {
+  test('issues a Grant-only link offline regardless of scopes or expiry and matches grants ls', async () => {
     await login(['--scopes', 'createDataSet'])
     const key = saved()
-    approve(key.address, ['createDataSet', 'addPieces'])
+    approve(key.address, ['createDataSet'])
     assert.equal((await login(['--check'])).error, undefined)
 
+    hooks.requests = 0
     const res = await grantsCmd(['request', '--group', 'photos'])
-    assert.equal(res.error?.code, 'grant_pending', String(res.error?.message))
+    assert.equal(hooks.requests, 0)
+    assert.equal(res.error?.code, 'grant_pending')
     const url = new URL(String(res.error?.details?.url))
-    assert.ok(
-      url.searchParams.get('scopes')?.split(',').includes('addPieces'),
-      `expected addPieces in link scopes: ${url.searchParams.get('scopes')}`
-    )
+    assert.equal(url.searchParams.get('scopes'), null)
     assert.equal(url.searchParams.get('node'), 'group:photos')
 
     const listed = await grantsCmd(['ls'])
-    const listedUrl = new URL(listed.data?.pendingRequest?.url ?? '')
-    assert.ok(
-      listedUrl.searchParams.get('scopes')?.split(',').includes('addPieces'),
-      'grants ls preserves addPieces in pendingRequest.url'
-    )
+    assert.equal(listed.data?.pendingRequest?.url, res.error?.details?.url)
     assert.deepEqual(saved().scopes, ['createDataSet'])
 
-    // Revoking only addPieces later must not break login --check for the
-    // originally requested createDataSet scope.
-    approve(key.address, ['addPieces'], 0n)
-    const checked = await login(['--check'])
-    assert.equal(checked.error, undefined, String(checked.error?.message))
-    assert.deepEqual(checked.data?.scopes, ['createDataSet'])
+    // Expanding scopes keeps the pending grantRequest without forcing addPieces.
+    const expanded = await login(['--scopes', 'schedulePieceRemovals'])
+    assert.equal(expanded.error?.code, 'login_pending')
+    const expandedUrl = new URL(String(expanded.error?.details?.url))
+    assert.equal(expandedUrl.searchParams.get('node'), 'group:photos')
+    assert.equal(
+      expandedUrl.searchParams.get('scopes'),
+      'createDataSet,schedulePieceRemovals'
+    )
+
+    // Even if on-chain scopes expired, grants request stays offline.
+    approve(key.address, ['createDataSet'], 0n)
+    hooks.requests = 0
+    const expired = await grantsCmd(['request', '--group', 'photos'])
+    assert.equal(hooks.requests, 0)
+    assert.equal(expired.error?.code, 'grant_pending')
   })
 })
 
@@ -979,7 +1012,10 @@ describe('filecoin grants import', () => {
   })
 
   test('refuses a Grant of another group key than live saved ones, but replaces expired ones', async () => {
-    const key = await approved(['--encrypt'])
+    await login(['--scopes', 'addPieces', '--encrypt'])
+    const key = saved()
+    approve(key.address, ['addPieces'])
+    assert.equal((await login(['--check'])).error, undefined)
     const sessionKey = key.privateKey as Hex
     await grantsCmd(['import', await makeGrant({ sessionKey })])
     const liveConflict = await refuses(
@@ -988,7 +1024,11 @@ describe('filecoin grants import', () => {
     )
     assert.deepEqual(steps(liveConflict), [
       ['user', undefined],
-      ['agent', 'filecoin login --network calibration --fresh --encrypt'],
+      ['agent', 'filecoin logout --network calibration'],
+      [
+        'agent',
+        'filecoin login --network calibration --scopes addPieces --encrypt',
+      ],
     ])
 
     // Once all saved Grants are expired, a Grant of a new group key replaces them.
@@ -1033,7 +1073,7 @@ describe('filecoin grants import', () => {
     )
   })
 
-  test('offline import refusal steps to grants request even when saved scopes omit addPieces', async () => {
+  test('offline import refusal steps to grants request, which returns a Grant-only link offline', async () => {
     await login(['--scopes', 'schedulePieceRemovals'])
     const key = saved()
     approve(key.address, ['schedulePieceRemovals'])
@@ -1050,17 +1090,14 @@ describe('filecoin grants import', () => {
       ['agent', 'filecoin grants request --network calibration'],
     ])
 
-    // Running the suggested grants request checks on-chain scopes and offers
-    // login --fresh with addPieces because addPieces is missing on chain.
+    // Running the suggested grants request works offline with a Grant-only link.
+    hooks.requests = 0
     const req = await grantsCmd(['request'])
-    assert.equal(req.error?.code, 'permission_denied')
-    assert.deepEqual(steps(req), [
-      ['user', undefined],
-      [
-        'agent',
-        'filecoin login --network calibration --fresh --scopes schedulePieceRemovals --scopes addPieces --encrypt',
-      ],
-    ])
+    assert.equal(hooks.requests, 0)
+    assert.equal(req.error?.code, 'grant_pending')
+    const url = new URL(String(req.error?.details?.url))
+    assert.equal(url.searchParams.get('scopes'), null)
+    assert.equal(url.searchParams.get('node'), 'groupKey')
   })
 
   test('rejects FILECOIN_SESSION_KEY before prompting', async () => {

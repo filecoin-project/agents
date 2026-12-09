@@ -5,13 +5,7 @@ import type { App } from '../app.ts'
 import type { StoredSession } from '../config.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
-import {
-  buildAuthorizeUrl,
-  classifyScopes,
-  readExpirations,
-  readScopes,
-} from './login.ts'
-import { SCOPE_IDS } from './scope-ids.ts'
+import { buildAuthorizeUrl, readScopes } from './login.ts'
 import { DEFAULT_SCOPES, isScopeId, type ScopeId } from './scopes.ts'
 
 /** A session key ready to sign, bound to its root wallet. */
@@ -32,19 +26,28 @@ export function savedScopes(session: StoredSession): ScopeId[] {
 
 /** The Filecoin Pay console setup link of a saved session. */
 export function authorizeUrl(app: App, session: StoredSession): string {
-  const scopes = savedScopes(session)
   return buildAuthorizeUrl({
     consoleUrl: app.consoleUrl,
     address: session.address as Address,
-    // The console issues a Grant only when addPieces is in the link's scopes.
-    // Derive it here instead of mutating session.scopes so login --check still
-    // validates only the scopes the session originally requested.
-    scopes:
-      session.grantRequest && !scopes.includes('addPieces')
-        ? [...scopes, 'addPieces']
-        : scopes,
+    scopes: savedScopes(session),
     network: app.network,
     name: session.name,
+    days: session.days,
+    grant: session.grantRequest,
+    tags: app.linkTags,
+  })
+}
+
+/**
+ * Grant-only Filecoin Pay console setup link for an already-approved session
+ * key: omits `scopes` so `/console/setup` skips the session-key step and goes
+ * straight to issuing the Grant.
+ */
+export function grantUrl(app: App, session: StoredSession): string {
+  return buildAuthorizeUrl({
+    consoleUrl: app.consoleUrl,
+    address: session.address as Address,
+    network: app.network,
     days: session.days,
     grant: session.grantRequest,
     tags: app.linkTags,
@@ -124,6 +127,11 @@ export type LoginPendingOptions = {
   grant?: boolean | undefined
   /** Extra agent step to run after `filecoin login --check` confirms the key. */
   afterCheck?: Next | undefined
+  /**
+   * Pinned wallet that must approve when re-authorizing an already-approved
+   * key. Named in the user step so the owner connects the matching wallet.
+   */
+  rootAddress?: string | undefined
 }
 
 /**
@@ -137,6 +145,9 @@ export function loginPending(
   url: string,
   options: LoginPendingOptions = {}
 ): CliError {
+  const wallet = options.rootAddress
+    ? `wallet ${options.rootAddress}`
+    : 'your wallet'
   if (options.grant) {
     return new CliError({
       code: ErrorCodes.loginPending,
@@ -146,7 +157,7 @@ export function loginPending(
       next: [
         {
           by: 'user',
-          description: `Open ${url}, approve with your wallet, and copy the Grant (fgr1_…) the console shows`,
+          description: `Open ${url}, approve with ${wallet}, and copy the Grant (fgr1_…) the console shows`,
         },
         {
           by: 'agent',
@@ -169,7 +180,7 @@ export function loginPending(
     next: [
       {
         by: 'user',
-        description: `Open ${url} and approve the session key with your wallet`,
+        description: `Open ${url} and approve the session key with ${wallet}`,
       },
       {
         by: 'agent',
@@ -187,8 +198,6 @@ export type LoginCommandOptions = {
   network: Network
   /** Add `--check`. */
   check?: boolean
-  /** Add `--fresh`. */
-  fresh?: boolean
   /** Scopes to pass as repeated `--scopes` flags. */
   scopes?: readonly ScopeId[] | undefined
   /** The Grant node to ask for, as `--encrypt` or `--group`. */
@@ -204,42 +213,14 @@ export type LoginCommandOptions = {
 export function loginCommand(options: LoginCommandOptions): string {
   const parts = [`filecoin login --network ${options.network}`]
   if (options.check) parts.push('--check')
-  if (options.fresh) parts.push('--fresh')
   for (const scope of options.scopes ?? []) parts.push(`--scopes ${scope}`)
   if (options.node !== undefined) parts.push(grantFlag(options.node))
   return parts.join(' ')
 }
 
-/**
- * `next` steps for a command the agent runs only after the user agrees: a
- * `by: 'user'` step that names the decision, then the command `by: 'agent'`.
- * clipact's contract makes every `by: 'user'` step stop the agent, so a
- * command on that step would read as one the user must run.
- *
- * @see https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/guidelines.md#errors-next-steps-and-retries
- */
-export function afterUserAgrees(decision: string, command: string): Next[] {
-  return [
-    { by: 'user', description: decision },
-    { by: 'agent', command, description: 'Run after the user agrees' },
-  ]
-}
-
-/**
- * `next` steps that replace the saved key with `command`. The agent runs it
- * when the key holds no scope. A key that holds one keeps working, so the user
- * decides whether to give it up.
- */
-export function replaceSteps(
-  held: readonly ScopeId[],
-  command: string,
-  description: string
-): Next[] {
-  if (held.length === 0) return [{ by: 'agent', command, description }]
-  return afterUserAgrees(
-    `Decide whether to replace the saved session key, which still holds ${held.join(', ')}, with a new one the wallet owner approves`,
-    command
-  )
+/** Build a `filecoin logout` command line for a `next` step. */
+export function logoutCommand(network: Network): string {
+  return `filecoin logout --network ${network}`
 }
 
 /**
@@ -300,24 +281,23 @@ export async function missingScopes(
 export type ScopesMissingOptions = {
   /** Scopes the command needs and the key lacks. */
   missing: readonly ScopeId[]
-  /** Every scope the key still holds on chain, requested or not. */
-  held: readonly ScopeId[]
   /**
-   * The `filecoin login --fresh` command that replaces the saved key. Left
-   * out for a key from `FILECOIN_SESSION_KEY`, which `filecoin login` can't
-   * replace.
+   * The `filecoin login` command that authorizes the missing scopes on the
+   * saved key (or generates a new key if every scope expired). Left out for a
+   * key from `FILECOIN_SESSION_KEY`, which `filecoin login` can't update.
    */
   command?: string | undefined
 }
 
 /**
- * `session_expired` from {@link requireSession}. The agent replaces a saved
- * key that holds no scope. A key that still holds one keeps working for other
- * commands, so the user decides whether to give it up. A key from
+ * `session_expired` from {@link requireSession}. For a saved key, the agent
+ * runs `filecoin login` directly: it re-authorizes the same key when live
+ * scopes remain, or creates a new key when every scope expired, and returns
+ * `login_pending` with the console link for the user. A key from
  * `FILECOIN_SESSION_KEY` is the user's to renew or replace.
  */
 export function scopesMissing(options: ScopesMissingOptions): CliError {
-  const { missing, held, command } = options
+  const { missing, command } = options
   const next: Next[] =
     command === undefined
       ? [
@@ -326,11 +306,14 @@ export function scopesMissing(options: ScopesMissingOptions): CliError {
             description: `Have the wallet owner authorize the key in FILECOIN_SESSION_KEY for ${missing.join(', ')}, or set FILECOIN_SESSION_KEY and FILECOIN_ROOT_ADDRESS to a key that has them`,
           },
         ]
-      : replaceSteps(
-          held,
-          command,
-          'Authorize a new session key with the needed scopes'
-        )
+      : [
+          {
+            by: 'agent',
+            command,
+            description:
+              'Start a login for the missing scopes, then relay the approval link it returns to the user',
+          },
+        ]
   return new CliError({
     code: ErrorCodes.sessionExpired,
     message: `The session key is missing or expired for: ${missing.join(', ')}.`,
@@ -342,8 +325,7 @@ export function scopesMissing(options: ScopesMissingOptions): CliError {
 /**
  * Build a session key and check on-chain that it holds `scopes`. The SDK's
  * signing helpers do not check permissions, so this runs before every
- * mutation. Reads all scope expiries in a single RPC call so both missing
- * scopes and held scopes are classified locally.
+ * mutation.
  *
  * @see https://github.com/FilOzone/synapse-sdk/blob/master/docs/src/content/docs/developer-guides/session-keys.mdx
  */
@@ -354,29 +336,20 @@ export async function requireSession(
   const credentials = resolveCredentials(app)
   if (!credentials) throw notLoggedIn(app.network)
   const sessionKey = sessionKeyFor(app, credentials)
-  const expirations = await readExpirations({
-    client: app.client,
-    root: sessionKey.rootAddress,
-    signer: sessionKey.address,
-  })
-  const { missing } = classifyScopes(scopes, expirations)
+  const missing = await missingScopes(app, sessionKey, scopes)
   if (missing.length > 0) {
     if (credentials.source === 'env') {
-      throw scopesMissing({ missing, held: [] })
+      throw scopesMissing({ missing })
     }
-    // Whether the key still works depends on every scope it holds, not only
-    // the ones its saved request names: the owner can change the request.
-    const { granted: held } = classifyScopes(SCOPE_IDS, expirations)
-    // `filecoin login --fresh` keeps the saved scopes, so name any it lacks.
+    // `filecoin login` keeps the saved scopes when omitted, so include any
+    // needed scope that the saved key never requested.
     const saved = app.config.get(`sessions.${app.network}`)
     const base = saved ? savedScopes(saved) : DEFAULT_SCOPES
     const extra = missing.filter((scope) => !base.includes(scope))
     throw scopesMissing({
       missing,
-      held,
       command: loginCommand({
         network: app.network,
-        fresh: true,
         scopes: extra.length > 0 ? [...base, ...extra] : undefined,
       }),
     })
