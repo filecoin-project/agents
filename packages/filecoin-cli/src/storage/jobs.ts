@@ -1,16 +1,15 @@
 import { createReadStream } from 'node:fs'
-import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { lstat, rm, stat } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   ENCRYPTED_FILE_NAME,
   type SessionCredentials as EncryptionSession,
 } from '@filecoin-project/encryption/envelope'
 import * as Piece from '@filoz/synapse-core/piece'
-import type { Commit } from '@filoz/synapse-core/sp'
 import { type MetadataObject, SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
 import { CliError, isCliError } from 'clipact'
-import type { Address, Hex } from 'viem'
+import type { Hex } from 'viem'
 import {
   ErrorCodes,
   invalidInput,
@@ -27,8 +26,6 @@ import {
   type Checkpoint,
   createOperation,
   getOperation,
-  isAlive,
-  type LegacyCommit,
   type Operation,
   type Removal,
   releaseOperation,
@@ -43,10 +40,10 @@ import {
 } from '../state/resources.ts'
 import { type DfsCar, planDirectory, planFile } from './dfs-car.ts'
 import {
+  changedEncrypted,
   encryptedSize,
   inspectEncrypted,
   planEncrypted,
-  STAGING_PID_FILE,
   stageEncrypted,
 } from './encrypt.ts'
 import { listEntries } from './pack.ts'
@@ -58,11 +55,13 @@ import {
   selectSecondary,
   storeSecondaryCopy,
 } from './secondary-copy.ts'
-import type {
-  CommittedPiece,
-  Placement,
-  StorageBackend,
-  UploadQuote,
+import {
+  type CommittedPiece,
+  fromSavedPlacement,
+  type Placement,
+  type StorageBackend,
+  toSavedPlacement,
+  type UploadQuote,
 } from './types.ts'
 import { type RetrievalUrls, resourceUrls, retrievalUrls } from './urls.ts'
 
@@ -226,14 +225,6 @@ async function inspectSource(options: StartPutOptions): Promise<PutSource> {
 }
 
 /**
- * Storage format of a saved put. Operations saved before `format` existed
- * stored folders as CARs and files raw.
- */
-function formatOf(input: Operation['input']): StorageFormat {
-  return input.format ?? (input.kind === 'folder' ? 'car' : 'raw')
-}
-
-/**
  * Validate the input, save a new put operation before any external mutation,
  * then run it.
  */
@@ -265,43 +256,6 @@ export async function startPut(
   return result
 }
 
-/** Staging directories currently being written by this process. */
-const activeStaging = new Set<string>()
-
-/**
- * Remove orphaned `staging/op_*` directories left behind by a hard crash
- * (such as SIGKILL or power loss) during staging before `createOperation`
- * saved the row. Saved operations and directories held by a live sibling
- * process are left untouched.
- */
-async function sweepOrphanedStaging(ctx: JobContext): Promise<void> {
-  const root = dirname(ctx.stagingDir('op_probe'))
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith('op_')) continue
-    const dir = join(root, entry.name)
-    if (activeStaging.has(dir)) continue
-    if (getOperation(ctx.db, entry.name)) continue
-    const rawPid = await readFile(join(dir, STAGING_PID_FILE), 'utf8').catch(
-      () => undefined
-    )
-    const pid = rawPid == null ? Number.NaN : Number(rawPid.trim())
-    if (
-      Number.isInteger(pid) &&
-      pid > 0 &&
-      pid !== process.pid &&
-      isAlive(pid)
-    ) {
-      continue
-    }
-    // Recheck `state.db` right before deletion: a sibling commits its
-    // operation row before deleting `.staging-pid`, so a row created during
-    // our `readFile` await is guaranteed to be visible here.
-    if (getOperation(ctx.db, entry.name)) continue
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
-  }
-}
-
 /** Options for {@link startEncryptedPut}. */
 export type StartEncryptedPutOptions = {
   path: string
@@ -321,10 +275,10 @@ export type StartEncryptedPutOptions = {
 
 /**
  * Encrypt a file or folder and store it like a plain put. The input is
- * walked, planned, preflight-quoted against the inner CAR lower bound,
- * encrypted, and staged as `encrypted.fee` before the operation is saved, so
- * nothing paid runs and no large file is staged when funds are short, and the
- * saved operation never records where the input was. The rest is a put of the
+ * walked, planned, preflight-quoted against `encryptedSize`, encrypted, and
+ * staged as `encrypted.fee` before the operation is saved, so nothing paid
+ * runs and no large file is staged when funds are short, and the saved
+ * operation never records where the input was. The rest is a put of the
  * staged file, which a resume uploads as it is.
  *
  * @see ../../../../docs/filecoin/encryption.md#what-the-cli-has-to-match
@@ -342,89 +296,56 @@ export async function startEncryptedPut(
     signal: ctx.signal,
   })
   ctx.signal?.throwIfAborted()
-  const metadata = { ...CAR_DATA_SET_METADATA, ...options.dataSetMetadata }
-  ctx.progress?.({
-    phase: 'encrypting',
-    message: 'Checking funds',
-  })
-  const primary = await ctx.backend.selectPlacement({
-    metadata,
+  ctx.progress?.({ phase: 'encrypting', message: 'Checking funds' })
+  const { quote } = await priceOn(ctx.backend, {
+    metadata: { ...CAR_DATA_SET_METADATA, ...options.dataSetMetadata },
     providerId: options.providerId,
+    size: encryptedSize(plan, options.group),
+    signal: ctx.signal,
   })
-  // secondary-copy: remove to go back to one copy, and quote [primary].
-  let secondary: Placement | undefined
-  try {
-    secondary = await selectSecondary(ctx.backend, { metadata, primary })
-  } catch (error) {
-    if (ctx.signal?.aborted) throw error
-  }
-  const placements = secondary ? [primary, secondary] : [primary]
-  // Gate on `plan.contentLength`, a strict lower bound of the outer CAR, so a
-  // wallet funded for the exact outer CAR is never rejected early. When that
-  // check fails, report the deposit for `encryptedSize` (the upper bound,
-  // matching `--dry-run`) so one deposit covers the outer CAR after staging.
-  const quote = await ctx.backend.quote({
-    size: plan.contentLength,
-    placements,
-  })
-  if (!quote.ready) {
-    const upper = await ctx.backend.quote({
-      size: encryptedSize(plan, options.group),
-      placements,
-    })
-    throw insufficientFunds(upper.ready ? quote : upper)
-  }
+  if (!quote.ready) throw insufficientFunds(quote)
   ctx.signal?.throwIfAborted()
   const id = createId('op')
   const dataSets = await ctx.backend.listDataSets()
   ctx.signal?.throwIfAborted()
-  await sweepOrphanedStaging(ctx)
   ctx.progress?.({
     phase: 'encrypting',
     message: `Encrypting ${source.kind === 'folder' ? `${source.files} file(s)` : 'the file'}`,
   })
   const dir = ctx.stagingDir(id)
-  activeStaging.add(dir)
+  const staged = await stageEncrypted({
+    source,
+    plan,
+    dir,
+    credentials: options.credentials,
+    dataSets,
+    group: options.group,
+    network: options.network,
+    signal: ctx.signal,
+  })
   let op: Operation
   try {
-    const staged = await stageEncrypted({
-      source,
-      plan,
-      dir,
-      credentials: options.credentials,
-      dataSets,
-      group: options.group,
-      network: options.network,
-      signal: ctx.signal,
+    op = createOperation(ctx.db, {
+      id,
+      action: 'put',
+      resourceRef: createId('res'),
+      chainId: ctx.chainId,
+      payer: ctx.payer,
+      input: {
+        name: options.name ?? ENCRYPTED_FILE_NAME,
+        kind: source.kind,
+        format: 'car',
+        encrypted: true,
+        ...(staged.group == null ? {} : { group: staged.group }),
+        dataSetMetadata: staged.dataSetMetadata,
+        providerId: options.providerId?.toString(),
+        // secondary-copy: remove to go back to one copy.
+        copies: REQUESTED_COPIES,
+      },
     })
-    try {
-      op = createOperation(ctx.db, {
-        id,
-        action: 'put',
-        resourceRef: createId('res'),
-        chainId: ctx.chainId,
-        payer: ctx.payer,
-        input: {
-          name: options.name ?? ENCRYPTED_FILE_NAME,
-          kind: source.kind,
-          format: 'car',
-          encrypted: true,
-          ...(staged.group == null ? {} : { group: staged.group }),
-          dataSetMetadata: staged.dataSetMetadata,
-          providerId: options.providerId?.toString(),
-          // secondary-copy: remove to go back to one copy.
-          copies: REQUESTED_COPIES,
-        },
-      })
-    } catch (error) {
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined)
-      throw error
-    }
-    await rm(join(dir, STAGING_PID_FILE), { force: true }).catch(
-      () => undefined
-    )
-  } finally {
-    activeStaging.delete(dir)
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    throw error
   }
   const result = await runOperation(ctx, op.id)
   if (result.state !== 'ready') {
@@ -500,6 +421,7 @@ export async function estimatePut(
       metadata: metadataFor(source.format),
       providerId: options.providerId,
       size: estimate.size,
+      signal: options.signal,
     })),
   }
 }
@@ -552,6 +474,7 @@ export async function estimateEncryptedPut(
       metadata: { ...CAR_DATA_SET_METADATA, ...options.dataSetMetadata },
       providerId: options.providerId,
       size: estimate.size,
+      signal: options.signal,
     })),
   }
 }
@@ -563,18 +486,28 @@ async function priceOn(
     metadata: MetadataObject
     providerId?: bigint | undefined
     size: number
+    signal?: AbortSignal | undefined
   }
-): Promise<Pick<PutEstimate, 'placement' | 'secondaryPlacement' | 'quote'>> {
+): Promise<{
+  placement: Placement
+  secondaryPlacement?: Placement
+  quote: UploadQuote
+}> {
   const { metadata } = options
   const placement = await backend.selectPlacement({
     metadata,
     providerId: options.providerId,
   })
   // secondary-copy: remove to go back to one copy.
-  const secondaryPlacement = await selectSecondary(backend, {
-    metadata,
-    primary: placement,
-  })
+  let secondaryPlacement: Placement | undefined
+  try {
+    secondaryPlacement = await selectSecondary(backend, {
+      metadata,
+      primary: placement,
+    })
+  } catch (error) {
+    if (options.signal?.aborted) throw error
+  }
   const quote = await backend.quote({
     size: options.size,
     placements: secondaryPlacement
@@ -715,8 +648,11 @@ function metadataFor(format: StorageFormat) {
  * `foc/gkid`, and `foc/kc`, so its copies never share a data set with plain
  * uploads, whose metadata must match exactly.
  */
-function metadataOf(input: Operation['input']): MetadataObject {
-  const metadata = metadataFor(formatOf(input))
+function metadataOf(
+  input: Operation['input'],
+  format: StorageFormat
+): MetadataObject {
+  const metadata = metadataFor(format)
   return input.encrypted
     ? { ...metadata, ...input.dataSetMetadata }
     : { ...metadata }
@@ -759,8 +695,10 @@ function save(
  */
 async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
   const { input } = op
+  const format = input.format
+  if (!format) throw unsupportedLegacyOperation(op)
+  const metadata = metadataOf(input, format)
   const kind = input.kind ?? 'file'
-  const format = formatOf(input)
   const name = input.name ?? 'upload'
   const signal = ctx.signal
   // An encrypted put uploads the `encrypted.fee` it staged before it saved
@@ -784,7 +722,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       ctx.progress?.({ phase: 'packing', message: `Packing ${label}` })
       signal?.throwIfAborted()
       if (encrypted) await assertStaged(op, sourcePath)
-      await lstatSource(sourcePath, symlinked)
+      else await lstatSource(sourcePath, symlinked)
       const plan = kind === 'folder' && !encrypted ? planDirectory : planFile
       car = await plan(sourcePath, {
         ...PACK_OPTIONS,
@@ -795,25 +733,21 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       const rootCid = car.rootCid.toString()
       if (op.checkpoint.rootCid && op.checkpoint.rootCid !== rootCid) {
         throw encrypted
-          ? stagingChanged(op)
+          ? changedEncrypted(
+              `The encrypted.fee that operation ${op.id} staged changed since it started.`,
+              'Run filecoin put --encrypt again on the same input'
+            )
           : sourceChanged(
               `${sourcePath} changed since operation ${op.id} started.`,
               sourcePath
             )
       }
-      // A PieceCID saved without `stored` is from a staged CAR of an older
-      // version. The DFS CAR has other bytes, so the upload replaces it.
-      op = save(
-        ctx,
-        op,
-        { rootCid, size: car.size, pieceCid: undefined },
-        'storing'
-      )
+      op = save(ctx, op, { rootCid, size: car.size }, 'storing')
     }
     const size = op.checkpoint.size
     if (size == null) throw new Error(`Operation ${op.id} has no CAR size.`)
     assertPieceSize(size)
-    ;({ op, placement } = await place(ctx, op, size))
+    ;({ op, placement } = await place(ctx, op, size, metadata))
 
     // Second pass: stream the CAR to the provider, which hashes it on the
     // way. The PieceCID is known only afterward, so `hasPiece` cannot skip
@@ -840,7 +774,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       )
     }
     op = save(ctx, op, { pieceCid, size }, 'storing')
-    ;({ op, placement } = await place(ctx, op, size))
+    ;({ op, placement } = await place(ctx, op, size, metadata))
 
     // Upload unless the provider already has the piece.
     if (!stored) {
@@ -892,6 +826,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     ctx,
     op,
     placement,
+    metadata,
     { pieceCid, name },
     format === 'car' ? reportLink : undefined
   )
@@ -901,7 +836,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
   const secondary = await storeSecondaryCopy(ctx, op, {
     primary: placement,
     pieceCid,
-    metadata: metadataOf(input),
+    metadata,
     pieceMetadata: pieceMetadataFor(op, name),
   })
   op = secondary.op
@@ -944,7 +879,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
     dataSetId: committed.dataSetId.toString(),
     pieceId: committed.pieceId.toString(),
   })
-  if (format === 'car') {
+  if (encrypted) {
     await rm(ctx.stagingDir(op.id), { recursive: true, force: true }).catch(
       () => undefined
     )
@@ -978,20 +913,6 @@ async function assertStaged(op: Operation, path: string): Promise<void> {
   })
 }
 
-/** `source_changed` for a staged `encrypted.fee` that no longer matches. */
-function stagingChanged(op: Operation): CliError {
-  return new CliError({
-    code: ErrorCodes.sourceChanged,
-    message: `The encrypted.fee that operation ${op.id} staged changed since it started.`,
-    next: [
-      {
-        by: 'agent',
-        description: 'Run filecoin put --encrypt again on the same input',
-      },
-    ],
-  })
-}
-
 /**
  * Choose a provider for `size` bytes once and check the payer can afford
  * it. A resume reuses the saved placement.
@@ -999,40 +920,34 @@ function stagingChanged(op: Operation): CliError {
 async function place(
   ctx: JobContext,
   op: Operation,
-  size: number
+  size: number,
+  metadata: MetadataObject
 ): Promise<{ op: Operation; placement: Placement }> {
-  const saved = placementOf(op.checkpoint)
+  const saved = fromSavedPlacement(op.checkpoint)
   if (saved) return { op, placement: saved }
   ctx.progress?.({
     phase: 'placing',
     message: 'Selecting a storage provider',
   })
-  const metadata = metadataOf(op.input)
   const placement = await ctx.backend.selectPlacement({
     metadata,
     providerId: op.input.providerId ? BigInt(op.input.providerId) : undefined,
   })
   // secondary-copy: remove to go back to one copy, and quote [placement].
-  let secondary: Placement | undefined
-  ;({ op, placement: secondary } = await planSecondaryCopy(ctx, op, {
+  const secondary = await planSecondaryCopy(ctx, op, {
     metadata,
     primary: placement,
-  }))
+  })
   const quote = await ctx.backend.quote({
     size,
-    placements: secondary ? [placement, secondary] : [placement],
+    placements: secondary.placement
+      ? [placement, secondary.placement]
+      : [placement],
   })
   if (!quote.ready) throw insufficientFunds(quote)
   op = save(ctx, op, {
-    providerId: placement.providerId.toString(),
-    serviceURL: placement.serviceURL,
-    payee: placement.payee,
-    ...(placement.dataSetId == null
-      ? {}
-      : {
-          dataSetId: placement.dataSetId.toString(),
-          clientDataSetId: placement.clientDataSetId?.toString(),
-        }),
+    ...toSavedPlacement(placement),
+    ...(secondary.checkpoint ? { secondary: secondary.checkpoint } : {}),
   })
   return { op, placement }
 }
@@ -1080,25 +995,19 @@ async function commit(
   ctx: JobContext,
   op: Operation,
   placement: Placement,
+  metadata: MetadataObject,
   piece: { pieceCid: string; name: string },
   onSent?: () => void
 ): Promise<CommittedPiece> {
-  const metadata = metadataOf(op.input)
   const pieceMetadata = pieceMetadataFor(op, piece.name)
-  let signed: Commit | undefined
-  if (op.checkpoint.commit) {
-    signed = toCommit(op.checkpoint.commit, {
-      placement,
-      payer: op.payer as Address,
-      pieceCid: piece.pieceCid,
-      metadata,
-      pieceMetadata,
-    })
+  let signed = op.checkpoint.commit
+  if (signed) {
+    if (!('kind' in signed)) throw unsupportedLegacyOperation(op)
     const landed = await ctx.backend.findCommit({ commit: signed })
     if (landed) return landed
   }
 
-  op = save(ctx, op, signed ? { commit: signed } : {}, 'committing')
+  op = save(ctx, op, {}, 'committing')
   if (!signed) {
     ctx.progress?.({ phase: 'committing', message: 'Signing the commit' })
     signed = await ctx.backend.signCommit({
@@ -1140,61 +1049,27 @@ async function commit(
     if (isCliError(error) && error.code === ErrorCodes.commitRejected) {
       // The transaction did not use the nonce; forget it so a resume sends
       // the same signature again.
-      save(ctx, op, { statusUrl: undefined, transactionHash: undefined })
+      save(ctx, op, { transactionHash: undefined })
     }
     throw error
   }
 }
 
 /**
- * The synapse-core {@link Commit} of a saved commit. A {@link LegacyCommit}
- * saved by `filecoin` 0.7.0 and earlier holds only the signature and its
- * IDs; the rest comes from the placement and the piece it was signed for.
- * `submitCommit` sends only the pieces' CIDs and the signed `extraData`.
+ * Error for an operation created by an older version of `filecoin` whose
+ * saved input or checkpoint lacks fields required to resume.
  */
-function toCommit(
-  saved: Commit | LegacyCommit,
-  signedFor: {
-    placement: Placement
-    payer: Address
-    pieceCid: string
-    metadata: MetadataObject
-    pieceMetadata: MetadataObject
-  }
-): Commit {
-  if ('kind' in saved) return saved
-  const { placement, payer } = signedFor
-  const pieces = [
-    { pieceCid: signedFor.pieceCid, metadata: signedFor.pieceMetadata },
-  ]
-  if (saved.created) {
-    if (saved.clientDataSetId == null) {
-      throw new Error('A saved create commit has no client data set ID.')
-    }
-    return {
-      kind: 'createDataSetAndAddPieces',
-      clientDataSetId: saved.clientDataSetId,
-      nonce: saved.nonce,
-      payee: placement.payee,
-      payer,
-      metadata: signedFor.metadata,
-      cdn: false,
-      pieces,
-      extraData: saved.extraData,
-    }
-  }
-  if (placement.dataSetId == null || placement.clientDataSetId == null) {
-    throw new Error('A saved add commit has no data set IDs.')
-  }
-  return {
-    kind: 'addPieces',
-    dataSetId: placement.dataSetId.toString(),
-    clientDataSetId: placement.clientDataSetId.toString(),
-    nonce: saved.nonce,
-    payer,
-    pieces,
-    extraData: saved.extraData,
-  }
+function unsupportedLegacyOperation(op: Operation): CliError {
+  return new CliError({
+    code: ErrorCodes.operationFailed,
+    message: `Operation ${op.id} was created by an older version of filecoin and cannot be resumed. Run filecoin ${op.action} again.`,
+    next: [
+      {
+        by: 'agent',
+        description: `Run filecoin ${op.action} again`,
+      },
+    ],
+  })
 }
 
 /** Error returned when the payer cannot cover an upload. */
@@ -1222,24 +1097,6 @@ function insufficientFunds(quote: UploadQuote): CliError {
       },
     ],
   })
-}
-
-/** Rebuild a saved placement from a checkpoint. */
-function placementOf(checkpoint: Checkpoint): Placement | undefined {
-  if (!(checkpoint.providerId && checkpoint.serviceURL && checkpoint.payee)) {
-    return undefined
-  }
-  return {
-    providerId: BigInt(checkpoint.providerId),
-    serviceURL: checkpoint.serviceURL,
-    payee: checkpoint.payee as `0x${string}`,
-    ...(checkpoint.dataSetId && checkpoint.clientDataSetId
-      ? {
-          dataSetId: BigInt(checkpoint.dataSetId),
-          clientDataSetId: BigInt(checkpoint.clientDataSetId),
-        }
-      : {}),
-  }
 }
 
 /** A stored copy a delete may remove, from local state or filecoin-api. */
@@ -1339,32 +1196,10 @@ export async function startRemove(
   return result
 }
 
-/**
- * The copies a delete removes. A delete saved before deletes took targets
- * other than refs removes copies of its one resource, so each copy gets the
- * operation's ref. A delete saved by `filecoin` 0.7.0 and earlier names its
- * one copy, and its transaction, in flat checkpoint fields.
- */
+/** The copies a delete removes. */
 function removalsOf(op: Operation): Removal[] {
-  const { removals, providerId, serviceURL, dataSetId, pieceId } = op.checkpoint
-  const ref = op.input.target === undefined ? op.resourceRef : undefined
-  const owned = (removal: Removal): Removal =>
-    ref && !removal.resourceRef ? { ...removal, resourceRef: ref } : removal
-  if (removals) return removals.map(owned)
-  if (!(serviceURL && dataSetId && pieceId)) {
-    throw new Error(`Operation ${op.id} is missing its removal target.`)
-  }
-  return [
-    owned({
-      providerId: providerId ?? '',
-      serviceURL,
-      dataSetId,
-      pieceId,
-      ...(op.checkpoint.transactionHash
-        ? { transactionHash: op.checkpoint.transactionHash }
-        : {}),
-    }),
-  ]
+  if (!op.checkpoint.removals) throw unsupportedLegacyOperation(op)
+  return op.checkpoint.removals
 }
 
 /** Shape a saved removal for command output. */
@@ -1434,7 +1269,7 @@ async function runRemove(
   const removals = removalsOf(op)
   const resumed = op.phase !== 'queued'
   const saveRemovals = () => {
-    op = save(ctx, op, { removals, transactionHash: undefined })
+    op = save(ctx, op, { removals })
   }
   op = save(ctx, op, {}, 'removing')
   for (const [index, removal] of removals.entries()) {

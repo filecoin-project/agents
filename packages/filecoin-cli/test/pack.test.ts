@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
-import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -175,49 +175,9 @@ test('listEntries rejects names with a backslash', POSIX_ONLY, async () => {
     details: [
       { path: 'path', message: 'a\\b has a backslash in its name' },
       { path: 'path', message: 'dir\\ has a backslash in its name' },
-      { path: 'path', message: 'dir\\/link is a symlink' },
     ],
   })
 })
-
-test(
-  'an unreadable rejected directory is still reported',
-  POSIX_ONLY,
-  async () => {
-    const root = await tempDir()
-    const dir = await site(root)
-    // One that cannot be listed, and one whose entries cannot be read.
-    const locked = join(dir, 'a\\')
-    const listOnly = join(dir, 'b\\')
-    for (const path of [locked, listOnly]) {
-      await mkdir(path)
-      await writeFile(join(path, 'f'), 'f')
-    }
-    // One with a supported name, below a rejected directory.
-    const nested = join(dir, 'c\\', 'sub')
-    await mkdir(nested, { recursive: true })
-    await symlink('missing', join(dir, 'link'))
-    await chmod(nested, 0o000)
-    await chmod(locked, 0o000)
-    await chmod(listOnly, 0o400)
-
-    try {
-      await assert.rejects(listEntries(dir), {
-        code: 'invalid_input',
-        details: [
-          { path: 'path', message: 'a\\ has a backslash in its name' },
-          { path: 'path', message: 'b\\ has a backslash in its name' },
-          { path: 'path', message: 'c\\ has a backslash in its name' },
-          { path: 'path', message: 'link is a symlink' },
-        ],
-      })
-    } finally {
-      await chmod(locked, 0o700)
-      await chmod(listOnly, 0o700)
-      await chmod(nested, 0o700)
-    }
-  }
-)
 
 test(
   'a folder root name may hold or end in a backslash',

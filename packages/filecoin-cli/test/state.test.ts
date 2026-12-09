@@ -101,10 +101,10 @@ test('operations merge checkpoints and filter incomplete jobs', async () => {
     checkpoint: { pieceCid: 'p' },
     phase: 'storing',
   })
-  updateOperation(db, op.id, { checkpoint: { statusUrl: 's' } })
+  updateOperation(db, op.id, { checkpoint: { transactionHash: '0x01' } })
   assert.deepEqual(getOperation(db, op.id)?.checkpoint, {
     pieceCid: 'p',
-    statusUrl: 's',
+    transactionHash: '0x01',
   })
   assert.equal(
     listOperations(db, { ...scope, limit: 10, incomplete: true }).items.length,

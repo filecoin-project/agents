@@ -19,14 +19,21 @@ import * as SP from '@filoz/synapse-core/sp'
 import type { MetadataObject } from '@filoz/synapse-core/utils'
 import * as WarmStorage from '@filoz/synapse-core/warm-storage'
 import { isCliError } from 'clipact'
-import type { Address, Hex } from 'viem'
+import type { Hex } from 'viem'
 import type { App } from '../app.ts'
 import type { SessionKey } from '../auth/session.ts'
 import { ErrorCodes } from '../errors.ts'
 import { type Operation, updateOperation } from '../state/operations.ts'
 import type { Copy } from '../state/resources.ts'
 import type { JobContext } from './jobs.ts'
-import { type Placement, type StorageBackend, toPlacement } from './types.ts'
+import {
+  fromSavedPlacement,
+  type Placement,
+  type SavedPlacement,
+  type StorageBackend,
+  toPlacement,
+  toSavedPlacement,
+} from './types.ts'
 
 /** Copies a put asks for: one, plus the second copy of this file. */
 export const REQUESTED_COPIES = 2
@@ -39,15 +46,6 @@ const MAX_ATTEMPTS = 3
 
 /** A provider that failed to store the second copy, and why. */
 export type CopyFailure = { providerId?: string; error: string }
-
-/** A {@link Placement} saved as JSON: IDs are decimal strings. */
-type SavedPlacement = {
-  providerId: string
-  serviceURL: string
-  payee: string
-  dataSetId?: string
-  clientDataSetId?: string
-}
 
 /**
  * Progress of the second copy, saved as `checkpoint.secondary`. Each field
@@ -162,35 +160,35 @@ export async function selectSecondary(
 }
 
 /**
- * Choose and save the second copy's provider before anything is uploaded,
- * so the funds check covers both copies. A failure here is not fatal: the
- * put goes on and {@link storeSecondaryCopy} tries again after the first
- * copy confirms.
+ * Choose the second copy's provider in memory before the funds check covers
+ * both copies. A failure here is not fatal: the returned `checkpoint` records
+ * it and {@link storeSecondaryCopy} tries again after the first copy confirms.
+ * The caller persists `checkpoint` alongside the primary placement once
+ * `quote.ready` passes.
  */
 export async function planSecondaryCopy(
   ctx: JobContext,
   op: Operation,
   options: { metadata: MetadataObject; primary: Placement }
-): Promise<{ op: Operation; placement?: Placement }> {
-  if (!wantsSecondary(op)) return { op }
-  let saved = apart(
-    op.checkpoint.secondary ?? { failures: [] },
-    options.primary
-  )
+): Promise<{ checkpoint?: SecondaryCheckpoint; placement?: Placement }> {
+  if (!wantsSecondary(op)) return {}
+  let saved = op.checkpoint.secondary ?? { failures: [] }
   if (!saved.placement && !saved.exhausted) {
     try {
       const placement = await selectSecondary(ctx.backend, options)
       saved = placement
-        ? { ...saved, placement: toSaved(placement) }
+        ? { ...saved, placement: toSavedPlacement(placement) }
         : noProviderLeft(saved)
     } catch (error) {
       if (ctx.signal?.aborted) throw error
       saved = withFailure(saved, error)
     }
-    op = persist(ctx, op, saved)
   }
-  const placement = saved.placement && fromSaved(saved.placement)
-  return placement ? { op, placement } : { op }
+  const placement = saved.placement && fromSavedPlacement(saved.placement)
+  return {
+    checkpoint: saved,
+    ...(placement ? { placement } : {}),
+  }
 }
 
 /** What {@link storeSecondaryCopy} reports. */
@@ -225,7 +223,7 @@ export async function storeSecondaryCopy(
 ): Promise<SecondaryCopyResult> {
   if (!wantsSecondary(op)) return { op, failures: [] }
   const { backend } = ctx
-  let saved = apart(op.checkpoint.secondary ?? { failures: [] }, piece.primary)
+  let saved = op.checkpoint.secondary ?? { failures: [] }
   const save = (next: SecondaryCheckpoint) => {
     saved = next
     op = persist(ctx, op, saved)
@@ -276,11 +274,13 @@ export async function storeSecondaryCopy(
           excludeProviderIds: excluded(saved, piece.primary),
         })
         save(
-          next ? { ...saved, placement: toSaved(next) } : noProviderLeft(saved)
+          next
+            ? { ...saved, placement: toSavedPlacement(next) }
+            : noProviderLeft(saved)
         )
         if (!next) break
       }
-      const target = fromSaved(saved.placement as SavedPlacement)
+      const target = fromSavedPlacement(saved.placement as SavedPlacement)
       if (!saved.commit) {
         const signed = await backend.signCommit({
           placement: target,
@@ -313,7 +313,7 @@ export async function storeSecondaryCopy(
     }
 
     const signed = saved.commit as Commit
-    const target = fromSaved(saved.placement as SavedPlacement)
+    const target = fromSavedPlacement(saved.placement as SavedPlacement)
     ctx.progress?.({
       phase: 'copying',
       message:
@@ -334,47 +334,21 @@ export async function storeSecondaryCopy(
   }
 }
 
-/**
- * Copies requested and failed tries of a finished put, for its output.
- * Puts saved by `filecoin` 0.7.0 and earlier asked for one copy.
- */
+/** Copies requested and failed tries of a finished put, for its output. */
 export function copyReport(op: Operation): {
   requestedCopies: number
   copyFailures?: CopyFailure[]
 } {
   const failures = op.checkpoint.secondary?.failures ?? []
   return {
-    requestedCopies: op.input.copies ?? 1,
+    requestedCopies: op.input.copies ?? REQUESTED_COPIES,
     ...(failures.length > 0 ? { copyFailures: failures } : {}),
   }
 }
 
-/**
- * Whether a put asked for the second copy. Puts saved by `filecoin` 0.7.0
- * and earlier did not, and their quote priced one copy.
- */
+/** Whether a put asked for the second copy. */
 function wantsSecondary(op: Operation): boolean {
-  return (op.input.copies ?? 1) >= REQUESTED_COPIES
-}
-
-/**
- * Forget a saved second placement on the first copy's provider. A put that
- * stopped at the funds check saved the second placement but not the first,
- * so a resume can choose that same provider for the first copy. A signed
- * commit is kept: it is signed only after the first copy confirms.
- */
-function apart(
-  saved: SecondaryCheckpoint,
-  primary: Placement
-): SecondaryCheckpoint {
-  if (
-    saved.commit ||
-    saved.placement?.providerId !== primary.providerId.toString()
-  ) {
-    return saved
-  }
-  const { placement: _, pulled: __, ...rest } = saved
-  return rest
+  return (op.input.copies ?? REQUESTED_COPIES) >= REQUESTED_COPIES
 }
 
 /** Save the second copy's checkpoint, and the phase when given. */
@@ -429,36 +403,6 @@ function excluded(saved: SecondaryCheckpoint, primary: Placement): bigint[] {
     if (failure.providerId) ids.add(BigInt(failure.providerId))
   }
   return [...ids]
-}
-
-/** Save a placement as JSON. */
-function toSaved(placement: Placement): SavedPlacement {
-  return {
-    providerId: placement.providerId.toString(),
-    serviceURL: placement.serviceURL,
-    payee: placement.payee,
-    ...(placement.dataSetId == null || placement.clientDataSetId == null
-      ? {}
-      : {
-          dataSetId: placement.dataSetId.toString(),
-          clientDataSetId: placement.clientDataSetId.toString(),
-        }),
-  }
-}
-
-/** Rebuild a saved placement. */
-function fromSaved(saved: SavedPlacement): Placement {
-  return {
-    providerId: BigInt(saved.providerId),
-    serviceURL: saved.serviceURL,
-    payee: saved.payee as Address,
-    ...(saved.dataSetId && saved.clientDataSetId
-      ? {
-          dataSetId: BigInt(saved.dataSetId),
-          clientDataSetId: BigInt(saved.clientDataSetId),
-        }
-      : {}),
-  }
 }
 
 /** The resource copy of a confirmed second copy. */

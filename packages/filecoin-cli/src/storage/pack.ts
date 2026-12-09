@@ -162,34 +162,24 @@ export async function listEntries(
   const files: PackEntry[] = []
   const directories: string[] = []
   const unsupported: UnsupportedEntry[] = []
-  /**
-   * Add the entries under `dir` to the lists, depth first. `rejected` means
-   * that `dir` or a directory above it is already reported, so failing to read
-   * there is not an error.
-   */
-  async function walk(dir: string, rejected = false): Promise<void> {
+  /** Add the entries under `dir` to the lists, depth first. */
+  async function walk(dir: string): Promise<void> {
     options.signal?.throwIfAborted()
-    /** Ignore a filesystem error under a rejected directory. */
-    const ignore = (error: unknown): undefined => {
-      if (options.signal?.aborted) throw error
-      if (!rejected) throw error
-    }
-    const names = ((await readdir(dir).catch(ignore)) ?? []).sort()
-    options.signal?.throwIfAborted()
+    const names = (await readdir(dir)).sort()
     for (const name of names) {
       options.signal?.throwIfAborted()
       if (!options.includeHidden && name.startsWith('.')) continue
       const path = join(dir, name)
-      const stats = await lstat(path).catch(ignore)
-      options.signal?.throwIfAborted()
-      if (!stats) continue
+      const stats = await lstat(path)
       const rel = relative(root, path).split(sep).join('/')
       const kind = unsupportedKind(name, stats)
-      if (kind) unsupported.push({ path: rel, kind })
-      // A rejected directory is still walked, to list what it holds.
+      if (kind) {
+        unsupported.push({ path: rel, kind })
+        continue
+      }
       if (stats.isDirectory()) {
         directories.push(rel)
-        await walk(path, rejected || kind !== undefined)
+        await walk(path)
       } else if (stats.isFile()) {
         files.push({ path: rel, size: stats.size })
       }
@@ -200,12 +190,10 @@ export async function listEntries(
       options.signal?.throwIfAborted()
       throw hiddenWalkError(error)
     })
-    options.signal?.throwIfAborted()
     if (unsupported.length > 0) throw hiddenEntries(unsupported)
     return { files, directories }
   }
   await walk(root)
-  options.signal?.throwIfAborted()
   if (unsupported.length > 0) throw unsupportedEntries(unsupported)
   return { files, directories }
 }
