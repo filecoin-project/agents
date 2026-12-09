@@ -200,8 +200,8 @@ describe('login --encrypt', () => {
     assert.equal(saved().grantRequest?.node, 'group:photos/2026')
   })
 
-  test('refuses a group path with an empty or padded name', async () => {
-    for (const group of ['a//b', '/a', 'a/ b']) {
+  test('refuses invalid group paths', async () => {
+    for (const group of ['a//b', '/a', 'a/ b', 'Team/a', 'caf\u00e9']) {
       const result = await login(['--group', group])
       assert.equal(result.error?.code, 'invalid_input', group)
     }
@@ -521,16 +521,15 @@ describe('filecoin grants request', () => {
     assert.equal(saved().grantRequest, undefined)
   })
 
-  test('pasting an unrelated group stays grant_pending and escapes unsafe characters', async () => {
+  test('pasting an unrelated group stays grant_pending and names both groups', async () => {
     const key = await approved()
     const rootGrant = await makeGrant({ sessionKey: key.privateKey as Hex })
     assert.equal((await grantsCmd(['import', rootGrant])).error, undefined)
-    const evilGroup = 'docs\n\x1b[31mFAKE\u202e'
-    const evilGrant = await makeGrant({
+    const otherGrant = await makeGrant({
       sessionKey: key.privateKey as Hex,
-      group: evilGroup,
+      group: 'docs',
     })
-    prompts.grant = () => Promise.resolve(evilGrant)
+    prompts.grant = () => Promise.resolve(otherGrant)
     const done = await invoke(
       cli,
       ['grants', 'request', '--group', 'photos', '--no-open', '--json'],
@@ -538,12 +537,7 @@ describe('filecoin grants request', () => {
     )
     const result = assertContract(done) as Result
     assert.equal(result.error?.code, 'grant_pending')
-    assert.ok(!result.error?.message.includes('\x1b'), 'no raw ESC')
-    assert.ok(!result.error?.message.includes('\u202e'), 'no raw bidi')
-    assert.match(
-      result.error?.message ?? '',
-      /docs\\n\\x1b\[31mFAKE\\u202e.*group photos/
-    )
+    assert.match(result.error?.message ?? '', /group docs.*group photos/)
     assert.equal(saved().grantRequest?.node, 'group:photos')
   })
 
@@ -637,7 +631,7 @@ describe('filecoin grants request', () => {
       FILECOIN_SESSION_KEY: generatePrivateKey(),
     })
     assert.equal(withEnv.error?.code, 'invalid_input')
-    for (const group of ['a//b', '/a', 'a/ b']) {
+    for (const group of ['a//b', '/a', 'a/ b', 'Team/a', 'caf\u00e9']) {
       const bad = await grantsCmd(['request', '--group', group])
       assert.equal(bad.error?.code, 'invalid_input', group)
     }
@@ -1016,8 +1010,8 @@ describe('filecoin grants import', () => {
     )
   })
 
-  test('a refused Grant asks again for the pending group, shell-quoted, with grants request', async () => {
-    const key = await approved(['--group', 'my photos/2026'])
+  test('a refused Grant asks again for the pending group with grants request', async () => {
+    const key = await approved(['--group', 'photos/2026'])
     const grant = await makeGrant({
       sessionKey: key.privateKey as Hex,
       ownerKey: STRANGER_KEY,
@@ -1026,7 +1020,7 @@ describe('filecoin grants import', () => {
     assert.deepEqual(steps(result), [
       [
         'agent',
-        "filecoin grants request --network calibration --group 'my photos/2026'",
+        'filecoin grants request --network calibration --group photos/2026',
       ],
     ])
     assert.equal(
