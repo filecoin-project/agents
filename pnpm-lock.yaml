@@ -371,8 +371,8 @@ importers:
         specifier: workspace:^
         version: link:../unixfs
       '@filoz/keysmith':
-        specifier: ^0.2.1
-        version: 0.2.1(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+        specifier: ^0.3.0
+        version: 0.3.0(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
       filecoin-encryption-envelope:
         specifier: ^0.1.2
         version: 0.1.2
@@ -972,8 +972,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@filoz/keysmith@0.2.1':
-    resolution: {integrity: sha512-7iYPlJ1vrL71L2yC5SqBp0K6XcOloEgUfVe9cvRUQmQJwbIOvlsBc9yRGSO4s4y32wcpshmpAL3bOIOhTHV43A==}
+  '@filoz/keysmith@0.3.0':
+    resolution: {integrity: sha512-3mHC0gdi+EcITziu/fyIakU8IF8QhaCPpUFo9eg19moNitnA5v6gxD8VatO2y4A8yAkFCJ8kcISo9qfTvooNSw==}
     peerDependencies:
       viem: 2.x
 
@@ -5121,7 +5121,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@filoz/keysmith@0.2.1(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))':
+  '@filoz/keysmith@0.3.0(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))':
     dependencies:
       '@noble/curves': 2.4.0
       '@noble/hashes': 2.4.0
