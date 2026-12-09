@@ -8,9 +8,9 @@ import { type GetGrants, grantsForGet } from '../auth/grants.ts'
 import { share } from '../commands/share.ts'
 import { ErrorCodes, notFound } from '../errors.ts'
 import type { Resource } from '../state/resources.ts'
-import { noopStaged, OutOfOrder, readRootFilePrefix } from '../storage/dag.ts'
+import { OutOfOrder, readRootFilePrefix } from '../storage/dag.ts'
 import { decryptFailure, verifyEnvelopePrefix } from '../storage/decrypt.ts'
-import { getPiece } from '../storage/piece-decrypt.ts'
+import { readPiecePrefix } from '../storage/piece-decrypt.ts'
 import { getUrl, providerIpfsUrl, providerPieceUrl } from '../storage/urls.ts'
 import { appFor, localResource, unknownTarget } from './context.ts'
 
@@ -33,43 +33,29 @@ async function readPieceLabels(options: {
   url: string
   pieceCid: string
   rootCid?: string | undefined
-  diskFirst?: boolean | undefined
   notFile?: (() => Error) | undefined
   grants: GetGrants
   app: App
   notFound?: (() => CliError) | undefined
   signal?: AbortSignal | undefined
 }): Promise<{ rootCid: string; labels: EnvelopeHeader['labels'] }> {
-  let verified: EnvelopeHeader['labels'] | undefined
-  const piece = await getPiece({
+  const { value, rootCid } = await readPiecePrefix({
     url: options.url,
     pieceCid: options.pieceCid,
     stagingDir: options.app.stagingDir('share'),
-    diskFirst: options.diskFirst,
     rootCid: options.rootCid,
     notFile: options.notFile,
-    decrypt: {
-      mode: 'require',
-      open: async (envelope) => {
-        const labels = await verifyEnvelopePrefix({
-          envelope,
-          grants: options.grants,
-          network: options.app.network,
-          drainRest: true,
-          signal: options.signal,
-        })
-        return noopStaged(() => {
-          verified = labels
-        })
-      },
-    },
+    read: (envelope) =>
+      verifyEnvelopePrefix({
+        envelope,
+        grants: options.grants,
+        network: options.app.network,
+        signal: options.signal,
+      }),
     ...(options.notFound ? { notFound: options.notFound } : {}),
     signal: options.signal,
   })
-  if (!('decrypted' in piece) || !verified) {
-    throw new Error('Piece verification ended without envelope labels.')
-  }
-  return { rootCid: piece.rootCid, labels: verified }
+  return { rootCid, labels: value }
 }
 
 /**
@@ -106,13 +92,10 @@ async function readManagedPieceLabels(
     return value
   } catch (error) {
     if (!(error instanceof OutOfOrder)) throw error
-    // Prefix walk already proved the CAR is out of order: download once to
-    // staging instead of retrying a streaming pass.
     const { labels } = await readPieceLabels({
       url,
       pieceCid: resource.pieceCid,
       rootCid,
-      diskFirst: true,
       grants,
       app,
       notFound: missing,

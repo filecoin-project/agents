@@ -15,6 +15,7 @@ import {
   schemas,
 } from 'clipact/testing'
 import { cli } from '../src/cli.ts'
+import { formatDisplayPath, safeToEcho } from '../src/errors.ts'
 import { openConfig, tempDir } from './helpers.ts'
 
 const SESSION_KEY = `0x${'11'.repeat(32)}`
@@ -411,4 +412,19 @@ test('status without a session reports none', async () => {
   assert.deepEqual(json, {
     data: { network: 'calibration', session: { state: 'none' } },
   })
+})
+
+test('formatDisplayPath and safeToEcho handle control, zero-width, line-separator, and bidi characters', () => {
+  assert.equal(
+    formatDisplayPath('report\x1b[2J\x07\n\u200b\u2028\u202e\ufeff.txt'),
+    'report\\x1b[2J\\x07\\n\\u200b\\u2028\\u202e\\ufeff.txt'
+  )
+  assert.equal(
+    formatDisplayPath('/tmp/café-日本語.txt'),
+    '/tmp/café-日本語.txt'
+  )
+  assert.equal(safeToEcho('bafy123'), true)
+  assert.equal(safeToEcho('bad\x1b[31m'), false)
+  assert.equal(safeToEcho('bad\u202e'), false)
+  assert.equal(safeToEcho('bad\u200b'), false)
 })

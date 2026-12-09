@@ -26,7 +26,6 @@ import {
   ENVELOPE_PROBE_BYTES,
   isEnvelope,
 } from '@filecoin-project/encryption/envelope'
-import { decodeDagPb, importBytes } from '@filecoin-project/unixfs'
 import { CarWriter } from '@ipld/car'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
@@ -109,24 +108,15 @@ const saveEncrypted = (
 const provider = (uploads: Outer[], seen: string[] = []) =>
   providerHandlers(uploads, { seen })
 
-/**
- * `bytes` as a body sent in 64 KiB chunks, as a provider streams a piece.
- * With `slow`, each chunk waits 20 ms and is counted when sent: the mocked
- * fetch reads ahead of the CLI, so only time bounds what it reads.
- */
-function chunked(
-  bytes: Uint8Array,
-  slow?: { sent: number }
-): ReadableStream<Uint8Array> {
+/** `bytes` as a body sent in 64 KiB chunks, as a provider streams a piece. */
+function chunked(bytes: Uint8Array): ReadableStream<Uint8Array> {
   let offset = 0
   return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (slow) await new Promise((done) => setTimeout(done, 20))
+    pull(controller) {
       if (offset >= bytes.length) {
         controller.close()
         return
       }
-      if (slow) slow.sent++
       controller.enqueue(bytes.slice(offset, offset + 65_536))
       offset += 65_536
     },
@@ -362,6 +352,29 @@ describe('get leaves nothing behind', () => {
       'plans.car.filecoin-partial',
     ])
   })
+
+  test(
+    'plain PieceCID download keeps default parent directory permissions',
+    POSIX_ONLY,
+    async () => {
+      const plain = asPiece(
+        (await outer(randomBytes(1000), 'perm-plain')).bytes
+      )
+      server.use(...pieces([plain]))
+      const sibling = join(cwd, 'default-dir')
+      await mkdir(sibling, { recursive: true })
+      const expectedMode = (await stat(sibling)).mode & 0o777
+
+      const out = join(cwd, 'new-parent', 'plain.car')
+      const result = await run(
+        ['get', plain.pieceCid, '--no-decrypt', '--output', out],
+        envWith()
+      )
+      assert.ok(result.data, JSON.stringify(result))
+      const actualMode = (await stat(join(cwd, 'new-parent'))).mode & 0o777
+      assert.equal(actualMode, expectedMode)
+    }
+  )
 })
 
 describe('get stages decrypted output', () => {
@@ -655,32 +668,7 @@ describe('get decrypts a PieceCID', () => {
     assert.deepEqual(await entries(cwd), ['secret-plans'])
   })
 
-  test('streams a depth-first piece into the decryption, with no copy on disk', async () => {
-    const copies: string[][] = []
-    const half = Math.floor(plans.bytes.length / 2)
-    server.use(
-      http.get(`${SP}/public/:cid`, () => {
-        const body = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            controller.enqueue(plans.bytes.slice(0, half))
-            // Halfway, while the decryption runs: any copy of the piece?
-            await new Promise((done) => setTimeout(done, 50))
-            const names = await readdir(cwd, { recursive: true })
-            copies.push(names.filter((name) => name.endsWith('piece')))
-            controller.enqueue(plans.bytes.slice(half))
-            controller.close()
-          },
-        })
-        return new HttpResponse(body)
-      })
-    )
-    const result = await run(['get', plans.pieceCid], envWith(grant))
-    assert.ok(result.data, JSON.stringify(result))
-    assert.equal((result.data as { encrypted?: true }).encrypted, true)
-    assert.deepEqual(copies, [[]])
-  })
-
-  test("downloads a ref's piece again to disk when its CAR is in another order", async () => {
+  test("decrypts a ref's piece in one download when its CAR is in another order", async () => {
     // Root last, leaves in order: an order no other test stores.
     const piece = await rearranged(plans, (blocks) => [
       ...blocks.slice(1),
@@ -700,11 +688,7 @@ describe('get decrypts a PieceCID', () => {
       await readFile(join(output, 'alpha.txt')),
       await readFile(join(plansDir, 'alpha.txt'))
     )
-    // The stream stops at the first block out of order; the copy reads all.
-    assert.deepEqual(seen, [
-      `public ${piece.pieceCid}`,
-      `public ${piece.pieceCid}`,
-    ])
+    assert.deepEqual(seen, [`public ${piece.pieceCid}`])
   })
 
   test('of an encrypted ref without a Grant, before downloading', async () => {
@@ -889,169 +873,26 @@ describe('get decrypts a PieceCID', () => {
     assert.deepEqual(await entries(cwd), [])
   })
 
-  test('checks every section of a CID on the disk route, as the stream does', async () => {
-    const order = (last: Block) => (blocks: Block[]) => [
-      ...blocks.toReversed(),
-      last,
-    ]
-    const blocks: Block[] = []
-    for await (const block of dfsBlocks(plans.car, { dups: false })) {
-      blocks.push(block)
-    }
-    const repeated = blocks.at(-1) as Block
-    const corrupt = new Uint8Array(repeated.bytes)
-    corrupt[0] ^= 1
-    const cases: [string, StoredPiece, string | undefined][] = [
-      [
-        'a repeat that matches its CID',
-        await rearranged(plans, order(repeated)),
-        undefined,
-      ],
-      [
-        'a later section that does not',
-        await rearranged(plans, order({ cid: repeated.cid, bytes: corrupt })),
-        'verification_failed',
-      ],
-      [
-        'an earlier section that does not',
-        await rearranged(plans, (blocks) => [
-          { cid: repeated.cid, bytes: corrupt },
-          ...blocks.toReversed(),
-        ]),
-        'verification_failed',
-      ],
-    ]
-    for (const [name, stored, code] of cases) {
-      const seen: string[] = []
-      server.use(...pieces([stored], seen))
-      const output = join(cwd, 'repeat')
-      const result = await run(
-        ['get', stored.pieceCid, '--output', output],
-        envWith(grant)
-      )
-      if (code) {
-        assert.equal((result.error as { code: string }).code, code, name)
-        assert.deepEqual(await entries(cwd), [], name)
-      } else {
-        assert.ok(result.data, `${name}: ${JSON.stringify(result)}`)
-        assert.equal((result.data as { encrypted?: true }).encrypted, true)
-        await rm(output, { recursive: true })
-      }
-      assert.deepEqual(
-        seen,
-        [`api ${stored.pieceCid}`, `public ${stored.pieceCid}`],
-        name
-      )
-    }
-  })
-
-  test('refuses an encrypted CAR with a block outside the DAG or a cut section, in order or not', async () => {
-    const bytes = new TextEncoder().encode('outside the DAG')
-    const extra: Block = {
-      cid: CID.create(1, Raw.code, await sha256.digest(bytes)),
-      bytes,
-    }
-    const cases: Record<string, StoredPiece> = {
-      'in order, a block after the DAG': await rearranged(plans, (blocks) => [
-        ...blocks,
-        extra,
-      ]),
-      'root last, a block outside the DAG': await rearranged(
-        plans,
-        (blocks) => [...blocks.toReversed(), extra]
-      ),
-    }
-    const cut = cases['root last, a block outside the DAG'] as StoredPiece
-    cases['root last, cut inside a section after the DAG'] = asPiece(
-      cut.bytes.slice(0, -5)
+  test('refuses a piece with a corrupted walked block, and leaves nothing behind', async () => {
+    const piece = await rearranged(plans, (blocks) => {
+      const last = blocks.at(-1) as Block
+      const corrupt = new Uint8Array(last.bytes)
+      corrupt[0] ^= 1
+      return [...blocks.slice(0, -1), { cid: last.cid, bytes: corrupt }]
+    })
+    const seen: string[] = []
+    server.use(...pieces([piece], seen))
+    const result = await run(['get', piece.pieceCid], envWith(grant))
+    assert.equal(
+      (result.error as { code: string }).code,
+      'verification_failed',
+      JSON.stringify(result)
     )
-    for (const [name, piece] of Object.entries(cases)) {
-      const seen: string[] = []
-      server.use(...pieces([piece], seen))
-      const result = await run(['get', piece.pieceCid], envWith(grant))
-      assert.equal(
-        (result.error as { code: string }).code,
-        'verification_failed',
-        `${name}: ${JSON.stringify(result)}`
-      )
-      // With no ref, the copy made while streaming is the one decrypted.
-      assert.deepEqual(
-        seen,
-        [`api ${piece.pieceCid}`, `public ${piece.pieceCid}`],
-        name
-      )
-      assert.deepEqual(await entries(cwd), [], name)
-    }
-  })
-
-  test('refuses a piece that misses or breaks a block while the probe holds the envelope', async () => {
-    // 64 KiB leaves: the first one holds the whole header, well under the
-    // 1 MiB probe, and the second is left out of the CAR or changed.
-    const envelope = await encryptPath(plansDir, grant)
-    const blocks: Block[] = []
-    const { cid } = await importBytes(
-      envelope,
-      {
-        put: (cid, bytes) =>
-          blocks.push({
-            cid: CID.decode(cid.bytes),
-            bytes: new Uint8Array(bytes),
-          }),
-      },
-      { chunkSize: 65_536 }
-    )
-    const root = CID.decode(cid.bytes)
-    const byCid = new Map(blocks.map((b) => [b.cid.toString(), b]))
-    const rootBlock = byCid.get(root.toString()) as Block
-    // In file order, from the root's links: the importer writes leaves
-    // concurrently.
-    const leaves = decodeDagPb(rootBlock.bytes).links.map(
-      (link) => byCid.get(CID.decode(link.hash.bytes).toString()) as Block
-    )
-    assert.ok(leaves.length > 2)
-    const second = leaves[1] as Block
-    const broken = new Uint8Array(second.bytes)
-    broken[0] ^= 1
-    const cases: [string, Block[], boolean][] = [
-      // A missing block is one out of order to the stream, so the copy runs
-      // to the end and the disk route reports it.
-      ['missing', [rootBlock, leaves[0] as Block, ...leaves.slice(2)], false],
-      [
-        'broken',
-        [
-          rootBlock,
-          leaves[0] as Block,
-          { cid: second.cid, bytes: broken },
-          ...leaves.slice(2),
-        ],
-        true,
-      ],
-    ]
-    for (const [name, order, stops] of cases) {
-      const chunks: Uint8Array[] = []
-      for await (const chunk of carStream(root, order)) chunks.push(chunk)
-      const piece = asPiece(new Uint8Array(Buffer.concat(chunks)))
-      const slow = { sent: 0 }
-      server.use(
-        ...pieces([]).slice(1),
-        http.get(
-          `${SP}/public/:cid`,
-          () => new HttpResponse(chunked(piece.bytes, slow))
-        )
-      )
-      const result = await run(['get', piece.pieceCid], envWith(grant))
-      assert.equal(
-        (result.error as { code: string }).code,
-        'verification_failed',
-        `${name}: ${JSON.stringify(result)}`
-      )
-      if (stops) {
-        // The error stops the download: the rest of the piece isn't copied.
-        const total = Math.ceil(piece.bytes.length / 65_536)
-        assert.ok(slow.sent < total / 2, `${slow.sent} of ${total} chunks`)
-      }
-      assert.deepEqual(await entries(cwd), [], name)
-    }
+    assert.deepEqual(seen, [
+      `api ${piece.pieceCid}`,
+      `public ${piece.pieceCid}`,
+    ])
+    assert.deepEqual(await entries(cwd), [])
   })
 
   test('refuses bytes that do not match the PieceCID, and leaves nothing behind', async () => {

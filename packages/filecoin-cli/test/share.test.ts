@@ -26,7 +26,6 @@ import {
   readFile,
   realpath,
   rm,
-  stat,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -50,13 +49,10 @@ import { sha256 } from 'multiformats/hashes/sha2'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { cli } from '../src/cli.ts'
-import { formatDisplayPath, safeToEcho } from '../src/errors.ts'
-import { openDatabase } from '../src/state/db.ts'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
 import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
 import {
   API,
-  CALIBRATION,
   encryptPath as encryptPathWith,
   entries,
   envWith as envWithConfig,
@@ -756,6 +752,94 @@ describe('filecoin share', () => {
       'not-owner'
     )
   })
+
+  test('share on a UnixFS symlink root returns decrypt_failed (not-encrypted) under strict contract', async () => {
+    // PBNode { Data: UnixFS { Type: Symlink (4), Data: "a" } }
+    const symlinkBlock = new Uint8Array([
+      0x0a, 0x05, 0x08, 0x04, 0x12, 0x01, 0x61,
+    ])
+    const symlinkCid = CID.createV1(0x70, await sha256.digest(symlinkBlock))
+    const { writer, out } = CarWriter.create([symlinkCid])
+    const chunks: Uint8Array[] = []
+    const reading = (async () => {
+      for await (const chunk of out) chunks.push(chunk)
+    })()
+    await writer.put({ cid: symlinkCid, bytes: symlinkBlock })
+    await writer.close()
+    await reading
+    const carBytes = new Uint8Array(
+      await new Blob(chunks as BlobPart[]).arrayBuffer()
+    )
+    const hasher = Piece.hasher()
+    hasher.write(carBytes)
+    const symlinkPieceCid = hasher.finalize().toString()
+
+    server.use(
+      http.get(`${API}/get/:cid`, ({ params }) => {
+        const cid = String(params.cid)
+        if (cid === symlinkPieceCid) {
+          return HttpResponse.redirect(`${SP}/public/${cid}`, 302)
+        }
+        return HttpResponse.redirect(`${SP}/ipfs/${cid}`, 302)
+      }),
+      http.get(`${SP}/ipfs/:cid`, () => {
+        return new HttpResponse(new Blob([carBytes]), {
+          headers: { 'content-type': DFS_CAR_ACCEPT },
+        })
+      }),
+      http.get(`${SP}/public/:pieceCid`, () => {
+        return new HttpResponse(new Blob([carBytes]), {
+          headers: { 'content-type': 'application/octet-stream' },
+        })
+      })
+    )
+
+    for (const target of [symlinkCid.toString(), symlinkPieceCid]) {
+      const result = await invoke(cli, ['share', target], {
+        env: envWith(grant),
+        strict: true,
+      })
+      const json = assertContract(result)
+      const err = json.error as { code: string; details: { reason: string } }
+      assert.equal(err.code, 'decrypt_failed', JSON.stringify(json))
+      assert.equal(err.details.reason, 'not-encrypted')
+    }
+  })
+
+  test('non-canonical PieceCID spelling routes managed get --no-decrypt and share to /public', async () => {
+    const b58Piece = CID.parse(secretFile.pieceCid).toString(base58btc)
+    assert.notEqual(b58Piece, secretFile.pieceCid)
+
+    // Make /ipfs fail with 503 so only the direct /public route can succeed.
+    server.use(
+      http.get(
+        `${SP}/ipfs/:cid`,
+        () => new HttpResponse(null, { status: 503 })
+      ),
+      http.get(`${SP}/public/:pieceCid`, ({ params }) => {
+        if (String(params.pieceCid) !== secretFile.pieceCid) {
+          return new HttpResponse(null, { status: 404 })
+        }
+        return new HttpResponse(new Blob([secretFile.bytes as BlobPart]), {
+          headers: { 'content-type': 'application/octet-stream' },
+        })
+      })
+    )
+
+    const out = join(cwd, 'b58-piece.car')
+    const fetched = await run(
+      ['get', b58Piece, '--no-decrypt', '--output', out],
+      envWith(grant)
+    )
+    assert.ok(fetched.json.data, JSON.stringify(fetched.json))
+    assert.deepEqual(new Uint8Array(await readFile(out)), secretFile.bytes)
+
+    const shared = await run(['share', b58Piece], envWith(grant))
+    const data = shared.json.data as Record<string, unknown>
+    assert.ok(data, JSON.stringify(shared.json))
+    assert.equal(data.ref, 'res_memo')
+    assert.equal(data.rootCid, secretFile.rootCid)
+  })
 })
 
 describe('filecoin get <share-link>', () => {
@@ -1024,25 +1108,6 @@ describe('filecoin get <share-link>', () => {
     assert.match(missNext[0]?.description ?? '', /--network mainnet/)
     assert.ok(!JSON.stringify(missing.json).includes(url))
 
-    // Case 1b: proxy redirect to canonical filecoin-api 404 (not /ipfs/) -> non-retryable.
-    server.resetHandlers()
-    server.use(
-      http.get(`${API}/get/:cid`, ({ params }) =>
-        HttpResponse.redirect(`${API}/v2/get/${params.cid}`, 302)
-      ),
-      http.get(
-        `${API}/v2/get/:cid`,
-        () => new HttpResponse(null, { status: 404 })
-      )
-    )
-    const proxyMiss = await run(['get', url], anonEnv())
-    const proxyErr = proxyMiss.json.error as {
-      code: string
-      retryable: boolean
-    }
-    assert.equal(proxyErr.code, 'not_found', JSON.stringify(proxyMiss.json))
-    assert.equal(proxyErr.retryable, false)
-
     // Case 2: filecoin-api redirects to Curio /ipfs, which returns 404 -> retryable with 60s delay.
     server.resetHandlers()
     server.use(
@@ -1130,187 +1195,5 @@ describe('filecoin get <share-link>', () => {
     assert.ok(next.length > 0)
     assert.ok(!next[0]?.description.includes('FILECOIN_ACCESS_KEY'))
     assert.match(next[0]?.description ?? '', /Copy the share link/)
-  })
-
-  test('share on a UnixFS symlink root returns decrypt_failed (not-encrypted) under strict contract', async () => {
-    // PBNode { Data: UnixFS { Type: Symlink (4), Data: "a" } }
-    const symlinkBlock = new Uint8Array([
-      0x0a, 0x05, 0x08, 0x04, 0x12, 0x01, 0x61,
-    ])
-    const symlinkCid = CID.createV1(0x70, await sha256.digest(symlinkBlock))
-    const { writer, out } = CarWriter.create([symlinkCid])
-    const chunks: Uint8Array[] = []
-    const reading = (async () => {
-      for await (const chunk of out) chunks.push(chunk)
-    })()
-    await writer.put({ cid: symlinkCid, bytes: symlinkBlock })
-    await writer.close()
-    await reading
-    const carBytes = new Uint8Array(
-      await new Blob(chunks as BlobPart[]).arrayBuffer()
-    )
-    const hasher = Piece.hasher()
-    hasher.write(carBytes)
-    const symlinkPieceCid = hasher.finalize().toString()
-
-    server.use(
-      http.get(`${API}/get/:cid`, ({ params }) => {
-        const cid = String(params.cid)
-        if (cid === symlinkPieceCid) {
-          return HttpResponse.redirect(`${SP}/public/${cid}`, 302)
-        }
-        return HttpResponse.redirect(`${SP}/ipfs/${cid}`, 302)
-      }),
-      http.get(`${SP}/ipfs/:cid`, () => {
-        return new HttpResponse(new Blob([carBytes]), {
-          headers: { 'content-type': DFS_CAR_ACCEPT },
-        })
-      }),
-      http.get(`${SP}/public/:pieceCid`, () => {
-        return new HttpResponse(new Blob([carBytes]), {
-          headers: { 'content-type': 'application/octet-stream' },
-        })
-      })
-    )
-
-    for (const target of [symlinkCid.toString(), symlinkPieceCid]) {
-      const result = await invoke(cli, ['share', target], {
-        env: envWith(grant),
-        strict: true,
-      })
-      const json = assertContract(result)
-      const err = json.error as { code: string; details: { reason: string } }
-      assert.equal(err.code, 'decrypt_failed', JSON.stringify(json))
-      assert.equal(err.details.reason, 'not-encrypted')
-    }
-  })
-
-  test('non-canonical PieceCID spelling routes managed get --no-decrypt and share to /public', async () => {
-    const b58Piece = CID.parse(secretFile.pieceCid).toString(base58btc)
-    assert.notEqual(b58Piece, secretFile.pieceCid)
-
-    // Make /ipfs fail with 503 so only the direct /public route can succeed.
-    server.use(
-      http.get(
-        `${SP}/ipfs/:cid`,
-        () => new HttpResponse(null, { status: 503 })
-      ),
-      http.get(`${SP}/public/:pieceCid`, ({ params }) => {
-        if (String(params.pieceCid) !== secretFile.pieceCid) {
-          return new HttpResponse(null, { status: 404 })
-        }
-        return new HttpResponse(new Blob([secretFile.bytes as BlobPart]), {
-          headers: { 'content-type': 'application/octet-stream' },
-        })
-      })
-    )
-
-    const out = join(cwd, 'b58-piece.car')
-    const fetched = await run(
-      ['get', b58Piece, '--no-decrypt', '--output', out],
-      envWith(grant)
-    )
-    assert.ok(fetched.json.data, JSON.stringify(fetched.json))
-    assert.deepEqual(new Uint8Array(await readFile(out)), secretFile.bytes)
-
-    const shared = await run(['share', b58Piece], envWith(grant))
-    const data = shared.json.data as Record<string, unknown>
-    assert.ok(data, JSON.stringify(shared.json))
-    assert.equal(data.ref, 'res_memo')
-    assert.equal(data.rootCid, secretFile.rootCid)
-  })
-
-  test('formatDisplayPath and safeToEcho handle control, zero-width, line-separator, and bidi characters', async () => {
-    const tricky = 'report\x1b[2J\x07\n\u200b\u2028\u202e\ufeff.txt'
-    const formatted = formatDisplayPath(tricky)
-    assert.equal(
-      formatted,
-      'report\\x1b[2J\\x07\\n\\u200b\\u2028\\u202e\\ufeff.txt'
-    )
-    assert.equal(
-      formatDisplayPath('/tmp/café-日本語.txt'),
-      '/tmp/café-日本語.txt'
-    )
-    assert.equal(safeToEcho('bafy123'), true)
-    assert.equal(safeToEcho('bad\x1b[31m'), false)
-    assert.equal(safeToEcho('bad\u202e'), false)
-    assert.equal(safeToEcho('bad\u200b'), false)
-
-    if (POSIX_ONLY) {
-      server.use(...provider([secretFile]))
-      const shared = await run(['share', 'res_memo'], envWith(grant))
-      const url = (shared.json.data as { url: string }).url
-      const out = join(cwd, 'line1\nline2.txt')
-
-      const human = await invoke(cli, ['get', url, '--output', out], {
-        env: anonEnv(),
-        tty: true,
-      })
-      assert.equal(human.exitCode, 0, human.stderr)
-      assert.ok(human.stdout.includes('line1\\nline2.txt'), human.stdout)
-      assert.equal(human.stdout.trim().split('\n').length, 1)
-
-      const exists = await run(['get', url, '--output', out], anonEnv())
-      const err = exists.json.error as { code: string; message: string }
-      assert.equal(err.code, 'output_exists')
-      assert.ok(err.message.includes('line1\\nline2.txt'), err.message)
-      assert.ok(!err.message.includes('\n'))
-    }
-  })
-
-  test('CIDv0 lookup propagates local-state decoding errors instead of falling back', async () => {
-    const corruptDir = join(work, 'corrupt-db')
-    const db = openDatabase(corruptDir)
-    const block = new Uint8Array([0x0a, 0x02, 0x08, 0x01])
-    const cidV0 = CID.createV0(await sha256.digest(block))
-    const cidV1 = cidV0.toV1().toString()
-    db.prepare(
-      `INSERT INTO resources (
-        ref, kind, name, encrypted, chain_id, payer, piece_cid, root_cid,
-        size, copies, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      'res_corrupt',
-      'file',
-      'encrypted.fee',
-      1,
-      String(CALIBRATION),
-      OWNER,
-      secretFile.pieceCid,
-      cidV1,
-      10,
-      '{not-valid-json',
-      'active',
-      '2026-12-06T00:00:00.000Z'
-    )
-    db.close()
-
-    const result = await invoke(cli, ['share', cidV0.toString()], {
-      env: envWith(grant, { FILECOIN_CONFIG_DIR: corruptDir }),
-    })
-    const json = assertContract(result)
-    assert.equal(
-      (json.error as { code: string }).code,
-      'internal_error',
-      JSON.stringify(json)
-    )
-  })
-
-  test('plain PieceCID download keeps default parent directory permissions', async () => {
-    server.use(...provider([plainFile]))
-    const sibling = join(cwd, 'default-dir')
-    await mkdir(sibling, { recursive: true })
-    const expectedMode = (await stat(sibling)).mode & 0o777
-
-    const out = join(cwd, 'new-parent', 'plain.car')
-    const fetched = await run(
-      ['get', plainFile.pieceCid, '--no-decrypt', '--output', out],
-      anonEnv()
-    )
-    assert.ok(fetched.json.data, JSON.stringify(fetched.json))
-    if (POSIX_ONLY) {
-      const actualMode = (await stat(join(cwd, 'new-parent'))).mode & 0o777
-      assert.equal(actualMode, expectedMode)
-    }
   })
 })

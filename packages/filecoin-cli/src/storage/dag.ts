@@ -244,16 +244,14 @@ function decryptOut(decrypt: DecryptRoot): {
 }
 
 /**
- * The {@link Out} of a root file when `get` may decrypt it: it holds the
- * first `probe` bytes, or the whole file when it is smaller, then lets
- * `choose` pick where the file goes from those bytes, and passes them on.
+ * The {@link Out} of a root file when `get` probes whether it is an envelope:
+ * it holds the first `probe` bytes, or the whole file when it is smaller, then
+ * lets `choose` pick where the file goes from those bytes, and passes them on.
  */
 function probeOut(
   probe: number,
   choose: (head: Uint8Array) => Promise<Out>
-): Out & { held(): Uint8Array } {
-  // One buffer that grows by doubling: a read for a repeat the walk
-  // rebuilds copies only that span, never everything held.
+): Out {
   let buffer = new Uint8Array(0)
   let held = 0
   let target: Out | undefined
@@ -266,7 +264,6 @@ function probeOut(
     return target
   }
   return {
-    held: () => buffer.slice(0, held),
     get onDisk() {
       return target?.onDisk ?? false
     },
@@ -300,14 +297,6 @@ function probeOut(
   }
 }
 
-/**
- * How an error names a file of the walk: its path, or `The root file` for a
- * walk with no output path, such as one that only decrypts.
- */
-function named(sink: { path: string }): string {
-  return sink.path || 'The root file'
-}
-
 /** A `verification_failed` error. */
 function invalid(message: string): CliError {
   return new CliError({ code: ErrorCodes.verificationFailed, message })
@@ -329,11 +318,11 @@ type CarStream = {
  * {@link DEFAULT_MAX_HEADER_BYTES}, a section over
  * {@link DEFAULT_MAX_SECTION_BYTES}, a CARv2 header, and any other framing
  * error fail with `verification_failed`. An error of `body` itself, such as
- * an abort, passes through unchanged. Exported for tests.
+ * an abort, passes through unchanged.
  *
  * @see https://ipld.io/specs/transport/car/carv1/
  */
-export async function readCar(
+async function readCar(
   body: AsyncIterable<Uint8Array>,
   url: string
 ): Promise<CarStream> {
@@ -450,73 +439,24 @@ export async function downloadDag(
   const url = response.url || options.url
   const reuse = await checkCarResponse(response, url)
 
-  return await extract({
-    root,
-    tmp,
-    reuse,
-    url,
-    hooks: {
-      claim,
-      decrypt,
-      // Stop the download as soon as the decryption fails.
-      stop: () => stop.abort(),
-    },
-    feed: async (walk) => {
-      // Create the staging directory inside extract so any mkdir error aborts the fetch.
-      if (!decrypt) await prepare()
-      const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
-      if (car.root && !sameCid(root, car.root)) {
-        throw invalid(
-          `CAR root is ${describe(car.root)}, expected ${describe(root)}.`
-        )
-      }
-      for (let block = await car.next(); block; block = await car.next()) {
-        await walk.next(block.cid, block.bytes)
-      }
-    },
-    publish: async (walk) => {
-      if (!prepared) throw new Error('The walk ended without decrypting.')
-      options.signal?.throwIfAborted()
-      await publishStaged(tmp, output, {
-        kind: walk.kind,
-        shown: options.output,
-      })
-      await rm(staging, { recursive: true, force: true }).catch(() => undefined)
-      return {
-        kind: walk.kind,
-        output,
-        size: walk.bytes,
-        files: walk.files,
-        url,
-      }
-    },
-    cleanup: async () => {
-      stop.abort()
-      if (prepared) await rm(staging, { recursive: true, force: true })
-    },
+  const walk = new DagWalk(root, tmp, reuse, {
+    claim,
+    decrypt,
+    // Stop the download as soon as the decryption fails.
+    stop: () => stop.abort(),
   })
-}
-
-/**
- * Run a walk of `root` over the blocks `feed` pushes, then move its output
- * into place: a decryption's staged output, or what `publish` moves for a
- * plain root. On failure, `cleanup` runs and a staged decryption is
- * discarded, and the decryption's error wins when it failed first.
- */
-async function extract(args: {
-  root: Cid
-  tmp: string
-  reuse: boolean
-  url: string
-  hooks: WalkHooks
-  feed(walk: DagWalk): Promise<void>
-  publish(walk: DagWalk): Promise<DownloadDagResult>
-  cleanup(): Promise<void>
-}): Promise<DownloadDagResult> {
-  const { url } = args
-  const walk = new DagWalk(args.root, args.tmp, args.reuse, args.hooks)
   try {
-    await args.feed(walk)
+    // Create the staging directory inside try so any mkdir error aborts the fetch.
+    if (!decrypt) await prepare()
+    const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
+    if (car.root && !sameCid(root, car.root)) {
+      throw invalid(
+        `CAR root is ${describe(car.root)}, expected ${describe(root)}.`
+      )
+    }
+    for (let block = await car.next(); block; block = await car.next()) {
+      await walk.next(block.cid, block.bytes)
+    }
     await walk.end()
     if (walk.decrypting) {
       // The CAR has ended and every block checked out: only now does the
@@ -524,10 +464,24 @@ async function extract(args: {
       const staged = await walk.decrypting
       return { ...(await staged.publish()), url, encrypted: true }
     }
-    return await args.publish(walk)
+    if (!prepared) throw new Error('The walk ended without decrypting.')
+    options.signal?.throwIfAborted()
+    await publishStaged(tmp, output, {
+      kind: walk.kind,
+      shown: options.output,
+    })
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
+    return {
+      kind: walk.kind,
+      output,
+      size: walk.bytes,
+      files: walk.files,
+      url,
+    }
   } catch (error) {
     await walk.abort(error)
-    await args.cleanup()
+    stop.abort()
+    if (prepared) await rm(staging, { recursive: true, force: true })
     // Wait for the decryption to settle, and remove a staged output: the
     // download failed after the decryption checked every byte it got. When
     // the decryption failed first, the walk's error is only the download it
@@ -549,9 +503,9 @@ async function extract(args: {
 }
 
 /**
- * The walk met a block other than the one it needs next. The CAR may hold
- * every block in another order, which only a source that reads any block,
- * such as a CAR on disk, can follow.
+ * A CAR stream yielded a block other than the one the prefix walk expects
+ * next. Callers reading `/public/{pieceCid}` catch this to fall back to a
+ * disk-indexed pass that reads blocks in any order.
  */
 export class OutOfOrder extends CliError {
   constructor(message: string) {
@@ -568,134 +522,98 @@ export class PlainRoot extends Error {
   override name = 'PlainRoot'
 }
 
-/** A no-op {@link StagedDecryption} for callers that only verify a prefix or labels without writing output. */
-export function noopStaged(onPublish?: () => void): StagedDecryption {
-  return {
-    publish: () => {
-      onPublish?.()
-      return Promise.resolve({ kind: 'file', output: '', size: 0, files: 1 })
-    },
-    discard: () => Promise.resolve(),
+/** Concatenate `chunks` of total byte length `total` into one `Uint8Array`. */
+function concatBytes(chunks: readonly Uint8Array[], total: number): Uint8Array {
+  if (chunks.length === 0) return new Uint8Array(0)
+  if (chunks.length === 1) return chunks[0] as Uint8Array
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.length
   }
+  return out
 }
 
-/** Options for {@link decryptCarStream}. */
-export type DecryptCarStreamOptions = {
+/**
+ * Pull-based walker for a single-file UnixFS DAG (raw leaves and UnixFS file
+ * nodes only). Returns verified file chunks in order, rejecting folders,
+ * symlinks, size mismatches, and invalid blocks.
+ */
+function rootFileStepper(options: {
   root: Cid
-  decrypt: DecryptRoot
-  /** Error when the root is a folder instead of one file (with `mode: 'require'`). */
+  readBlock: (cid: Cid) => Promise<Uint8Array>
   notFile?: (() => Error) | undefined
-  /** URL the CAR comes from, for the result. */
-  url: string
-  /** The CAR's next block, or undefined once it has ended. */
-  next(): Promise<{ cid: Cid; bytes: Uint8Array } | undefined>
-  /**
-   * Runs once the CAR has ended and the walk is complete, before the output
-   * is published, such as to check the bytes against a PieceCID. Throw to
-   * publish nothing.
-   */
-  verify(): Promise<void>
-  /** Called when the decryption fails first: stop the download. */
-  stop(): void
-}
+  signal?: AbortSignal | undefined
+}): () => Promise<Uint8Array | undefined> {
+  const stack: Cid[] = [options.root]
+  let started = false
+  let expected = 0
+  let written = 0
 
-/**
- * A {@link DecryptRoot} that records whether the walk found the envelope and
- * handed it to the decryption.
- */
-function tracked(decrypt: DecryptRoot): {
-  decrypt: DecryptRoot
-  found(): boolean
-} {
-  let found = false
-  return {
-    decrypt: {
-      mode: decrypt.mode,
-      open: (envelope) => {
-        found = true
-        return decrypt.open(envelope)
-      },
-    },
-    found: () => found,
-  }
-}
-
-/**
- * The error to report for a walk that failed. With `detect`, before the
- * envelope, a root the walk can't read as UnixFS (`verification_failed` or
- * `unsafe_path`) is not an encrypted upload either, so the error becomes a
- * {@link PlainRoot}. It stays as it is when the bytes the probe already
- * holds parse as an envelope, such as for a block missing after the first,
- * and for a block out of order, since the CAR may only be in another order.
- * Any other error, such as a read that failed or an interrupt, stays too.
- */
-async function plainOr(
-  error: unknown,
-  mode: DecryptRoot['mode'],
-  found: boolean,
-  walk: DagWalk | undefined
-): Promise<unknown> {
-  if (
-    mode === 'detect' &&
-    !found &&
-    !(error instanceof OutOfOrder) &&
-    error instanceof CliError &&
-    (error.code === ErrorCodes.verificationFailed ||
-      error.code === ErrorCodes.unsafePath) &&
-    !(await isEnvelope(walk?.held() ?? new Uint8Array(0)))
-  ) {
-    return new PlainRoot('The root is not an encrypted upload.', {
-      cause: error,
-    })
-  }
-  return error
-}
-
-/**
- * Decrypt the encrypted upload a CAR stream holds, as {@link downloadDag}
- * does for `/ipfs`, from blocks that must come in the walk's depth-first
- * order. A repeat sent once is rebuilt as {@link downloadDag} rebuilds it.
- * With `detect`, a root that is not one envelope file throws
- * {@link PlainRoot}, as for {@link decryptPieceCar}.
- */
-export async function decryptCarStream(
-  options: DecryptCarStreamOptions
-): Promise<DownloadDagResult> {
-  const plain = (): Promise<never> =>
-    Promise.reject(new PlainRoot('The root is not an encrypted upload.'))
-  const { decrypt, found } = tracked(options.decrypt)
-  let walked: DagWalk | undefined
-  try {
-    return await extract({
-      root: options.root,
-      tmp: '',
-      reuse: true,
-      url: options.url,
-      hooks: {
-        claim: plain,
-        decrypt,
-        notFile: options.notFile,
-        stop: options.stop,
-      },
-      feed: async (walk) => {
-        walked = walk
-        for (
-          let block = await options.next();
-          block;
-          block = await options.next()
-        ) {
-          await walk.next(block.cid, block.bytes)
+  return async () => {
+    while (stack.length > 0) {
+      options.signal?.throwIfAborted()
+      const cid = stack.pop() as Cid
+      const bytes =
+        cid.multihash.code === IDENTITY_CODE
+          ? cid.multihash.digest
+          : await options.readBlock(cid)
+      if (cid.code === RAW_CODEC) {
+        if (!started) {
+          started = true
+          expected = bytes.length
         }
-        await walk.end()
-        await options.verify()
-      },
-      publish: plain,
-      // Nothing was written outside the decryption's own staging.
-      cleanup: () => Promise.resolve(),
-    })
-  } catch (error) {
-    if (error instanceof PlainRoot) throw error
-    throw await plainOr(error, decrypt.mode, found(), walked)
+        written += bytes.length
+        if (written > expected) {
+          throw invalid('The root file is larger than its UnixFS size.')
+        }
+        if (bytes.length > 0) return bytes
+        continue
+      }
+      let node: UnixFSNode
+      try {
+        node = decodeUnixfsNode(cid, bytes)
+      } catch (error) {
+        if (error instanceof UnixFSError) {
+          throw invalid(`Block ${describe(cid)}: ${error.message}.`)
+        }
+        throw error
+      }
+      if (node.kind !== 'file') {
+        if (!started) {
+          if (options.notFile) throw options.notFile()
+          if (node.kind === 'symlink') {
+            throw unsafe(`Refusing to write the symlink ${describe(cid)}.`)
+          }
+          throw invalid(
+            'The encrypted upload is a folder, not one encrypted file.'
+          )
+        }
+        throw invalid(`File chunk ${describe(cid)} is a ${node.kind}.`)
+      }
+      if (!started) {
+        started = true
+        expected = node.size
+      }
+      for (let i = node.links.length - 1; i >= 0; i--) {
+        const link = node.links[i]
+        if (link) stack.push(link.cid)
+      }
+      if (node.data.length > 0) {
+        written += node.data.length
+        if (written > expected) {
+          throw invalid('The root file is larger than its UnixFS size.')
+        }
+        return node.data
+      }
+    }
+    if (written !== expected) {
+      throw invalid(
+        `The root file has ${written} bytes, but its UnixFS size is ${expected}.`
+      )
+    }
+    return undefined
   }
 }
 
@@ -708,19 +626,28 @@ export type DecryptPieceCarOptions = {
    * {@link carBlockKey}.
    */
   blocks: ReadonlyMap<string, { offset: number; length: number }>
-  /**
-   * Every later section of a CID that `blocks` already has. Each must match
-   * its CID too, as the walk checks every section of a CAR it streams.
-   */
-  repeats?: readonly { cid: Cid; offset: number; length: number }[]
   /** Whether the CAR ends at the end of a section. */
   complete: boolean
   root: Cid
   decrypt: DecryptRoot
-  /** Error when the root is a folder instead of one file (with `mode: 'require'`). */
-  notFile?: (() => Error) | undefined
   /** URL the CAR came from, for the result. */
   url: string
+  signal?: AbortSignal | undefined
+}
+
+/** Options for {@link readPieceCarPrefix}. */
+export type ReadPieceCarPrefixOptions<T> = {
+  /** A CAR on disk whose bytes were checked against its PieceCID. */
+  car: string
+  /** Where the first section of each block of `car` is, by {@link carBlockKey}. */
+  blocks: ReadonlyMap<string, { offset: number; length: number }>
+  /** Whether the CAR ends at the end of a section. */
+  complete: boolean
+  root: Cid
+  /** Error when the root is not a single file (such as a folder or symlink). */
+  notFile?: (() => Error) | undefined
+  /** Consume verified bytes of the root file (such as the FEE header and chunk 0). */
+  read(envelope: ReadableStream<Uint8Array>): Promise<T>
   signal?: AbortSignal | undefined
 }
 
@@ -730,87 +657,155 @@ export function carBlockKey(cid: Cid): string {
 }
 
 /**
+ * Open a single-file root DAG from an indexed CAR on disk as a pull-based
+ * stream and pass it to `consume`. In `detect` mode, probes up to
+ * {@link ENVELOPE_PROBE_BYTES} first and throws {@link PlainRoot} when the root
+ * is not an FEE envelope.
+ */
+async function withCarRootFile<T>(
+  options: {
+    car: string
+    blocks: ReadonlyMap<string, { offset: number; length: number }>
+    complete: boolean
+    root: Cid
+    mode: DecryptRoot['mode']
+    notFile?: (() => Error) | undefined
+    signal?: AbortSignal | undefined
+  },
+  consume: (envelope: ReadableStream<Uint8Array>) => Promise<T>
+): Promise<T> {
+  const { signal } = options
+  const handle = await open(options.car, 'r')
+  try {
+    const nextChunk = rootFileStepper({
+      root: options.root,
+      notFile: options.notFile,
+      signal,
+      readBlock: async (cid) => {
+        const at = options.blocks.get(keyOf(cid))
+        if (!at) throw invalid(`The CAR has no block ${describe(cid)}.`)
+        const bytes = await readFully(handle, at.offset, at.length)
+        if (!bytes) {
+          throw invalid(`The CAR ends inside block ${describe(cid)}.`)
+        }
+        await assertBlock(cid, bytes)
+        return bytes
+      },
+    })
+
+    let head: Uint8Array | undefined
+    let probeDone = false
+    if (options.mode === 'detect') {
+      const chunks: Uint8Array[] = []
+      let held = 0
+      try {
+        while (held < ENVELOPE_PROBE_BYTES) {
+          const chunk = await nextChunk()
+          if (chunk === undefined) {
+            probeDone = true
+            break
+          }
+          chunks.push(chunk)
+          held += chunk.length
+        }
+      } catch (error) {
+        if (
+          error instanceof CliError &&
+          (error.code === ErrorCodes.verificationFailed ||
+            error.code === ErrorCodes.unsafePath)
+        ) {
+          throw new PlainRoot('The root is not an encrypted upload.', {
+            cause: error,
+          })
+        }
+        throw error
+      }
+      head = concatBytes(chunks, held)
+      if (!(await isEnvelope(head))) {
+        throw new PlainRoot('The root is not an encrypted upload.')
+      }
+    }
+
+    let walkError: unknown
+    let sentHead = head === undefined || head.length === 0
+    const envelope = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            if (!sentHead) {
+              sentHead = true
+              controller.enqueue(head as Uint8Array)
+              head = undefined
+              return
+            }
+            const chunk = probeDone ? undefined : await nextChunk()
+            if (chunk === undefined) {
+              if (!options.complete) {
+                throw invalid('The CAR ends inside a section.')
+              }
+              controller.close()
+            } else {
+              controller.enqueue(chunk)
+            }
+          } catch (error) {
+            walkError = error
+            controller.error(error)
+          }
+        },
+      },
+      { highWaterMark: 0 }
+    )
+
+    try {
+      return await consume(envelope)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (walkError !== undefined) throw walkError
+      throw error
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
  * Decrypt the encrypted upload a stored CAR holds. The CAR may list its
  * blocks in any order: the walk reads each block it needs next from `car`
- * and checks it against its CID, as for a download. With `detect`, any root
- * that is not one envelope file throws {@link PlainRoot} before anything is
- * written, even one the walk can't read, such as a DAG-CBOR root. Once the
- * envelope is found, and always with `require`, a failure is reported as
- * it is.
+ * and checks it against its CID. With `detect`, any root that is not one
+ * envelope file throws {@link PlainRoot} before anything is written, even one
+ * the walk cannot read, such as a DAG-CBOR root. Once the envelope is found,
+ * and always with `require`, a failure is reported as it is.
  */
 export async function decryptPieceCar(
   options: DecryptPieceCarOptions
 ): Promise<DownloadDagResult> {
-  const { signal } = options
-  const handle = await open(options.car, 'r')
-  const plain = (): Promise<never> =>
-    Promise.reject(new PlainRoot('The root is not an encrypted upload.'))
-  const { decrypt, found } = tracked(options.decrypt)
-  let walked: DagWalk | undefined
-  try {
-    return await extract({
-      root: options.root,
-      tmp: '',
-      reuse: false,
-      url: options.url,
-      hooks: {
-        claim: plain,
-        decrypt,
-        notFile: options.notFile,
-        // Nothing to stop: the next write to the decryption fails instead.
-        stop: () => undefined,
-      },
-      feed: async (walk) => {
-        walked = walk
-        const read = new Set<string>()
-        for (
-          let cid = await walk.expected();
-          cid;
-          cid = await walk.expected()
-        ) {
-          signal?.throwIfAborted()
-          const key = keyOf(cid)
-          const at = options.blocks.get(key)
-          if (!at) throw invalid(`The CAR has no block ${describe(cid)}.`)
-          const bytes = await readFully(handle, at.offset, at.length)
-          if (!bytes) {
-            throw invalid(`The CAR ends inside block ${describe(cid)}.`)
-          }
-          read.add(key)
-          await walk.next(cid, bytes)
+  return await withCarRootFile(
+    { ...options, mode: options.decrypt.mode },
+    async (envelope) => {
+      const staged = await options.decrypt.open(envelope)
+      try {
+        return {
+          ...(await staged.publish()),
+          url: options.url,
+          encrypted: true,
         }
-        // The same rules as a CAR read in order: it ends at a section, every
-        // section matches its CID, and it holds no block outside the DAG,
-        // save identity blocks.
-        if (!options.complete) {
-          throw invalid('The CAR ends inside a section.')
-        }
-        for (const repeat of options.repeats ?? []) {
-          signal?.throwIfAborted()
-          const bytes = await readFully(handle, repeat.offset, repeat.length)
-          if (!bytes) {
-            throw invalid(`The CAR ends inside block ${describe(repeat.cid)}.`)
-          }
-          await assertBlock(repeat.cid, bytes)
-        }
-        for (const key of options.blocks.keys()) {
-          if (read.has(key)) continue
-          const cid = CID.parse(key)
-          if (cid.multihash.code === IDENTITY_CODE) continue
-          throw invalid(`The CAR holds block ${describe(cid)} outside the DAG.`)
-        }
-        signal?.throwIfAborted()
-      },
-      publish: plain,
-      // Nothing was written outside the decryption's own staging.
-      cleanup: () => Promise.resolve(),
-    })
-  } catch (error) {
-    if (error instanceof PlainRoot) throw error
-    throw await plainOr(error, decrypt.mode, found(), walked)
-  } finally {
-    await handle.close()
-  }
+      } catch (error) {
+        await staged.discard()
+        throw error
+      }
+    }
+  )
+}
+
+/**
+ * Read and verify the leading bytes of a single-file root DAG from an indexed
+ * CAR on disk. Used by `filecoin share` for bare PieceCIDs and non-DFS
+ * `/public` CARs after the full piece matched its PieceCID.
+ */
+export async function readPieceCarPrefix<T>(
+  options: ReadPieceCarPrefixOptions<T>
+): Promise<T> {
+  return await withCarRootFile({ ...options, mode: 'require' }, options.read)
 }
 
 /** Options for {@link readRootFilePrefix}. */
@@ -839,10 +834,10 @@ export type ReadRootPrefixOptions<T> = {
 /**
  * Fetch and verify only the leading blocks of a single-file root DAG from a
  * depth-first CAR stream, stopping the HTTP transfer as soon as `read`
- * resolves. Every block pushed to `read` is checked against `rootCid` and its
- * verified links, so a dishonest gateway cannot swap in another upload's
- * header. Used by `filecoin share` to read and authenticate an envelope
- * prefix without downloading the full upload.
+ * cancels `envelope` or resolves. Every block pushed to `read` is checked
+ * against `rootCid` and its verified links, so a dishonest gateway cannot swap
+ * in another upload's header. Throws {@link OutOfOrder} if the CAR stream does
+ * not arrive in depth-first order.
  */
 export async function readRootFilePrefix<T>(
   options: ReadRootPrefixOptions<T>
@@ -858,26 +853,10 @@ export async function readRootFilePrefix<T>(
       : stop.signal,
   })
   const url = response.url || options.url
-  const reuse = options.requireCarType
-    ? await checkCarResponse(response, url)
-    : true
-  let finished: { value: T } | undefined
-  const decrypt: DecryptRoot = {
-    mode: 'require',
-    open: async (envelope) => {
-      const value = await options.read(envelope)
-      finished = { value }
-      stop.abort()
-      return noopStaged()
-    },
-  }
-  const walk = new DagWalk(root, '', reuse, {
-    claim: () => Promise.reject(new Error('Not reached.')),
-    decrypt,
-    notFile: options.notFile,
-    stop: () => stop.abort(),
-  })
   try {
+    const reuse = options.requireCarType
+      ? await checkCarResponse(response, url)
+      : true
     const car = await readCar(response.body as AsyncIterable<Uint8Array>, url)
     if (!options.requireCarType && (!car.root || car.roots !== 1)) {
       throw invalid(
@@ -889,39 +868,71 @@ export async function readRootFilePrefix<T>(
         `CAR root is ${describe(car.root)}, expected ${describe(root)}.`
       )
     }
-    for (let block = await car.next(); block; block = await car.next()) {
-      await walk.next(block.cid, block.bytes)
-      if (finished) break
-    }
-    if (!finished) {
-      await walk.end()
-      if (!walk.decrypting) {
-        throw new Error('The walk ended without reading the root file.')
-      }
-      await walk.decrypting
-    }
-    options.signal?.throwIfAborted()
-    if (!finished) {
-      throw new Error('The prefix reader ended without a result.')
-    }
-    return { value: finished.value, url }
-  } catch (error) {
-    stop.abort()
-    await walk.abort(error)
-    const settled = await walk.decrypting?.then(
-      () => ({ ok: true as const }),
-      (reason: unknown) => ({ reason })
+    let peeked: Block | undefined
+    const seen = reuse ? new Map<string, Uint8Array>() : undefined
+    const nextChunk = rootFileStepper({
+      root,
+      notFile: options.notFile,
+      signal: options.signal,
+      readBlock: async (cid) => {
+        const key = seen ? keyOf(cid) : ''
+        let block = peeked
+        peeked = undefined
+        if (!block) block = await car.next()
+        while (block && !sameCid(block.cid, cid)) {
+          const cached = seen?.get(key)
+          if (cached) {
+            peeked = block
+            return cached
+          }
+          if (block.cid.multihash.code === IDENTITY_CODE) {
+            block = await car.next()
+            continue
+          }
+          throw new OutOfOrder(
+            `Expected block ${describe(cid)}, got ${describe(block.cid)}.`
+          )
+        }
+        if (!block) {
+          const cached = seen?.get(key)
+          if (cached) return cached
+          throw invalid(`The CAR ended before block ${describe(cid)}.`)
+        }
+        await assertBlock(cid, block.bytes)
+        if (seen && !seen.has(key)) seen.set(key, block.bytes)
+        return block.bytes
+      },
+    })
+
+    let walkError: unknown
+    const envelope = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          try {
+            const chunk = await nextChunk()
+            if (chunk === undefined) controller.close()
+            else controller.enqueue(chunk)
+          } catch (error) {
+            walkError = error
+            controller.error(error)
+          }
+        },
+        cancel() {
+          stop.abort()
+        },
+      },
+      { highWaterMark: 0 }
     )
-    options.signal?.throwIfAborted()
-    if (finished) return { value: finished.value, url }
-    if (
-      settled &&
-      'reason' in settled &&
-      (walk.decryptFailedFirst || error instanceof DecryptionClosed)
-    ) {
-      throw settled.reason
+
+    try {
+      const value = await options.read(envelope)
+      options.signal?.throwIfAborted()
+      return { value, url }
+    } catch (error) {
+      options.signal?.throwIfAborted()
+      if (walkError !== undefined) throw walkError
+      throw error
     }
-    throw error
   } finally {
     stop.abort()
   }
@@ -932,8 +943,6 @@ type WalkHooks = {
   /** Check that the output path does not exist before writing a plain root. */
   claim(): Promise<void>
   decrypt?: DecryptRoot | undefined
-  /** Error for a folder root when `decrypt.mode` is `require`. */
-  notFile?: (() => Error) | undefined
   /** Called when the decryption fails before the walk does. */
   stop(): void
 }
@@ -959,8 +968,6 @@ class DagWalk {
   readonly #stack: Frame[]
   readonly #open = new Set<Sink>()
   readonly #hooks: WalkHooks
-  /** The root file's probe, while it may still hold the first bytes. */
-  #probe: { held(): Uint8Array } | undefined
   #failed = false
   readonly #reuse: boolean
   /** Raw blocks by key: where their bytes were written. */
@@ -993,7 +1000,7 @@ class DagWalk {
       // A gateway may send an identity block that the walk read inline.
       if (cid.multihash.code === IDENTITY_CODE) return
       if (frame) {
-        throw new OutOfOrder(
+        throw invalid(
           `Expected block ${describe(frame.cid)}, got ${describe(cid)}.`
         )
       }
@@ -1015,24 +1022,6 @@ class DagWalk {
       if (await this.#rebuild(frame)) continue
       throw invalid(`The CAR ended before block ${describe(frame.cid)}.`)
     }
-  }
-
-  /**
-   * The first bytes of the root file that the probe holds, before it chose
-   * where the file goes. Empty once it chose, or when there is no probe.
-   */
-  held(): Uint8Array {
-    return this.#probe?.held() ?? new Uint8Array(0)
-  }
-
-  /**
-   * The block the walk needs next, once finished files are closed, or
-   * undefined when the DAG is complete. A source that can read any block,
-   * such as a CAR on disk, feeds the walk in this order.
-   */
-  async expected(): Promise<Cid | undefined> {
-    await this.#settle()
-    return (this.#stack.at(-1) as { cid: Cid } | undefined)?.cid
   }
 
   /**
@@ -1150,9 +1139,6 @@ class DagWalk {
       throw invalid(`File chunk ${describe(cid)} is a ${node.kind}.`)
     }
     if (node.kind === 'symlink') {
-      if (role.kind === 'entry' && role.root && this.#hooks.notFile) {
-        throw this.#hooks.notFile()
-      }
       throw unsafe(`Refusing to write the symlink ${describe(cid)}.`)
     }
     if (node.fanout === undefined) {
@@ -1209,10 +1195,7 @@ class DagWalk {
     const { decrypt } = this.#hooks
     if (kind === 'file' && decrypt) return
     if (decrypt?.mode === 'require') {
-      throw (
-        this.#hooks.notFile?.() ??
-        invalid('The encrypted upload is a folder, not one encrypted file.')
-      )
+      throw invalid('The encrypted upload is a folder, not one encrypted file.')
     }
     await this.#hooks.claim()
   }
@@ -1252,14 +1235,18 @@ class DagWalk {
     const { decrypt } = this.#hooks
     let out: Out
     if (role.root && decrypt) {
-      const probe = probeOut(
-        decrypt.mode === 'require'
-          ? 0
-          : Math.min(ENVELOPE_PROBE_BYTES, expected),
-        (head) => this.#choose(decrypt, head, path)
-      )
-      this.#probe = probe
-      out = probe
+      if (decrypt.mode === 'require') {
+        out = this.#startDecrypt(decrypt)
+      } else {
+        out = probeOut(
+          Math.min(ENVELOPE_PROBE_BYTES, expected),
+          async (head) => {
+            if (await isEnvelope(head)) return this.#startDecrypt(decrypt)
+            await this.#hooks.claim()
+            return await fileOut(path)
+          }
+        )
+      }
     } else {
       out = await fileOut(path)
     }
@@ -1269,31 +1256,23 @@ class DagWalk {
     return sink
   }
 
-  /** Where a root file goes, from its first bytes: a decryption or `path`. */
-  async #choose(
-    decrypt: DecryptRoot,
-    head: Uint8Array,
-    path: string
-  ): Promise<Out> {
-    if (decrypt.mode === 'require' || (await isEnvelope(head))) {
-      const { out, decrypting } = decryptOut(decrypt)
-      this.decrypting = decrypting
-      decrypting.catch(() => {
-        if (this.#failed) return
-        this.decryptFailedFirst = true
-        this.#hooks.stop()
-      })
-      return out
-    }
-    await this.#hooks.claim()
-    return await fileOut(path)
+  /** Start streaming the root file's bytes into `decrypt`. */
+  #startDecrypt(decrypt: DecryptRoot): Out {
+    const { out, decrypting } = decryptOut(decrypt)
+    this.decrypting = decrypting
+    decrypting.catch(() => {
+      if (this.#failed) return
+      this.decryptFailedFirst = true
+      this.#hooks.stop()
+    })
+    return out
   }
 
   /** Append bytes to a file, refusing more than its UnixFS size. */
   async #write(sink: Sink, bytes: Uint8Array): Promise<void> {
     sink.written += bytes.length
     if (sink.written > sink.expected) {
-      throw invalid(`${named(sink)} is larger than its UnixFS size.`)
+      throw invalid(`${sink.path} is larger than its UnixFS size.`)
     }
     await sink.out.write(bytes)
   }
@@ -1303,7 +1282,7 @@ class DagWalk {
     // Checked before the close, which ends a decryption's stream.
     if (sink.written !== sink.expected) {
       throw invalid(
-        `${named(sink)} has ${sink.written} bytes, but its UnixFS size is ${sink.expected}.`
+        `${sink.path} has ${sink.written} bytes, but its UnixFS size is ${sink.expected}.`
       )
     }
     this.#open.delete(sink)
