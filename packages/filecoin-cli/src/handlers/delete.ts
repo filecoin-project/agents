@@ -1,10 +1,6 @@
-import {
-  ApiError,
-  type PieceWithDataSet,
-  unwrap,
-} from '@filecoin-project/api-client'
+import { type PieceWithDataSet, unwrap } from '@filecoin-project/api-client'
 import { defineHandler } from 'clipact'
-import { apiClientFor } from '../api.ts'
+import { apiClientFor, optionalApi } from '../api.ts'
 import type { App } from '../app.ts'
 import { RM_SCOPES } from '../auth/scopes.ts'
 import { openSession } from '../auth/session.ts'
@@ -48,14 +44,7 @@ async function readEach<T>(
   read: (id: string) => Promise<T | undefined>
 ): Promise<Map<string, T | undefined>> {
   const unique = [...new Set(ids)]
-  const values = await Promise.all(
-    unique.map((id) =>
-      read(id).catch((error: unknown) => {
-        if (ApiError.isNotFound(error)) return undefined
-        throw error
-      })
-    )
-  )
+  const values = await Promise.all(unique.map((id) => optionalApi(read(id))))
   return new Map(unique.map((id, index) => [id, values[index]]))
 }
 

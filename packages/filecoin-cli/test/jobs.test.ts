@@ -355,7 +355,17 @@ test('resume after a dropped wait finds the landed commit without sending', asyn
 })
 
 test('resume after a lost commit response does not commit twice (#1)', async () => {
-  const { backend, calls } = fakeBackend({ loseResponseOnce: true })
+  const { backend, calls } = fakeBackend()
+  const submit = backend.submitCommit
+  let lost = false
+  backend.submitCommit = async (opts) => {
+    const res = await submit(opts)
+    if (!lost) {
+      lost = true
+      throw new Error('socket hang up')
+    }
+    return res
+  }
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 2048)
   await assert.rejects(startPut(ctx, { path }), { code: 'operation_failed' })
@@ -383,7 +393,20 @@ test('resume resends the same signature when the commit never landed (#1)', asyn
 })
 
 test('a rejected commit is resent with the same signature on resume', async () => {
-  const { backend, calls } = fakeBackend({ rejectOnce: true })
+  const { backend, calls, landed } = fakeBackend()
+  const wait = backend.waitForCommit
+  let rejected = false
+  backend.waitForCommit = (opts) => {
+    if (!rejected) {
+      rejected = true
+      calls.wait++
+      landed.delete(opts.commit.nonce)
+      return Promise.reject(
+        new CliError({ code: 'commit_rejected', message: 'failed' })
+      )
+    }
+    return wait(opts)
+  }
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 2048)
   await assert.rejects(startPut(ctx, { path }), { code: 'commit_rejected' })
@@ -497,7 +520,13 @@ test('put stops with insufficient_funds, a funding step, and the operation', asy
 })
 
 test('put asks only for the approval when no deposit is needed', async () => {
-  const { backend } = fakeBackend({ unapproved: true })
+  const { backend } = fakeBackend()
+  const quote = backend.quote
+  backend.quote = async (opts) => ({
+    ...(await quote(opts)),
+    ready: false,
+    needsApproval: true,
+  })
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 1024)
   const error = await startPut(ctx, { path }).catch((e: unknown) => e)
@@ -980,10 +1009,15 @@ test('put keeps one copy when no second provider can store it', async () => {
 })
 
 test('resume after a dropped second-copy wait finds its commit without sending', async () => {
-  const { backend, calls } = fakeBackend({
-    secondaryProviders: [8n],
-    failWaitAt: 2,
-  })
+  const { backend, calls } = fakeBackend({ secondaryProviders: [8n] })
+  const wait = backend.waitForCommit
+  backend.waitForCommit = (opts) => {
+    if (calls.wait === 1) {
+      calls.wait++
+      return Promise.reject(new Error('connection reset'))
+    }
+    return wait(opts)
+  }
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 2048)
   await assert.rejects(startPut(ctx, { path }), { code: 'operation_failed' })
@@ -1103,11 +1137,28 @@ function onlyFailed(ctx: JobContext) {
 test('a resume never puts both copies on the provider it picks first', async () => {
   // The funds check stops the first run after the second placement is
   // saved; the resume then picks that provider for the first copy.
-  const { backend, calls } = fakeBackend({
-    primaryIds: [7n, 8n],
-    secondaryProviders: [8n, 7n],
-    unfundedOnce: true,
-  })
+  const { backend, calls } = fakeBackend({ secondaryProviders: [8n, 7n] })
+  const select = backend.selectPlacement
+  backend.selectPlacement = async (opts) => {
+    const base = await select(opts)
+    const id = calls.select.length === 1 ? 7n : 8n
+    return {
+      ...base,
+      providerId: id,
+      serviceURL: id === 7n ? 'https://sp.example' : `https://sp${id}.example`,
+      payee: `0x${id.toString(16).padStart(40, '0')}` as `0x${string}`,
+    }
+  }
+  const quote = backend.quote
+  let short = true
+  backend.quote = async (opts) => {
+    const res = await quote(opts)
+    if (short) {
+      short = false
+      return { ...res, ready: false }
+    }
+    return res
+  }
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 2048)
   await assert.rejects(startPut(ctx, { path }), { code: 'insufficient_funds' })
@@ -1235,8 +1286,11 @@ test('delete with every copy gone saves no operation', async () => {
 })
 
 test('delete refuses a data set another wallet pays for', async () => {
-  const { backend, calls } = fakeBackend({
-    dataSetPayer: '0x00000000000000000000000000000000000000bb',
+  const { backend, calls } = fakeBackend()
+  const state = backend.pieceState
+  backend.pieceState = async (opts) => ({
+    ...(await state(opts)),
+    payer: '0x00000000000000000000000000000000000000bb',
   })
   const ctx = await context(backend)
 

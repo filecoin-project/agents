@@ -1,11 +1,12 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../../errors.ts'
+import { LOGIN_ERRORS } from '../../errors.ts'
 import {
   account,
   accountEnv,
   formatSavedGrants,
   grantsResult,
+  groupInput,
 } from '../shared.ts'
 
 /**
@@ -27,14 +28,9 @@ export const request = defineCommand({
   input: z.strictObject({
     network: account.network,
     sessionKey: account.sessionKey,
-    group: z
-      .string()
-      .trim()
-      .min(1)
-      .optional()
-      .describe(
-        'Ask for a Grant of this group path only, not the whole group key'
-      ),
+    group: groupInput.describe(
+      'Ask for a Grant of this group path only, not the whole group key'
+    ),
     wait: z
       .boolean()
       .default(true)
@@ -49,16 +45,7 @@ export const request = defineCommand({
   env: { network: accountEnv.network, sessionKey: accountEnv.sessionKey },
   secrets: ['sessionKey'],
   output: grantsResult,
-  errors: [
-    ...STORAGE_ERRORS,
-    ErrorCodes.authRequired,
-    ErrorCodes.grantPending,
-    ErrorCodes.grantRefused,
-    ErrorCodes.loginPending,
-    ErrorCodes.permissionDenied,
-    ErrorCodes.sessionConflict,
-    ErrorCodes.sessionExpired,
-  ],
+  errors: LOGIN_ERRORS,
   idempotent: true,
   human: (data) => formatSavedGrants(data.grants).join('\n'),
   handler: () => import('../../handlers/grants/request.ts'),

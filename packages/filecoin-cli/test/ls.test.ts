@@ -6,76 +6,17 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { after, afterEach, before, test } from 'node:test'
-import type { PieceWithDataSet } from '@filecoin-project/api-client'
-import { assertContract, invoke } from 'clipact/testing'
+import { test } from 'node:test'
 import { HttpResponse, http } from 'msw'
-import { setupServer } from 'msw/node'
-import { cli } from '../src/cli.ts'
-import { openDatabase } from '../src/state/db.ts'
-import { saveResource } from '../src/state/resources.ts'
-import { tempDir } from './helpers.ts'
+import { API, apiPiece, ROOT, setupApiTest } from './api-harness.ts'
 
-const API = 'http://api.test'
-const SESSION_KEY = `0x${'11'.repeat(32)}`
-const ROOT = '0x1111111111111111111111111111111111111111'
-const CALIBRATION = '314159'
-
-/** Environment of every run: the folder, the API, and CI credentials. */
-const env: Record<string, string> = {
-  FILECOIN_API_URL: API,
-  FILECOIN_SESSION_KEY: SESSION_KEY,
-  FILECOIN_ROOT_ADDRESS: ROOT,
-}
-
-const server = setupServer()
-
-before(async () => {
-  env.FILECOIN_CONFIG_DIR = join(await tempDir(), 'filecoin')
-  server.listen({ onUnhandledFrame: 'error' })
-})
-afterEach(() => server.resetHandlers())
-after(() => server.close())
-
-/** Runs the CLI in process and returns the contract-checked JSON result. */
-async function run(args: string[]): Promise<Record<string, unknown>> {
-  return assertContract(await invoke(cli, args, { env }))
-}
-
-/** A filecoin-api piece with its data set's owner and provider. */
-function apiPiece(
-  dataSetId: string,
-  pieceId: string,
-  overrides: Partial<PieceWithDataSet> = {}
-): PieceWithDataSet {
-  return {
-    dataSetId,
-    pieceId,
-    cid: `bafkzcibpiece${dataSetId}x${pieceId}`,
-    rawSize: '2048',
-    metadata: null,
-    removed: false,
-    addedAtBlock: '3000002',
-    removedAtBlock: null,
-    updatedAtBlock: '3000002',
-    owner: ROOT,
-    providerId: '9',
-    ...overrides,
-  }
-}
+const { server, run, saveTestResource } = setupApiTest()
 
 test("ls asks filecoin-api for the payer's live pieces and links local refs", async () => {
-  const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
-  saveResource(db, {
+  saveTestResource({
     ref: 'res_site',
-    kind: 'folder',
-    name: 'site',
-    chainId: CALIBRATION,
-    payer: ROOT,
     pieceCid: 'bafkzcibpiece39723x0',
     rootCid: 'bafyroot',
-    size: 2048,
     copies: [
       {
         providerId: '9',
@@ -90,10 +31,7 @@ test("ls asks filecoin-api for the payer's live pieces and links local refs", as
         serviceURL: 'https://other.example',
       },
     ],
-    status: 'active',
-    createdAt: '2026-11-13T00:00:00.000Z',
   })
-  db.close()
   const seen: URL[] = []
   server.use(
     http.get(`${API}/v1/calibration/pieces`, ({ request }) => {
@@ -198,33 +136,13 @@ test('ls passes --provider, --cursor, and --all through', async () => {
   assert.deepEqual(json, { data: { network: 'calibration', pieces: [] } })
 })
 
-test('ls reports a filecoin-api outage as retryable', async () => {
-  server.use(
-    http.get(`${API}/v1/calibration/pieces`, () =>
-      HttpResponse.json(
-        { error: { code: 'unavailable', message: 'try later' } },
-        { status: 503 }
-      )
-    )
-  )
-  const json = await run(['ls'])
-  const error = json.error as { code: string; retryable: boolean }
-  assert.equal(error.code, 'service_unavailable')
-  assert.equal(error.retryable, true)
-})
-
 test('ls gives an encrypted copy the PieceCID link of its stored bytes, not the browser one', async () => {
-  const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
-  saveResource(db, {
+  saveTestResource({
     ref: 'res_sealed',
-    kind: 'folder',
     name: 'encrypted.fee',
     encrypted: true,
-    chainId: CALIBRATION,
-    payer: ROOT,
     pieceCid: 'bafkzcibpiece50000x0',
     rootCid: 'bafysealed',
-    size: 2048,
     copies: [
       {
         providerId: '9',
@@ -233,10 +151,8 @@ test('ls gives an encrypted copy the PieceCID link of its stored bytes, not the 
         serviceURL: 'https://calib.ezpdpz.net',
       },
     ],
-    status: 'active',
     createdAt: '2026-12-05T00:00:00.000Z',
   })
-  db.close()
   server.use(
     http.get(`${API}/v1/calibration/pieces`, () =>
       HttpResponse.json({

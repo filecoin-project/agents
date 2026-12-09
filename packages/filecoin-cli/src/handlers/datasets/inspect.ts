@@ -1,6 +1,6 @@
-import { ApiError, unwrap } from '@filecoin-project/api-client'
+import { unwrap } from '@filecoin-project/api-client'
 import { defineHandler } from 'clipact'
-import { apiClientFor, toDataSet, toPiece } from '../../api.ts'
+import { apiClientFor, optionalApi, toDataSet, toPiece } from '../../api.ts'
 import { inspect } from '../../commands/datasets/inspect.ts'
 import { notFound } from '../../errors.ts'
 import { resourceRefsByPiece } from '../../state/resources.ts'
@@ -20,13 +20,11 @@ export default defineHandler(inspect, async (ctx) => {
   const api = apiClientFor(app)
   const path = { network: app.network, dataSetId: ctx.input.id }
   const [dataSet, pieces] = await Promise.all([
-    api
-      .GET('/v1/{network}/data-sets/{dataSetId}', { params: { path } })
-      .then(unwrap)
-      .catch((error: unknown) => {
-        if (ApiError.isNotFound(error)) return undefined
-        throw error
-      }),
+    optionalApi(
+      api
+        .GET('/v1/{network}/data-sets/{dataSetId}', { params: { path } })
+        .then(unwrap)
+    ),
     api
       .GET('/v1/{network}/data-sets/{dataSetId}/pieces', {
         params: {
@@ -55,15 +53,13 @@ export default defineHandler(inspect, async (ctx) => {
   }
   const providerId = dataSet.data.providerId
   const provider = providerId
-    ? await api
-        .GET('/v1/{network}/providers/{providerId}', {
-          params: { path: { network: app.network, providerId } },
-        })
-        .then(unwrap)
-        .catch((error: unknown) => {
-          if (ApiError.isNotFound(error)) return undefined
-          throw error
-        })
+    ? await optionalApi(
+        api
+          .GET('/v1/{network}/providers/{providerId}', {
+            params: { path: { network: app.network, providerId } },
+          })
+          .then(unwrap)
+      )
     : undefined
   const refs = resourceRefsByPiece(app.db(), scope, ctx.input.id)
   return ctx.ok({

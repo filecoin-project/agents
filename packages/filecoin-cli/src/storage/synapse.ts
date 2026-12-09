@@ -20,11 +20,11 @@ import { CliError } from 'clipact'
 import type { Address, Chain, Client, Transport } from 'viem'
 import { getBlockNumber, readContract } from 'viem/actions'
 import type { App } from '../app.ts'
-import { buildFundingUrl, targetBalance } from '../auth/login.ts'
+import { fundingUrlFor } from '../auth/login.ts'
 import type { SessionKey } from '../auth/session.ts'
 import { ErrorCodes, notFound } from '../errors.ts'
 import { createSecondaryCopyBackend } from './secondary-copy.ts'
-import type { Placement, StorageBackend } from './types.ts'
+import { type Placement, type StorageBackend, toPlacement } from './types.ts'
 
 /**
  * Create the synapse-core storage backend for copies on Curio providers,
@@ -94,15 +94,7 @@ export function createSynapseBackend(
           )
         }
       }
-      const { provider, dataSetId, clientDataSetId } = location
-      return {
-        providerId: provider.id,
-        serviceURL: provider.pdp.serviceURL,
-        payee: provider.payee,
-        ...(dataSetId == null || clientDataSetId == null
-          ? {}
-          : { dataSetId, clientDataSetId }),
-      }
+      return toPlacement(location)
     },
 
     async listDataSets() {
@@ -137,16 +129,7 @@ export function createSynapseBackend(
         needsApproval: costs.needsFwssMaxApproval,
         ratePerMonth: costs.rates.perMonth,
         lockup: costs.lockups.total,
-        fundingUrl: buildFundingUrl({
-          consoleUrl: app.consoleUrl,
-          network: app.network,
-          tags: app.linkTags,
-          deposit: costs.depositNeeded,
-          balance: targetBalance({
-            ...costs.account,
-            depositNeeded: costs.depositNeeded,
-          }),
-        }),
+        fundingUrl: fundingUrlFor(app, costs.account, costs.depositNeeded),
       }
     },
 

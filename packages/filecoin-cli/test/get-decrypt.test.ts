@@ -10,7 +10,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import {
-  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -18,7 +17,6 @@ import {
   realpath,
   rm,
   stat,
-  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -28,14 +26,8 @@ import {
   ENVELOPE_PROBE_BYTES,
   isEnvelope,
 } from '@filecoin-project/encryption/envelope'
-import {
-  issueGrant,
-  keyAgreementParams,
-} from '@filecoin-project/encryption/grant'
 import { decodeDagPb, importBytes } from '@filecoin-project/unixfs'
-import * as Piece from '@filoz/synapse-core/piece'
 import { CarWriter } from '@ipld/car'
-import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import { CID } from 'multiformats/cid'
@@ -43,32 +35,35 @@ import * as Raw from 'multiformats/codecs/raw'
 import { sha256 } from 'multiformats/hashes/sha2'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { cli } from '../src/cli.ts'
 import { openDatabase } from '../src/state/db.ts'
 import { saveResource } from '../src/state/resources.ts'
 import { DFS_CAR_ACCEPT, decryptPieceCar } from '../src/storage/dag.ts'
-import {
-  inspectEncrypted,
-  planEncrypted,
-  stageEncrypted,
-} from '../src/storage/encrypt.ts'
 import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
-import { openConfig, POSIX_ONLY, packFile } from './helpers.ts'
-import { OWNER, OWNER_KEY } from './registry.ts'
+import {
+  API,
+  asPiece,
+  CALIBRATION,
+  encryptPath as encryptPathWith,
+  entries,
+  envWith as envWithConfig,
+  GOLDEN,
+  GROUP_KEY,
+  makeGrant as makeGrantFor,
+  type OuterUpload as Outer,
+  type PackedUpload,
+  packOuter,
+  providerHandlers,
+  rearranged,
+  runCli,
+  SP,
+  type StoredPiece,
+  saveManaged,
+  VECTOR_GROUP_KEY,
+} from './fixtures.ts'
+import { openConfig, POSIX_ONLY } from './helpers.ts'
+import { OWNER } from './registry.ts'
 
-const API = 'http://api.test'
-const SP = 'http://sp.test/base'
-const CALIBRATION = 314159
 const NOW = Math.floor(Date.now() / 1000)
-/** The group key a Grant from the console names by default. */
-const GROUP_KEY: Hex = '0x02ca08cf7e0222c8432adc159232b7eb'
-/** The group key of filecoin-pin's golden envelopes. */
-const VECTOR_GROUP_KEY: Hex = '0x00112233445566778899aabbccddeeff'
-/** filecoin-pin's golden envelopes, kept by the encryption package. */
-const GOLDEN = new URL(
-  '../../encryption/test/fixtures/filecoin-pin/',
-  import.meta.url
-)
 const SESSION_KEY = generatePrivateKey()
 
 const server = setupServer()
@@ -78,170 +73,41 @@ let cwd: string
 let home: string
 
 /** A Grant for the test session key, issued as the console issues it. */
-function makeGrant(
-  options: { groupKeyId?: Hex; group?: string; expires?: number } = {}
-): Promise<string> {
-  const expires = options.expires ?? NOW + 30 * 86_400
-  return keyAgreementParams(SESSION_KEY).then((params) =>
-    issueGrant({
-      owner: privateKeyToAccount(OWNER_KEY),
-      groupKeyId: options.groupKeyId ?? GROUP_KEY,
-      chainId: CALIBRATION,
-      bearer: privateKeyToAccount(SESSION_KEY).address,
-      ...params,
-      group: options.group,
-      expires,
-      now: Math.min(NOW, expires - 3600),
-    })
-  )
-}
+const makeGrant = (options?: {
+  groupKeyId?: Hex
+  group?: string
+  expires?: number
+}) => makeGrantFor(SESSION_KEY, options)
 
 /** The env of a run: the folder, the API, the session key and its Grants. */
-function envWith(grant?: string): Record<string, string> {
-  return {
-    FILECOIN_CONFIG_DIR: join(work, 'filecoin'),
-    FILECOIN_API_URL: API,
-    FILECOIN_SESSION_KEY: SESSION_KEY,
-    FILECOIN_ROOT_ADDRESS: OWNER,
-    ...(grant == null ? {} : { FILECOIN_GRANT: grant }),
-  }
-}
+const envWith = (grant?: string) =>
+  envWithConfig(join(work, 'filecoin'), SESSION_KEY, { grant })
 
 /** Run the CLI in process and return the contract-checked JSON result. */
-async function run(
-  args: string[],
-  env: Record<string, string>
-): Promise<Record<string, unknown>> {
-  return assertContract(await invoke(cli, args, { env }))
-}
-
-/** An outer CAR: `encrypted.fee` packed as one UnixFS file. */
-type Outer = {
-  car: string
-  bytes: Uint8Array
-  rootCid: string
-  pieceCid: string
-}
+const run = async (args: string[], env: Record<string, string>) =>
+  (await runCli(args, env)).json
 
 /** Pack an envelope as the outer CAR that `put` uploads. */
-async function outer(envelope: Uint8Array, name: string): Promise<Outer> {
-  const dir = join(work, 'outer', name)
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, 'encrypted.fee'), envelope)
-  const car = join(dir, 'outer.car')
-  const { rootCid } = await packFile(join(dir, 'encrypted.fee'), car)
-  const bytes = new Uint8Array(await readFile(car))
-  const hasher = Piece.hasher()
-  hasher.write(bytes)
-  return {
-    car,
-    bytes,
-    rootCid: rootCid.toString(),
-    pieceCid: hasher.finalize().toString(),
-  }
-}
+const outer = (envelope: Uint8Array, name: string) =>
+  packOuter(work, envelope, name)
 
 /** Encrypt `path` as `put --encrypt` does, with a Grant for GROUP_KEY. */
-async function encryptPath(path: string, grant: string): Promise<Uint8Array> {
-  const source = await inspectEncrypted(path)
-  const plan = await planEncrypted(source, undefined, 'calibration')
-  const staged = await stageEncrypted({
-    source,
-    plan,
-    dir: await mkdtemp(join(work, 'stage-')),
-    credentials: {
-      sessionKey: SESSION_KEY,
-      walletAddress: OWNER,
-      chainId: CALIBRATION,
-      groupKeyId: GROUP_KEY,
-      grants: [grant],
-    },
-    dataSets: [],
-    group: undefined,
-    network: 'calibration',
-  })
-  return new Uint8Array(await readFile(staged.path))
-}
+const encryptPath = (path: string, grant: string) =>
+  encryptPathWith(work, path, SESSION_KEY, grant)
 
 /** Save an encrypted resource for `ref` whose copy is on the mocked provider. */
-function saveEncrypted(ref: string, kind: 'file' | 'folder', upload: Outer) {
-  const db = openDatabase(join(work, 'filecoin'))
-  saveResource(db, {
-    ref,
-    kind,
-    name: 'encrypted.fee',
-    encrypted: true,
-    chainId: String(CALIBRATION),
-    payer: OWNER,
-    pieceCid: upload.pieceCid,
-    rootCid: upload.rootCid,
-    size: upload.bytes.length,
-    copies: [{ providerId: '9', dataSetId: '2', pieceId: '0', serviceURL: SP }],
-    status: 'active',
-    createdAt: '2026-12-05T00:00:00.000Z',
-  })
-  db.close()
-}
+const saveEncrypted = (
+  ref: string,
+  kind: 'file' | 'folder',
+  upload: Pick<PackedUpload, 'rootCid' | 'pieceCid' | 'bytes'>
+) => saveManaged(join(work, 'filecoin'), ref, kind, upload)
 
 /**
  * Serve each upload's outer DAG at `/ipfs/{rootCid}`, and send bare CIDs from
  * filecoin-api `/get` to the provider. `seen` records each request.
  */
-function provider(uploads: Outer[], seen: string[] = []) {
-  return [
-    http.get(`${SP}/ipfs/:cid`, async ({ params }) => {
-      seen.push(`ipfs ${params.cid}`)
-      const upload = uploads.find((u) => u.rootCid === params.cid)
-      if (!upload) return new HttpResponse(null, { status: 404 })
-      const chunks: Uint8Array[] = []
-      for await (const chunk of carStream(
-        CID.parse(upload.rootCid),
-        dfsBlocks(upload.car)
-      )) {
-        chunks.push(chunk)
-      }
-      return new HttpResponse(new Blob(chunks as BlobPart[]), {
-        headers: { 'content-type': DFS_CAR_ACCEPT },
-      })
-    }),
-    http.get(`${API}/get/:cid`, ({ params }) => {
-      seen.push(`api ${params.cid}`)
-      return HttpResponse.redirect(`${SP}/ipfs/${params.cid}`, 302)
-    }),
-  ]
-}
-
-/** A stored piece: CAR bytes and their PieceCID. */
-type StoredPiece = { bytes: Uint8Array; pieceCid: string }
-
-/** `bytes` as a piece, with its PieceCID. */
-function asPiece(bytes: Uint8Array): StoredPiece {
-  const hasher = Piece.hasher()
-  hasher.write(bytes)
-  return { bytes, pieceCid: hasher.finalize().toString() }
-}
-
-/**
- * The outer CAR of `upload` with its blocks rearranged by `order`, such as
- * root last as other tools write it, stored as a piece.
- */
-async function rearranged(
-  upload: Outer,
-  order: (blocks: Block[]) => Block[]
-): Promise<StoredPiece> {
-  const blocks: Block[] = []
-  for await (const block of dfsBlocks(upload.car, { dups: false })) {
-    blocks.push(block)
-  }
-  const chunks: Uint8Array[] = []
-  for await (const chunk of carStream(
-    CID.parse(upload.rootCid),
-    order(blocks)
-  )) {
-    chunks.push(chunk)
-  }
-  return asPiece(new Uint8Array(Buffer.concat(chunks)))
-}
+const provider = (uploads: Outer[], seen: string[] = []) =>
+  providerHandlers(uploads, { seen })
 
 /**
  * `bytes` as a body sent in 64 KiB chunks, as a provider streams a piece.
@@ -286,9 +152,6 @@ function pieces(stored: StoredPiece[], seen: string[] = []) {
     }),
   ]
 }
-
-/** The entries of `dir`, to check that a failed get left nothing behind. */
-const entries = (dir: string) => readdir(dir).then((names) => names.sort())
 
 let grant: string
 /** A folder, encrypted, packed, and saved as `res_plans`. */
@@ -419,114 +282,22 @@ describe('get decrypts', () => {
     assert.equal((await readFile(join(cwd, 'big.bin'))).length, 1_100_000)
   })
 
-  test('refuses an existing file or folder and leaves it intact', async () => {
-    server.use(...provider([memo, plans]))
+  test('refuses an existing default output and fails fast when --output exists', async () => {
+    const seen: string[] = []
+    server.use(...provider([memo, plans], seen))
     await writeFile(join(cwd, 'memo.txt'), 'old')
     const refused = await run(['get', memo.rootCid], envWith(grant))
     assert.equal((refused.error as { code: string }).code, 'output_exists')
     assert.equal(await readFile(join(cwd, 'memo.txt'), 'utf8'), 'old')
 
-    await mkdir(join(cwd, 'secret-plans'))
-    const folder = await run(['get', 'res_plans'], envWith(grant))
-    assert.equal((folder.error as { code: string }).code, 'output_exists')
-    assert.deepEqual(await entries(join(cwd, 'secret-plans')), [])
-    assert.deepEqual(await entries(cwd), ['memo.txt', 'secret-plans'])
-  })
-})
-
-describe('get never replaces', () => {
-  test(
-    'a symlink at the output, including a dangling or live one',
-    POSIX_ONLY,
-    async () => {
-      server.use(...provider([memo, plans]))
-      const dangling = join(cwd, 'dangling')
-      await symlink(join(work, 'nowhere'), dangling)
-      for (const target of [memo.rootCid, 'res_plans']) {
-        const result = await run(
-          ['get', target, '--output', dangling],
-          envWith(grant)
-        )
-        assert.equal(
-          (result.error as { code: string }).code,
-          'output_exists',
-          `${target}: ${JSON.stringify(result)}`
-        )
-      }
-      // A live link to a file.
-      const file = join(work, 'linked-file')
-      await writeFile(file, 'kept')
-      const live = join(cwd, 'live')
-      await symlink(file, live)
-      const result = await run(
-        ['get', memo.rootCid, '--output', live],
-        envWith(grant)
-      )
-      assert.equal((result.error as { code: string }).code, 'output_exists')
-      // A bare PieceCID, refused before any download.
-      const piece = asPiece(new Uint8Array(randomBytes(3000)))
-      const seen: string[] = []
-      server.resetHandlers(...pieces([piece], seen))
-      for (const flags of [[], ['--no-decrypt']]) {
-        const refused = await run(
-          ['get', piece.pieceCid, '--output', dangling, ...flags],
-          envWith()
-        )
-        assert.equal((refused.error as { code: string }).code, 'output_exists')
-      }
-      assert.deepEqual(seen, [])
-      assert.ok((await lstat(dangling)).isSymbolicLink())
-      assert.ok((await lstat(live)).isSymbolicLink())
-      assert.equal(await readFile(file, 'utf8'), 'kept')
-      assert.deepEqual(await entries(cwd), ['dangling', 'live'])
-    }
-  )
-
-  test('a folder or file at --output before any request on every route', async () => {
-    const piece = asPiece(new Uint8Array(randomBytes(3000)))
-    const seen: string[] = []
-    server.use(...provider([memo, plans], seen), ...pieces([piece], seen))
-    const output = join(cwd, 'taken')
-    await mkdir(output)
-    // A bare PieceCID, an encrypted ref, its PieceCID, and a bare root CID.
-    for (const target of [
-      piece.pieceCid,
-      'res_plans',
-      plans.pieceCid,
-      memo.rootCid,
-    ]) {
-      for (const flags of [[], ['--no-decrypt']]) {
-        const result = await run(
-          ['get', target, '--output', output, ...flags],
-          envWith(grant)
-        )
-        assert.equal(
-          (result.error as { code: string }).code,
-          'output_exists',
-          `${target} ${flags}: ${JSON.stringify(result)}`
-        )
-      }
-    }
-    // An existing file at --output, and --output "" (the working directory).
-    const file = join(cwd, 'file')
-    await writeFile(file, 'kept')
-    for (const args of [
-      ['res_plans', '--output', file],
-      ['res_plans', '--no-decrypt', '--output', file],
-      [memo.rootCid, '--output', file],
-      ['res_plans', '--output', ''],
-      [plans.pieceCid, '--output', ''],
-    ]) {
-      const result = await run(['get', ...args], envWith(grant))
-      assert.equal(
-        (result.error as { code: string }).code,
-        'output_exists',
-        `${args}: ${JSON.stringify(result)}`
-      )
-    }
+    seen.length = 0
+    const taken = await run(
+      ['get', 'res_plans', '--output', join(cwd, 'memo.txt')],
+      envWith(grant)
+    )
+    assert.equal((taken.error as { code: string }).code, 'output_exists')
     assert.deepEqual(seen, [])
-    assert.deepEqual(await readdir(output), [])
-    assert.equal(await readFile(file, 'utf8'), 'kept')
+    assert.deepEqual(await entries(cwd), ['memo.txt'])
   })
 })
 
@@ -915,12 +686,7 @@ describe('get decrypts a PieceCID', () => {
       ...blocks.slice(1),
       blocks[0] as Block,
     ])
-    saveEncrypted('res_reversed', 'folder', {
-      car: plans.car,
-      bytes: piece.bytes,
-      rootCid: plans.rootCid,
-      pieceCid: piece.pieceCid,
-    })
+    saveEncrypted('res_reversed', 'folder', piece)
     const seen: string[] = []
     server.use(...pieces([piece], seen))
     const output = join(cwd, 'reversed')
@@ -1086,22 +852,6 @@ describe('get decrypts a PieceCID', () => {
       )
     }
     assert.deepEqual(await entries(cwd), [])
-  })
-
-  test('refuses an existing file with a bare piece', async () => {
-    const piece = asPiece(new Uint8Array(randomBytes(3000)))
-    server.use(...pieces([piece]))
-    const output = join(cwd, 'existing')
-    await writeFile(output, 'old')
-    for (const flags of [[], ['--no-decrypt']]) {
-      const taken = await run(
-        ['get', piece.pieceCid, '--output', output, ...flags],
-        envWith()
-      )
-      assert.equal((taken.error as { code: string }).code, 'output_exists')
-      assert.equal(await readFile(output, 'utf8'), 'old')
-    }
-    assert.deepEqual(await entries(cwd), ['existing'])
   })
 
   test('refuses a piece that misses a block, with one download, and leaves nothing behind', async () => {

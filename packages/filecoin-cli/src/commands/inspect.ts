@@ -1,6 +1,6 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
+import { INSPECT_ERRORS } from '../errors.ts'
 import { account, accountEnv, resource, storedPiece, urls } from './shared.ts'
 
 /**
@@ -52,12 +52,7 @@ export const inspect = defineCommand({
       })
       .optional(),
   }),
-  errors: [
-    ...STORAGE_ERRORS,
-    ErrorCodes.authRequired,
-    ErrorCodes.loginPending,
-    ErrorCodes.notFound,
-  ],
+  errors: INSPECT_ERRORS,
   readOnly: true,
   human: ({ resource: r, pieces, urls: u, retrieval }) =>
     [

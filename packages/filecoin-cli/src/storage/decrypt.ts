@@ -31,7 +31,7 @@ import { type GetGrants, grantRefused, grantRequired } from '../auth/grants.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
 import type { StagedDecryption } from './dag.ts'
-import { claimOutput, publishStaged } from './files.ts'
+import { claimOutput, publishStaged, writeAll } from './files.ts'
 
 /**
  * Decryption for `filecoin get` and envelope prefix authentication for
@@ -269,18 +269,7 @@ class PartialOutput implements UnpackSink {
       await this.#close()
       this.#open = { path, handle: await open(this.#path(path), 'r+') }
     }
-    const { handle } = this.#open
-    let done = 0
-    while (done < bytes.length) {
-      const { bytesWritten } = await handle.write(
-        bytes,
-        done,
-        bytes.length - done,
-        offset + done
-      )
-      if (bytesWritten === 0) throw new Error('A write made no progress.')
-      done += bytesWritten
-    }
+    await writeAll(this.#open.handle, bytes, offset)
   }
 
   /** Close the last file written: the tree is complete. */

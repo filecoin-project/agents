@@ -26,7 +26,7 @@ import { ErrorCodes } from '../errors.ts'
 import { type Operation, updateOperation } from '../state/operations.ts'
 import type { Copy } from '../state/resources.ts'
 import type { JobContext } from './jobs.ts'
-import type { Placement, StorageBackend } from './types.ts'
+import { type Placement, type StorageBackend, toPlacement } from './types.ts'
 
 /** Copies a put asks for: one, plus the second copy of this file. */
 export const REQUESTED_COPIES = 2
@@ -116,16 +116,7 @@ export function createSecondaryCopyBackend(
           signal,
         }
       )
-      if (!location) return undefined
-      const { provider, dataSetId, clientDataSetId } = location
-      return {
-        providerId: provider.id,
-        serviceURL: provider.pdp.serviceURL,
-        payee: provider.payee,
-        ...(dataSetId == null || clientDataSetId == null
-          ? {}
-          : { dataSetId, clientDataSetId }),
-      }
+      return location ? toPlacement(location) : undefined
     },
 
     async pullPiece({ serviceURL, commit, sourceUrl }) {

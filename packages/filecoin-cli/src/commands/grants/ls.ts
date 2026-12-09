@@ -1,6 +1,6 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, formatDisplayPath, STORAGE_ERRORS } from '../../errors.ts'
+import { formatDisplayPath, READ_ERRORS } from '../../errors.ts'
 import {
   account,
   accountEnv,
@@ -56,7 +56,7 @@ export const ls = defineCommand({
         'Grant requested from the console and not yet imported (config sessions only, when not overridden)'
       ),
   }),
-  errors: [...STORAGE_ERRORS, ErrorCodes.authRequired, ErrorCodes.loginPending],
+  errors: READ_ERRORS,
   readOnly: true,
   human: (data) => {
     const lines: string[] = []

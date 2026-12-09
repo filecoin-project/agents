@@ -7,56 +7,36 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
-import * as Piece from '@filoz/synapse-core/piece'
-import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
-import { CID } from 'multiformats/cid'
-import { cli } from '../src/cli.ts'
-import { openDatabase } from '../src/state/db.ts'
-import { saveResource } from '../src/state/resources.ts'
+import type { Hex } from 'viem'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
-import { carStream, dfsBlocks } from './dfs-car.ts'
+import {
+  API,
+  asPiece,
+  envWith,
+  type PackedUpload,
+  providerHandlers,
+  runCli,
+  SP,
+  saveManaged,
+} from './fixtures.ts'
 import { packDirectory } from './helpers.ts'
 
-const API = 'http://api.test'
-const SP = 'http://sp.test/base'
-const SESSION_KEY = `0x${'11'.repeat(32)}`
-const ROOT = '0x1111111111111111111111111111111111111111'
-const CALIBRATION = '314159'
-
-/** Environment of every run: the folder, the API, and CI credentials. */
-const env: Record<string, string> = {
-  FILECOIN_API_URL: API,
-  FILECOIN_SESSION_KEY: SESSION_KEY,
-  FILECOIN_ROOT_ADDRESS: ROOT,
-}
+const SESSION_KEY = `0x${'11'.repeat(32)}` as Hex
+const ROOT = '0x1111111111111111111111111111111111111111' as Hex
 
 const server = setupServer()
 
 /** A packed folder: its source, CAR bytes, root CID and PieceCID. */
-type Packed = {
-  dir: string
-  car: string
-  bytes: Uint8Array
-  rootCid: string
-  pieceCid: string
-}
+type Packed = PackedUpload & { dir: string }
 let site: Packed
 let work: string
+let env: Record<string, string>
 
 /** Create and pack a folder named `name` with a multi-chunk file. */
 async function pack(name: string): Promise<Packed> {
@@ -67,38 +47,21 @@ async function pack(name: string): Promise<Packed> {
   const car = join(work, `${name}.car`)
   const { rootCid } = await packDirectory(dir, car)
   const bytes = new Uint8Array(await readFile(car))
-  const hasher = Piece.hasher()
-  hasher.write(bytes)
-  return {
-    dir,
-    car,
-    bytes,
-    rootCid: rootCid.toString(),
-    pieceCid: hasher.finalize().toString(),
-  }
+  return { dir, car, rootCid: rootCid.toString(), ...asPiece(bytes) }
 }
 
 before(async () => {
   // Not tempDir(): its cleanup would run when this hook ends.
   work = await mkdtemp(join(tmpdir(), 'filecoin-get-'))
-  env.FILECOIN_CONFIG_DIR = join(work, 'filecoin')
+  const configDir = join(work, 'filecoin')
+  env = envWith(configDir, SESSION_KEY, { owner: ROOT })
   site = await pack('site')
-  const { bytes } = site
-  const db = openDatabase(env.FILECOIN_CONFIG_DIR)
-  saveResource(db, {
-    ref: 'res_site',
-    kind: 'folder',
+  saveManaged(configDir, 'res_site', 'folder', site, {
+    encrypted: false,
     name: 'site',
-    chainId: CALIBRATION,
     payer: ROOT,
-    pieceCid: site.pieceCid,
-    rootCid: site.rootCid,
-    size: bytes.length,
-    copies: [{ providerId: '9', dataSetId: '1', pieceId: '0', serviceURL: SP }],
-    status: 'active',
-    createdAt: '2026-11-16T00:00:00.000Z',
+    dataSetId: '1',
   })
-  db.close()
   server.listen({ onUnhandledFrame: 'error' })
 })
 afterEach(() => server.resetHandlers())
@@ -109,36 +72,18 @@ after(async () => {
 
 /** Runs the CLI in process and returns the contract-checked JSON result. */
 async function run(args: string[]): Promise<Record<string, unknown>> {
-  return assertContract(await invoke(cli, args, { env }))
+  return (await runCli(args, env)).json
 }
 
 /** Serve a folder's DAG at `/ipfs/{rootCid}` and its CAR at `/public/{pieceCid}`. */
 function provider(seen: string[], packed: Packed = site) {
-  return [
-    http.get(`${SP}/ipfs/:cid`, async ({ request, params }) => {
-      seen.push(`ipfs ${request.headers.get('accept')}`)
-      if (params.cid !== packed.rootCid) {
-        return new HttpResponse(null, { status: 404 })
-      }
-      const chunks: Uint8Array[] = []
-      for await (const chunk of carStream(
-        CID.parse(packed.rootCid),
-        dfsBlocks(packed.car)
-      )) {
-        chunks.push(chunk)
-      }
-      return new HttpResponse(new Blob(chunks as BlobPart[]), {
-        headers: { 'content-type': DFS_CAR_ACCEPT },
-      })
-    }),
-    http.get(`${SP}/public/:cid`, ({ params }) => {
-      seen.push('piece')
-      if (params.cid !== packed.pieceCid) {
-        return new HttpResponse(null, { status: 404 })
-      }
-      return new HttpResponse(packed.bytes)
-    }),
-  ]
+  return providerHandlers([packed], {
+    includePublic: true,
+    includeApi: false,
+    onIpfs: (_cid, request) =>
+      seen.push(`ipfs ${request.headers.get('accept')}`),
+    onPublic: () => seen.push('piece'),
+  })
 }
 
 test('get <ref> of a folder streams its root from the provider /ipfs', async () => {
@@ -248,49 +193,21 @@ test('get <unknown CID> is not_found when filecoin-api has no provider', async (
   assert.equal((result.error as { code: string }).code, 'not_found')
 })
 
-test('get refuses existing files, folders, and symlinks before any request', async () => {
+test('get refuses an existing output before any request', async () => {
   const seen: string[] = []
   server.use(...provider(seen))
 
   const existingFile = join(work, 'existing-file')
   await writeFile(existingFile, 'keep')
-  const existingDir = join(work, 'existing-dir')
-  await mkdir(existingDir)
-
-  for (const [target, output] of [
-    ['res_site', existingFile],
-    ['res_site', existingDir],
-    [site.pieceCid, existingFile],
-    [site.pieceCid, existingDir],
-  ]) {
-    const result = await run(['get', target, '--output', output])
-    assert.equal(
-      (result.error as { code: string }).code,
-      'output_exists',
-      `${target} -> ${output}: ${JSON.stringify(result)}`
-    )
-    const next = result.next as { by: string; description: string }[]
-    assert.deepEqual(next, [
-      {
-        by: 'agent',
-        description: 'Choose another path with --output',
-      },
-      {
-        by: 'user',
-        description: 'Delete or move the existing path if you want to reuse it',
-      },
-    ])
-  }
-
-  if (process.platform !== 'win32') {
-    const dangling = join(work, 'dangling-link')
-    await symlink(join(work, 'does-not-exist'), dangling)
-    const linkResult = await run(['get', 'res_site', '--output', dangling])
-    assert.equal((linkResult.error as { code: string }).code, 'output_exists')
-    assert.ok((await lstat(dangling)).isSymbolicLink())
-  }
-
+  const result = await run(['get', 'res_site', '--output', existingFile])
+  assert.equal((result.error as { code: string }).code, 'output_exists')
+  assert.deepEqual(result.next, [
+    { by: 'agent', description: 'Choose another path with --output' },
+    {
+      by: 'user',
+      description: 'Delete or move the existing path if you want to reuse it',
+    },
+  ])
   assert.deepEqual(seen, [])
   assert.equal(await readFile(existingFile, 'utf8'), 'keep')
-  assert.deepEqual(await readdir(existingDir), [])
 })

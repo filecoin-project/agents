@@ -1,5 +1,4 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { decodeCursor, type Page, toPage } from './cursor.ts'
 
 /** The chain and payer that local records belong to. */
 export type AccountScope = { chainId: string; payer: string }
@@ -142,75 +141,22 @@ export function findResourcesByCid(
   return rows.map(fromRow)
 }
 
-/** Options for {@link listResources}. */
-export type ListResourcesOptions = {
-  chainId: string
-  payer: string
-  limit: number
-  /** `nextCursor` of the previous page. */
-  cursor?: string | undefined
-  /** Include resources pending removal. */
-  all?: boolean
+/** Row shape for resource-copy queries against `json_each(resources.copies)`. */
+type ResourceCopyRow = {
+  ref: string
+  encrypted: number
+  data_set_id: string
+  piece_id: string
 }
 
-/** List resources for an account scope, newest first, one page at a time. */
-export function listResources(
-  db: DatabaseSync,
-  options: ListResourcesOptions
-): Page<Resource> {
-  const after = options.cursor ? decodeCursor(options.cursor) : undefined
-  const rows = db
-    .prepare(
-      `SELECT * FROM resources
-       WHERE chain_id = ? AND payer = ? ${options.all ? '' : "AND status = 'active'"}
-       ${after ? 'AND (created_at, ref) < (?, ?)' : ''}
-       ORDER BY created_at DESC, ref DESC
-       LIMIT ?`
-    )
-    .all(
-      options.chainId,
-      options.payer,
-      ...(after ?? []),
-      options.limit + 1
-    ) as ResourceRow[]
-  return toPage(rows.map(fromRow), options.limit, (r) => [r.createdAt, r.ref])
-}
-
-/**
- * Refs of the resources in an account scope with a copy in `dataSetId`,
- * keyed by that copy's piece ID.
- */
-export function resourceRefsByPiece(
-  db: DatabaseSync,
-  scope: AccountScope,
-  dataSetId: string
-): Map<string, string> {
-  const rows = db
-    .prepare(
-      `SELECT r.ref AS ref, json_extract(c.value, '$.pieceId') AS piece_id
-       FROM resources r, json_each(r.copies) c
-       WHERE r.chain_id = ? AND r.payer = ?
-         AND json_extract(c.value, '$.dataSetId') = ?`
-    )
-    .all(scope.chainId, scope.payer, dataSetId) as {
-    ref: string
-    piece_id: string
-  }[]
-  return new Map(rows.map((row) => [row.piece_id, row.ref]))
-}
-
-/**
- * Refs of the resources in an account scope with a copy in any of
- * `dataSetIds`, and whether each is encrypted, keyed by that copy's
- * `<dataSetId>/<pieceId>`.
- */
-export function resourceRefsByCopy(
+/** Query resources in `scope` that hold a copy in any of `dataSetIds`. */
+function queryResourceCopies(
   db: DatabaseSync,
   scope: AccountScope,
   dataSetIds: string[]
-): Map<string, { ref: string; encrypted: boolean }> {
-  if (dataSetIds.length === 0) return new Map()
-  const rows = db
+): ResourceCopyRow[] {
+  if (dataSetIds.length === 0) return []
+  return db
     .prepare(
       `SELECT r.ref AS ref, r.encrypted AS encrypted,
          json_extract(c.value, '$.dataSetId') AS data_set_id,
@@ -224,14 +170,38 @@ export function resourceRefsByCopy(
       scope.chainId,
       scope.payer,
       JSON.stringify([...new Set(dataSetIds)])
-    ) as {
-    ref: string
-    encrypted: number
-    data_set_id: string
-    piece_id: string
-  }[]
+    ) as ResourceCopyRow[]
+}
+
+/**
+ * Refs of the resources in an account scope with a copy in `dataSetId`,
+ * keyed by that copy's piece ID.
+ */
+export function resourceRefsByPiece(
+  db: DatabaseSync,
+  scope: AccountScope,
+  dataSetId: string
+): Map<string, string> {
   return new Map(
-    rows.map((row) => [
+    queryResourceCopies(db, scope, [dataSetId]).map((row) => [
+      row.piece_id,
+      row.ref,
+    ])
+  )
+}
+
+/**
+ * Refs of the resources in an account scope with a copy in any of
+ * `dataSetIds`, and whether each is encrypted, keyed by that copy's
+ * `<dataSetId>/<pieceId>`.
+ */
+export function resourceRefsByCopy(
+  db: DatabaseSync,
+  scope: AccountScope,
+  dataSetIds: string[]
+): Map<string, { ref: string; encrypted: boolean }> {
+  return new Map(
+    queryResourceCopies(db, scope, dataSetIds).map((row) => [
       `${row.data_set_id}/${row.piece_id}`,
       { ref: row.ref, encrypted: row.encrypted === 1 },
     ])

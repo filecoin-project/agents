@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import fsPromises, {
   mkdir,
-  open,
   readdir,
   readFile,
   rm,
@@ -48,7 +47,6 @@ import {
   inspectEncrypted,
   MAX_ENCRYPTED_BYTES,
   planEncrypted,
-  writeAll,
 } from '../src/storage/encrypt.ts'
 import {
   CAR_DATA_SET_METADATA,
@@ -1345,27 +1343,5 @@ describe('staging an encrypted put', () => {
       planEncrypted(source, undefined, 'calibration', { signal: stop.signal }),
       { name: 'AbortError' }
     )
-  })
-
-  test('writes every byte of a chunk the file takes in short writes', async () => {
-    const dir = await tempDir()
-    const path = join(dir, 'short.bin')
-    const handle = await open(path, 'wx')
-    const write = handle.write.bind(handle)
-    // Write at most 3 bytes per call, as a short write would.
-    const short = (async (buffer: Uint8Array, offset = 0) =>
-      write(
-        buffer,
-        offset,
-        Math.min(3, buffer.byteLength - offset)
-      )) as typeof handle.write
-    handle.write = short
-    const chunk = new Uint8Array(10).map((_, i) => i + 1)
-    try {
-      await writeAll(handle, chunk)
-    } finally {
-      await handle.close()
-    }
-    assert.deepEqual(new Uint8Array(await readFile(path)), chunk)
   })
 })

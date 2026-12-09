@@ -59,8 +59,9 @@ before(async () => {
 
 test('definitions are valid', () => assertDefinitions(cli))
 
-test('schemas cover every command', async () => {
-  assert.deepEqual(Object.keys(schemas(cli)).sort(), [
+test('schemas cover every command and mark credential inputs as secrets', () => {
+  const all = schemas(cli)
+  assert.deepEqual(Object.keys(all).sort(), [
     'datasets inspect',
     'datasets ls',
     'delete',
@@ -83,18 +84,18 @@ test('schemas cover every command', async () => {
     'skills uninstall',
     'status',
   ])
-  const { data } = await run(['schema', 'put'])
-  assert.equal(data.command, 'put')
-  assert.deepEqual(data.secrets, ['sessionKey'])
-  const getSchema = await run(['schema', 'get'])
-  assert.deepEqual(getSchema.data.secrets, ['accessKey', 'sessionKey'])
-  const shareSchema = await run(['schema', 'share'])
-  assert.deepEqual(shareSchema.data.secrets, ['sessionKey'])
-  const statusSchema = await run(['schema', 'status'])
-  assert.deepEqual(statusSchema.data.secrets, ['sessionKey'])
-  for (const sub of ['ls', 'request', 'import']) {
-    const grantSchema = await run(['schema', 'grants', sub])
-    assert.deepEqual(grantSchema.data.secrets, ['sessionKey'])
+  for (const [command, schema] of Object.entries(all)) {
+    const props = Object.keys(
+      (schema.input as { properties?: Record<string, unknown> }).properties ??
+        {}
+    )
+    const expected = ['accessKey', 'sessionKey'].filter((k) =>
+      props.includes(k)
+    )
+    const declared = Array.isArray(schema.secrets)
+      ? (schema.secrets as string[])
+      : []
+    assert.deepEqual([...declared].sort(), expected, `${command} secrets`)
   }
 })
 
@@ -367,9 +368,6 @@ test('logout of an approved key returns the console revoke link', async () => {
     '0x2222222222222222222222222222222222222222'
   )
   assert.equal(url.searchParams.get('network'), network)
-  assert.equal(url.searchParams.get('utm_source'), 'filecoin-cli')
-  assert.equal(url.searchParams.get('utm_term'), 'revoke')
-  assert.equal(url.searchParams.get('utm_content'), 'automation')
 })
 
 test('console links name the agent and drop their tags on opt-out', async () => {

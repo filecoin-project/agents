@@ -1,9 +1,10 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
+import { READ_ERRORS } from '../errors.ts'
 import {
   account,
   accountEnv,
+  decimalId,
   formatBytes,
   paging,
   storedPiece,
@@ -20,9 +21,7 @@ export const ls = defineCommand({
   ],
   input: z.strictObject({
     ...paging,
-    provider: z
-      .string()
-      .regex(/^\d+$/, 'Expected a decimal provider ID')
+    provider: decimalId('provider')
       .optional()
       .describe('Only pieces with this storage provider'),
     all: z
@@ -38,7 +37,7 @@ export const ls = defineCommand({
     pieces: z.array(storedPiece),
     nextCursor: z.string().optional(),
   }),
-  errors: [...STORAGE_ERRORS, ErrorCodes.authRequired, ErrorCodes.loginPending],
+  errors: READ_ERRORS,
   readOnly: true,
   human: (data) =>
     data.pieces.length === 0

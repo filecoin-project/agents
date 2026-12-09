@@ -8,17 +8,10 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { after, afterEach, before, test } from 'node:test'
+import { test } from 'node:test'
 import type { DataSet, PieceWithDataSet } from '@filecoin-project/api-client'
 import { calibration } from '@filoz/synapse-core/chains'
-import * as Piece from '@filoz/synapse-core/piece'
-import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
-import { setupServer } from 'msw/node'
-import { CID } from 'multiformats/cid'
-import * as raw from 'multiformats/codecs/raw'
-import { sha256 } from 'multiformats/hashes/sha2'
 import {
   type Abi,
   type AbiFunction,
@@ -27,62 +20,25 @@ import {
   type Hex,
   zeroAddress,
 } from 'viem'
-import { cli } from '../src/cli.ts'
-import { openDatabase } from '../src/state/db.ts'
-import { type Resource, saveResource } from '../src/state/resources.ts'
-import { tempDir } from './helpers.ts'
-
-const API = 'http://api.test'
-const RPC = 'http://rpc.test/'
-const SESSION_KEY = `0x${'11'.repeat(32)}`
-const ROOT = '0x1111111111111111111111111111111111111111'
-const CALIBRATION = '314159'
-
-/** Environment of every run: the folder, the API, the RPC, and CI credentials. */
-const env: Record<string, string> = {
-  FILECOIN_API_URL: API,
-  FILECOIN_RPC_URL: RPC,
-  FILECOIN_SESSION_KEY: SESSION_KEY,
-  FILECOIN_ROOT_ADDRESS: ROOT,
-}
+import type { Resource } from '../src/state/resources.ts'
+import {
+  API,
+  apiPiece,
+  errorCode as code,
+  pieceCidOf,
+  ROOT,
+  RPC,
+  rootCidOf,
+  setupApiTest,
+} from './api-harness.ts'
 
 /** On-chain state of pieces by `dataSetId/pieceId`; unlisted pieces are live. */
 const chain = new Map<string, 'scheduled' | 'removed'>()
 
-const server = setupServer()
-
-before(async () => {
-  env.FILECOIN_CONFIG_DIR = join(await tempDir(), 'filecoin')
-  server.listen({ onUnhandledFrame: 'error' })
+const { server, run, saveTestResource } = setupApiTest({
+  extraEnv: { FILECOIN_RPC_URL: RPC },
+  onAfterEach: () => chain.clear(),
 })
-afterEach(() => {
-  server.resetHandlers()
-  chain.clear()
-})
-after(() => server.close())
-
-/** Runs the CLI in process and returns the contract-checked JSON result. */
-async function run(args: string[]): Promise<Record<string, unknown>> {
-  return assertContract(await invoke(cli, args, { env }))
-}
-
-/** The error code of a result. */
-function code(json: Record<string, unknown>): string | undefined {
-  return (json.error as { code?: string } | undefined)?.code
-}
-
-/** The PieceCID of `text`, so `Piece.tryFrom` accepts it. */
-function pieceCidOf(text: string): string {
-  const hasher = Piece.hasher()
-  hasher.write(new TextEncoder().encode(text.repeat(64)))
-  return hasher.finalize().toString()
-}
-
-/** A CIDv1 of `text` that is not a PieceCID, standing in for a root. */
-async function rootCidOf(text: string): Promise<string> {
-  const digest = await sha256.digest(new TextEncoder().encode(text))
-  return CID.create(1, raw.code, digest).toString()
-}
 
 /** Save a file resource in local state with one copy on provider 7. */
 function saveFile(
@@ -92,14 +48,11 @@ function saveFile(
   pieceId: string,
   status: Resource['status'] = 'active'
 ): Resource {
-  const resource: Resource = {
+  return saveTestResource({
     ref,
     kind: 'file',
     name: 'notes.txt',
-    chainId: CALIBRATION,
-    payer: ROOT,
     pieceCid,
-    size: 2048,
     copies: [
       {
         providerId: '7',
@@ -109,34 +62,7 @@ function saveFile(
       },
     ],
     status,
-    createdAt: '2026-11-13T00:00:00.000Z',
-  }
-  const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
-  saveResource(db, resource)
-  db.close()
-  return resource
-}
-
-/** A filecoin-api piece of the payer on provider 9. */
-function apiPiece(
-  dataSetId: string,
-  pieceId: string,
-  overrides: Partial<PieceWithDataSet> = {}
-): PieceWithDataSet {
-  return {
-    dataSetId,
-    pieceId,
-    cid: null,
-    rawSize: '2048',
-    metadata: null,
-    removed: false,
-    addedAtBlock: '3000002',
-    removedAtBlock: null,
-    updatedAtBlock: '3000002',
-    owner: ROOT,
-    providerId: '9',
-    ...overrides,
-  }
+  })
 }
 
 /**
@@ -409,7 +335,7 @@ test('delete of a target with nothing left to remove fails before signing', asyn
 })
 
 test('delete <rootCid> of several PieceCIDs asks for one', async () => {
-  const root = await rootCidOf('root')
+  const root = (await rootCidOf('root')).toString()
   const [a, b] = [pieceCidOf('root-a'), pieceCidOf('root-b')]
   const metadata = { ipfsRootCID: root }
   mockApi([

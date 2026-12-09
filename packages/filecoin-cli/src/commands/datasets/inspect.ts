@@ -1,21 +1,18 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../../errors.ts'
-import { account, accountEnv, dataSet, formatBytes, paging } from '../shared.ts'
+import { INSPECT_ERRORS } from '../../errors.ts'
+import {
+  account,
+  accountEnv,
+  dataSet,
+  decimalId,
+  formatBytes,
+  paging,
+  pieceBase,
+} from '../shared.ts'
 
 /** One piece of a data set, linked to its managed resource when there is one. */
-export const dataSetPiece = z.object({
-  pieceId: z.string(),
-  pieceCid: z.string().optional(),
-  rawSize: z.string().optional().describe('Bytes before padding'),
-  metadata: z.record(z.string(), z.unknown()),
-  removed: z.boolean(),
-  addedAtBlock: z.string().optional(),
-  resourceRef: z
-    .string()
-    .optional()
-    .describe('Managed resource stored as this piece, from local state'),
-})
+export const dataSetPiece = pieceBase
 
 /** `filecoin datasets inspect <id>`: a data set, its provider, and its pieces. */
 export const inspect = defineCommand({
@@ -26,10 +23,7 @@ export const inspect = defineCommand({
     'filecoin datasets inspect 39723 --removed',
   ],
   input: z.strictObject({
-    id: z
-      .string()
-      .regex(/^\d+$/, 'Expected a decimal data set ID')
-      .describe('Data set ID'),
+    id: decimalId('data set').describe('Data set ID'),
     ...paging,
     removed: z
       .boolean()
@@ -56,12 +50,7 @@ export const inspect = defineCommand({
       .optional()
       .describe('Cursor for the next page of pieces'),
   }),
-  errors: [
-    ...STORAGE_ERRORS,
-    ErrorCodes.authRequired,
-    ErrorCodes.loginPending,
-    ErrorCodes.notFound,
-  ],
+  errors: INSPECT_ERRORS,
   readOnly: true,
   human: ({ dataSet: ds, provider, pieces, nextCursor }) =>
     [

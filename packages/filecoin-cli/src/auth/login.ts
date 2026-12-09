@@ -212,6 +212,28 @@ export function targetBalance(account: {
   return target > 0n ? target : 0n
 }
 
+/**
+ * Build the Filecoin Pay funding link for an app and account state, computing
+ * the post-deposit target balance automatically.
+ */
+export function fundingUrlFor(
+  app: {
+    consoleUrl: string
+    network: Network
+    linkTags?: LinkTags | undefined
+  },
+  account: { availableFunds: bigint; debt: bigint },
+  depositNeeded: bigint
+): string {
+  return buildFundingUrl({
+    consoleUrl: app.consoleUrl,
+    network: app.network,
+    tags: app.linkTags,
+    deposit: depositNeeded,
+    balance: targetBalance({ ...account, depositNeeded }),
+  })
+}
+
 /** Per-scope state of a session key read from the registry. */
 export type ScopeGrants = {
   granted: ScopeId[]

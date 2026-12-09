@@ -203,19 +203,49 @@ const SESSION_ERRORS = [
   ErrorCodes.sessionExpired,
 ]
 
-/** Errors any put or delete job can return, including when resumed. */
-export const JOB_ERRORS = [
+/** Errors a command that reads account state or filecoin-api can return. */
+export const READ_ERRORS = [
+  ...STORAGE_ERRORS,
+  ErrorCodes.authRequired,
+  ErrorCodes.loginPending,
+]
+
+/** Errors a command that inspects one target by ID can return. */
+export const INSPECT_ERRORS = [...READ_ERRORS, ErrorCodes.notFound]
+
+/** Errors a command that authorizes a session key or requests a Grant can return. */
+export const LOGIN_ERRORS = [
+  ...READ_ERRORS,
+  ErrorCodes.grantPending,
+  ErrorCodes.grantRefused,
+  ErrorCodes.permissionDenied,
+  ErrorCodes.sessionConflict,
+  ErrorCodes.sessionExpired,
+]
+
+/** Errors shared by `put` and `delete` jobs. */
+const BASE_JOB_ERRORS = [
   ...STORAGE_ERRORS,
   ...SESSION_ERRORS,
   ErrorCodes.notFound,
-  ErrorCodes.insufficientFunds,
   ErrorCodes.operationRunning,
   ErrorCodes.operationFailed,
+]
+
+/** Errors a `put` job can return. */
+export const PUT_ERRORS = [
+  ...BASE_JOB_ERRORS,
+  ErrorCodes.insufficientFunds,
   ErrorCodes.sourceChanged,
   ErrorCodes.stagingMissing,
   ErrorCodes.commitRejected,
-  ErrorCodes.removalReverted,
 ]
+
+/** Errors a `delete` job can return. */
+export const DELETE_ERRORS = [...BASE_JOB_ERRORS, ErrorCodes.removalReverted]
+
+/** Errors `operations resume` can return, covering both put and delete jobs. */
+export const JOB_ERRORS = [...new Set([...PUT_ERRORS, ...DELETE_ERRORS])]
 
 /** The next step that continues an operation. */
 export function resumeStep(operationId: string): Next {
@@ -296,9 +326,7 @@ const DISPLAY_UNSAFE =
   /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/
 
 /** Global version of {@link DISPLAY_UNSAFE} for `String.prototype.replace`. */
-const DISPLAY_UNSAFE_GLOBAL =
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally matching control and invisible formatting characters
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g
+const DISPLAY_UNSAFE_GLOBAL = new RegExp(DISPLAY_UNSAFE.source, 'g')
 
 /**
  * Whether `target` is safe to echo in a `not_found` message: contains no URL

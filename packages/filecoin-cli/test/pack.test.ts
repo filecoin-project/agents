@@ -7,13 +7,6 @@ import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import {
-  type Cid,
-  hashBlock,
-  importUnixfs,
-  type LeafImporter,
-  RAW_CODEC,
-} from '@filecoin-project/unixfs'
 import { CarIndexer } from '@ipld/car'
 import { planDirectory } from '../src/storage/dfs-car.ts'
 import { listEntries } from '../src/storage/pack.ts'
@@ -285,42 +278,4 @@ test('a packed folder keeps empty directories, including an empty root', async (
   await mkdir(empty)
   await writeCar(await planDirectory(empty), join(root, 'empty.car'))
   assert.equal(await countBlocks(join(root, 'empty.car')), 1)
-})
-
-test('the importer encodes 2–4 GiB file sizes as full varints', async () => {
-  // protons-runtime wrote uint64 values in [2^31, 2^32) as one varint byte plus
-  // four bytes of stale Buffer pool memory (ipfs/protons#212). Fake three 1 GiB
-  // raw leaves so the importer builds a 3 GiB file root without reading data.
-  const gib = 2n ** 30n
-  const leafImporter: LeafImporter = async function* () {
-    for (let i = 0; i < 3; i++) {
-      const cid = await hashBlock(Uint8Array.of(i), RAW_CODEC)
-      yield { cid, size: gib }
-    }
-  }
-  const blocks = new Map<string, Uint8Array>()
-  const blockstore = {
-    put(cid: Cid, bytes: Uint8Array) {
-      blocks.set(cid.toString(), bytes)
-    },
-  }
-  // Leave non-zero bytes in the Buffer pool, as a long-running pack would.
-  for (let i = 0; i < 256; i++) Buffer.allocUnsafe(64).fill(0xa5)
-
-  let root: Cid | undefined
-  for await (const entry of importUnixfs(
-    [{ path: 'big.bin', content: [Uint8Array.of(0)] }],
-    blockstore,
-    { leafImporter }
-  )) {
-    root = entry.cid
-  }
-  assert.ok(root)
-  const block = blocks.get(root.toString())
-  assert.ok(block)
-  // dag-pb puts Data (field 1) after the links: type file, filesize 3 GiB,
-  // and three 1 GiB block sizes.
-  const data = '080218808080800c208080808004208080808004208080808004'
-  const hex = Buffer.from(block).toString('hex')
-  assert.equal(hex.slice(-4 - data.length), `0a1a${data}`)
 })

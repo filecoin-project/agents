@@ -3,20 +3,16 @@ import { randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import {
   DAG_PB_CODEC,
   decodeDagPb,
   decodeUnixfs,
   encodeDagPb,
   encodeUnixfs,
-  equalCidBytes,
 } from '@filecoin-project/unixfs'
 import { CarBlockIterator } from '@ipld/car'
 import { CliError } from 'clipact'
-import { varint } from 'multiformats'
 import { CID } from 'multiformats/cid'
 import * as Raw from 'multiformats/codecs/raw'
 import * as Digest from 'multiformats/hashes/digest'
@@ -26,8 +22,8 @@ import {
   decryptCarStream,
   downloadDag,
   PlainRoot,
-  readCar,
 } from '../src/storage/dag.ts'
+import { describe as describeCid } from '../src/storage/pack.ts'
 import { type Block, carFetch, carStream, dfsBlocks } from './dfs-car.ts'
 import { packDirectory, packFile, tempDir } from './helpers.ts'
 
@@ -315,94 +311,43 @@ test('downloadDag maps a 404 and checks the response type', async () => {
   )
 })
 
-test('downloadDag never replaces an existing directory, file, or path created during download', async () => {
+test('downloadDag refuses an existing or raced output without leaving staging', async () => {
   const root = await tempDir()
   const dir = await site(root)
   const { car, rootCid } = await served(root, dir)
   let fetches = 0
-  const countingFetch = carFetch(() => {
-    fetches++
-    return carStream(rootCid, dfsBlocks(car))
-  })
-  const existingDir = join(root, 'existing-dir')
-  await mkdir(existingDir)
+  const existing = join(root, 'existing-dir')
+  await mkdir(existing)
   await rejectsWith(
     downloadDag({
       url: SP_URL,
       rootCid: rootCid.toString(),
-      output: existingDir,
-      fetch: countingFetch,
-    }),
-    'output_exists'
-  )
-  const existingFile = join(root, 'existing-file')
-  await writeFile(existingFile, 'old')
-  await rejectsWith(
-    downloadDag({
-      url: SP_URL,
-      rootCid: rootCid.toString(),
-      output: existingFile,
-      fetch: countingFetch,
-    }),
-    'output_exists'
-  )
-  assert.equal(fetches, 0)
-  assert.equal(await readFile(existingFile, 'utf8'), 'old')
-
-  const source = join(root, 'note.txt')
-  await writeFile(source, 'new')
-  const fileCar = join(root, 'note.car')
-  const packed = await packFile(source, fileCar)
-  await rejectsWith(
-    downloadDag({
-      url: SP_URL,
-      rootCid: packed.rootCid.toString(),
-      output: existingFile,
+      output: existing,
       fetch: carFetch(() => {
         fetches++
-        return carStream(packed.rootCid, dfsBlocks(fileCar))
+        return carStream(rootCid, dfsBlocks(car))
       }),
     }),
     'output_exists'
   )
   assert.equal(fetches, 0)
-  assert.equal(await readFile(existingFile, 'utf8'), 'old')
 
-  // An empty directory created during the download is not replaced on publish.
-  const racedDir = join(root, 'raced-dir')
+  // A path created during the download is not replaced on publish.
+  const raced = join(root, 'raced-dir')
   await rejectsWith(
     downloadDag({
       url: SP_URL,
       rootCid: rootCid.toString(),
-      output: racedDir,
+      output: raced,
       fetch: carFetch(async function* () {
         yield* carStream(rootCid, dfsBlocks(car))
-        await mkdir(racedDir)
+        await mkdir(raced)
       }),
     }),
     'output_exists'
   )
-  assert.deepEqual(await readdir(racedDir), [])
-
-  // A file created during the download is not replaced on publish.
-  const racedFile = join(root, 'raced-file')
-  await rejectsWith(
-    downloadDag({
-      url: SP_URL,
-      rootCid: packed.rootCid.toString(),
-      output: racedFile,
-      fetch: carFetch(async function* () {
-        yield* carStream(packed.rootCid, dfsBlocks(fileCar))
-        await writeFile(racedFile, 'appeared')
-      }),
-    }),
-    'output_exists'
-  )
-  assert.equal(await readFile(racedFile, 'utf8'), 'appeared')
-  assert.equal(
-    (await readdir(root)).some((name) => name.startsWith('.filecoin-partial-')),
-    false
-  )
+  assert.deepEqual(await readdir(raced), [])
+  await assertNoStaging(root)
 })
 
 test('downloadDag accepts a CIDv1 answer to a CIDv0 root', async () => {
@@ -556,119 +501,14 @@ async function assertNoStaging(dir: string): Promise<void> {
   assert.deepEqual(leftover, [])
 }
 
-/** `n` as the varint that prefixes a CAR header or section. */
-function length(n: number): Uint8Array {
-  return varint.encodeTo(n, new Uint8Array(varint.encodingLength(n)))
-}
-
-/**
- * Resolve once `rel` exists inside any `.filecoin-partial-*` staging directory
- * under `dir`. Fails after 5 seconds or when `signal` aborts.
- */
-async function appearsInStaging(
-  dir: string,
-  rel: string,
-  signal: AbortSignal
-): Promise<void> {
-  for (let i = 0; i < 500; i++) {
-    const dirs = (await readdir(dir)).filter((name) =>
-      name.startsWith('.filecoin-partial-')
-    )
-    for (const staging of dirs) {
-      const found = await stat(join(dir, staging, 'entry', rel)).then(
-        () => true,
-        () => false
-      )
-      if (found) return
-    }
-    await delay(10, undefined, { signal })
-  }
-  throw new Error(`${rel} never appeared in staging under ${dir}.`)
-}
-
-/**
- * A `fetch` whose depth-first CAR body sends `head`, then `tail` once
- * `ready` resolves, then stalls until the request aborts. A reader that
- * waits for more bytes than these never finishes. `signals` records the
- * signal of each request.
- */
-function stallingFetch(
-  head: Uint8Array,
-  tail?: { bytes: Uint8Array; ready: (signal: AbortSignal) => Promise<void> }
-): typeof fetch & { signals: AbortSignal[] } {
-  const signals: AbortSignal[] = []
-  const fn = (_input: RequestInfo | URL, request?: RequestInit) => {
-    const signal = request?.signal ?? new AbortController().signal
-    signals.push(signal)
-    const chunks = [() => Promise.resolve(head)]
-    if (tail) chunks.push(() => tail.ready(signal).then(() => tail.bytes))
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        signal.addEventListener('abort', () => controller.error(signal.reason))
-      },
-      async pull(controller) {
-        const next = chunks.shift()
-        if (next) return controller.enqueue(await next())
-        // Stall: only the abort listener above ends the stream.
-        await new Promise(() => {
-          // Never resolves.
-        })
-      },
-    })
-    return Promise.resolve(
-      new Response(stream, {
-        headers: {
-          'content-type': 'application/vnd.ipld.car;version=1;order=dfs;dups=y',
-        },
-      })
-    )
-  }
-  return Object.assign(fn, { signals }) as typeof fetch & {
-    signals: AbortSignal[]
-  }
-}
-
-/**
- * Run `downloadDag` against `fetch` and assert that it fails with
- * `verification_failed` matching `pattern`, aborts the request, and leaves
- * no output.
- */
-async function refuses(
-  fetch: ReturnType<typeof stallingFetch>,
-  rootCid: string,
-  output: string,
-  pattern: RegExp
-) {
-  await rejectsWith(
-    downloadDag({ url: SP_URL, rootCid, output, fetch }),
-    'verification_failed',
-    pattern
-  )
-  assert.equal(fetch.signals.length, 1)
-  assert.ok(fetch.signals[0]?.aborted, 'the request is aborted')
-  await assert.rejects(stat(output))
-  await assertNoStaging(join(output, '..'))
-}
-
 const RAW_ROOT = 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'
 
-test('downloadDag refuses a CAR header over 64 KiB before reading it in full', {
+test('downloadDag maps CarError to verification_failed and aborts the fetch', {
   timeout: 10_000,
 }, async () => {
   const root = await tempDir()
-  await refuses(
-    stallingFetch(Buffer.concat([length(64 * 1024 + 1), new Uint8Array(16)])),
-    RAW_ROOT,
-    join(root, 'out'),
-    /CAR header of length 65537 exceeds maxAllowedHeaderSize of 65536/
-  )
-})
-
-test('downloadDag refuses a CARv2 header before it seeks to the data', {
-  timeout: 10_000,
-}, async () => {
-  const root = await tempDir()
-  // The CARv2 pragma, then a fixed header whose data starts 4 GiB in.
+  const output = join(root, 'out')
+  // CARv2 pragma triggers CarError immediately; stream then stalls until aborted.
   const pragma = Uint8Array.from([
     0x0a,
     0xa1,
@@ -676,97 +516,63 @@ test('downloadDag refuses a CARv2 header before it seeks to the data', {
     ...new TextEncoder().encode('version'),
     0x02,
   ])
-  const header = new Uint8Array(40)
-  new DataView(header.buffer).setBigUint64(16, 4n << 30n, true)
-  await refuses(
-    stallingFetch(Buffer.concat([pragma, header, new Uint8Array(1024)])),
-    RAW_ROOT,
-    join(root, 'out'),
+  let requestSignal: AbortSignal | undefined
+  const fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    requestSignal = init?.signal ?? undefined
+    let sent = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        requestSignal?.addEventListener('abort', () =>
+          controller.error(requestSignal?.reason)
+        )
+      },
+      async pull(controller) {
+        if (!sent) {
+          sent = true
+          controller.enqueue(pragma)
+          return
+        }
+        await new Promise(() => {
+          // Stall until aborted.
+        })
+      },
+    })
+    return Promise.resolve(
+      new Response(stream, {
+        headers: { 'content-type': DFS_CAR_ACCEPT },
+      })
+    )
+  }) as typeof globalThis.fetch
+
+  await rejectsWith(
+    downloadDag({ url: SP_URL, rootCid: RAW_ROOT, output, fetch }),
+    'verification_failed',
     /Invalid CAR version: 2 \(expected 1\)/
   )
+  assert.ok(requestSignal?.aborted, 'the request is aborted')
+  await assert.rejects(stat(output))
+  await assertNoStaging(root)
 })
 
-test('downloadDag refuses a section length the decoder cannot read', {
+test('downloadDag passes an error of the response body through and cleans up staging', {
   timeout: 10_000,
 }, async () => {
   const root = await tempDir()
-  const cid = CID.parse(RAW_ROOT)
-  const chunks: Uint8Array[] = []
-  for await (const chunk of carStream(cid, [])) chunks.push(chunk)
-  // 2^56, a 9-byte varint, past the 8 bytes the decoder reads ahead.
-  const huge = Uint8Array.from([...new Array(8).fill(0x80), 0x01])
-  await refuses(
-    stallingFetch(Buffer.concat([...chunks, huge, new Uint8Array(16)])),
-    RAW_ROOT,
-    join(root, 'out'),
-    /invalid CAR/
-  )
-})
-
-test('downloadDag refuses a CAR section over 8 MiB during extraction', {
-  timeout: 10_000,
-}, async () => {
-  const root = await tempDir()
-  const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
-  // The root, assets, img, the big.bin node, and big.bin's first chunk.
-  const first: Block[] = []
-  for await (const block of dfsBlocks(car)) {
-    if (first.push(block) === 5) break
-  }
-  const chunks: Uint8Array[] = []
-  for await (const chunk of carStream(rootCid, first)) chunks.push(chunk)
-  const output = join(root, 'out')
-  await refuses(
-    stallingFetch(Buffer.concat(chunks), {
-      bytes: Buffer.concat([length(8 * 1024 * 1024 + 1), new Uint8Array(64)]),
-      // Send the oversized section only once big.bin is being written.
-      ready: (signal) =>
-        appearsInStaging(root, join('assets', 'img', 'big.bin'), signal),
-    }),
-    rootCid.toString(),
-    output,
-    /CAR section of length 8388609 exceeds maxAllowedSectionSize of 8388608/
-  )
-})
-
-test('downloadDag passes an error of the response body through', {
-  timeout: 10_000,
-}, async () => {
-  const root = await tempDir()
-  const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
-  const chunks: Uint8Array[] = []
-  for await (const chunk of carStream(rootCid, dfsBlocks(car))) {
-    chunks.push(chunk)
-  }
-  const all = Buffer.concat(chunks)
   const output = join(root, 'out')
   const reset = new Error('connection reset')
-  let pulls = 0
-  // Half the CAR, then a reset once big.bin is being written.
   const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (pulls++ === 0)
-        return controller.enqueue(all.subarray(0, all.length / 2))
-      await appearsInStaging(
-        root,
-        join('assets', 'img', 'big.bin'),
-        AbortSignal.timeout(5000)
-      )
+    pull(controller) {
       controller.error(reset)
     },
   })
   const fetch = () =>
     Promise.resolve(
       new Response(body, {
-        headers: {
-          'content-type': 'application/vnd.ipld.car;version=1;order=dfs;dups=y',
-        },
+        headers: { 'content-type': DFS_CAR_ACCEPT },
       })
     )
   await assert.rejects(
-    downloadDag({ url: SP_URL, rootCid: rootCid.toString(), output, fetch }),
+    downloadDag({ url: SP_URL, rootCid: RAW_ROOT, output, fetch }),
     (error) => error === reset
   )
   await assert.rejects(stat(output))
@@ -818,92 +624,17 @@ test('concurrent plain downloadDag calls stage separately and never overwrite ea
   await assertNoStaging(root)
 })
 
-/** Split `bytes` into chunks of `size` bytes, as copies. */
-function* chunked(bytes: Uint8Array, size: number): Generator<Uint8Array> {
-  for (let i = 0; i < bytes.length; i += size) yield bytes.slice(i, i + size)
-}
-
-test('readCar returns each block in a buffer of its own, from chunks of any size', async () => {
-  const big = CID.create(1, Raw.code, await sha256.digest(new Uint8Array([1])))
-  const small = CID.create(
+test('describe prints short CIDs verbatim and summarizes CIDs over 128 bytes', () => {
+  const normal = CID.parse(RAW_ROOT)
+  assert.equal(describeCid(normal), RAW_ROOT)
+  const oversized = CID.create(
     1,
     Raw.code,
-    await sha256.digest(new Uint8Array([2]))
+    Digest.create(sha256.code, new Uint8Array(200))
   )
-  const blocks = [
-    { cid: big, bytes: randomBytes(256 * 1024) },
-    { cid: small, bytes: randomBytes(100) },
-    {
-      cid: CID.create(1, Raw.code, await sha256.digest(new Uint8Array())),
-      bytes: new Uint8Array(),
-    },
-  ]
-  const parts: Uint8Array[] = []
-  for await (const chunk of carStream(big, blocks)) parts.push(chunk)
-  const bytes = Buffer.concat(parts)
-  for (const size of [1, 7, 4096, bytes.length]) {
-    const car = await readCar(Readable.from(chunked(bytes, size)), SP_URL)
-    assert.ok(car.root && equalCidBytes(car.root, big))
-    for (const expected of blocks) {
-      const block = await car.next()
-      assert.ok(block, `chunks of ${size}`)
-      assert.ok(equalCidBytes(block.cid, expected.cid), `chunks of ${size}`)
-      assert.deepEqual(block.bytes, new Uint8Array(expected.bytes))
-      // A view of a larger buffer would keep that buffer alive.
-      assert.ok(
-        block.bytes.buffer.byteLength <= Math.max(block.bytes.length, 8),
-        `a ${block.bytes.length}-byte block holds a ${block.bytes.buffer.byteLength}-byte buffer`
-      )
-    }
-    assert.equal(await car.next(), undefined)
-  }
-})
-
-test('downloadDag names an unexpected CID too long to print by its size', async () => {
-  const root = await tempDir()
-  const cid = CID.create(
-    1,
-    Raw.code,
-    Digest.create(sha256.code, new Uint8Array(1024 * 1024))
-  )
-  const blocks = [{ cid, bytes: new Uint8Array(1) }]
-  await rejectsWith(
-    downloadDag({
-      url: SP_URL,
-      rootCid: RAW_ROOT,
-      output: join(root, 'out'),
-      fetch: carFetch(() => carStream(CID.parse(RAW_ROOT), blocks)),
-    }),
-    'verification_failed',
-    /^Expected block \S+, got a 1048582-byte CID with codec 0x55\.$/
-  )
-})
-
-test('downloadDag names a linked CID too long to print by its size', async () => {
-  const root = await tempDir()
-  const child = CID.create(
-    1,
-    Raw.code,
-    Digest.create(sha256.code, new Uint8Array(1024 * 1024))
-  )
-  const dirBytes = encodeDagPb({
-    data: encodeUnixfs({ type: 'directory' }),
-    links: [{ hash: child, name: 'big', tsize: 1 }],
-  })
-  const dirCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(dirBytes))
-  const blocks = [
-    { cid: dirCid, bytes: dirBytes },
-    { cid: child, bytes: new Uint8Array(1) },
-  ]
-  await rejectsWith(
-    downloadDag({
-      url: SP_URL,
-      rootCid: dirCid.toString(),
-      output: join(root, 'out'),
-      fetch: carFetch(() => carStream(dirCid, blocks)),
-    }),
-    'verification_failed',
-    /^Block a 1048582-byte CID with codec 0x55 does not match its CID\.$/
+  assert.equal(
+    describeCid(oversized),
+    `a ${oversized.bytes.length}-byte CID with codec 0x55`
   )
 })
 

@@ -1,5 +1,6 @@
 import {
   type ApiClient,
+  ApiError,
   createApiClient,
   type DataSet,
   type Piece,
@@ -27,6 +28,21 @@ export function apiClientFor(app: Pick<App, 'apiUrl' | 'signal'>): ApiClient {
       })
     },
   })
+}
+
+/**
+ * Resolve a filecoin-api call, returning `undefined` on 404 (`not_found`)
+ * and rethrowing all other errors.
+ */
+export async function optionalApi<T>(
+  request: Promise<T>
+): Promise<T | undefined> {
+  try {
+    return await request
+  } catch (error) {
+    if (ApiError.isNotFound(error)) return undefined
+    throw error
+  }
 }
 
 /** Drop `null` values, which filecoin-api uses for fields it has not indexed. */

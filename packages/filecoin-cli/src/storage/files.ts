@@ -2,16 +2,26 @@ import { type FileHandle, link, lstat, rename, unlink } from 'node:fs/promises'
 import { outputExists } from './get.ts'
 
 /**
- * Write all of `bytes` at the handle's position: `FileHandle.write` may
- * write fewer bytes than given.
+ * Write all of `bytes` to `handle`, at `position` when given or at the
+ * handle's current position otherwise: `FileHandle.write` may write fewer
+ * bytes than given.
  */
 export async function writeAll(
   handle: FileHandle,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  position?: number
 ): Promise<void> {
   let offset = 0
   while (offset < bytes.byteLength) {
-    const { bytesWritten } = await handle.write(bytes, offset)
+    const { bytesWritten } =
+      position === undefined
+        ? await handle.write(bytes, offset)
+        : await handle.write(
+            bytes,
+            offset,
+            bytes.byteLength - offset,
+            position + offset
+          )
     if (bytesWritten === 0) throw new Error('A write made no progress.')
     offset += bytesWritten
   }
@@ -19,19 +29,22 @@ export async function writeAll(
 
 /**
  * Read exactly `length` bytes at `position`, or undefined when the file
- * ends first: `FileHandle.read` may read fewer bytes than asked.
+ * ends first: `FileHandle.read` may read fewer bytes than asked. When
+ * `target` is given, writes into it starting at `targetOffset`.
  */
 export async function readFully(
   handle: FileHandle,
   position: number,
-  length: number
+  length: number,
+  target?: Uint8Array,
+  targetOffset = 0
 ): Promise<Uint8Array | undefined> {
-  const bytes = new Uint8Array(length)
+  const bytes = target ?? new Uint8Array(length)
   let read = 0
   while (read < length) {
     const { bytesRead } = await handle.read(
       bytes,
-      read,
+      targetOffset + read,
       length - read,
       position + read
     )
