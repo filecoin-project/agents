@@ -14,7 +14,7 @@ export type Provider = Schemas['Provider']
 export type DataSet = Schemas['DataSet']
 /** Piece in a data set. */
 export type Piece = Schemas['Piece']
-/** Piece with its data set owner and provider. */
+/** Piece with its data set payer and provider. */
 export type PieceWithDataSet = Schemas['PieceWithDataSet']
 /** Filecoin Pay rail. */
 export type Rail = Schemas['Rail']

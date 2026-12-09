@@ -134,8 +134,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Find pieces by owner, PieceCID, IPFS root CID or provider
-         * @description Requires at least one of owner, cid, ipfs_cid or provider_id.
+         * Find pieces by payer, PieceCID, IPFS root CID or provider
+         * @description Requires at least one of payer, pieceCid, rootCid or providerId.
          */
         get: operations["listPieces"];
         put?: never;
@@ -206,7 +206,7 @@ export interface paths {
         };
         /**
          * List session keys
-         * @description Latest expiry per permission for each (identity, signer) pair.
+         * @description Latest expiry per permission for each (rootAddress, sessionAddress) pair.
          */
         get: operations["listSessionKeys"];
         put?: never;
@@ -275,8 +275,16 @@ export interface components {
             finalized: components["schemas"]["Checkpoint"];
         };
         Checkpoint: {
-            blockNumber: number;
-            timestamp: number;
+            /**
+             * @description Unsigned integer as a decimal string
+             * @example 1
+             */
+            blockNumber: string;
+            /**
+             * @description ISO 8601 time in UTC
+             * @example 2026-12-01T20:31:00.000Z
+             */
+            timestamp: string;
         } | null;
         Error: {
             error: {
@@ -339,7 +347,7 @@ export interface components {
              * @description Client address that pays for the data set
              * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
              */
-            owner: string | null;
+            payer: string | null;
             source: string | null;
             /**
              * @example {
@@ -403,12 +411,11 @@ export interface components {
              */
             pieceId: string;
             /** @description PieceCID (v2) */
-            cid: string | null;
-            /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
-             */
-            rawSize: string | null;
+            pieceCid: string | null;
+            /** @description IPFS root CID from the `ipfsRootCID` piece metadata, as a base32 CIDv1; null when the metadata is missing or not a CID */
+            rootCid: string | null;
+            /** @description Bytes before padding */
+            size: number | null;
             /**
              * @example {
              *       "source": "filecoin-pin"
@@ -443,8 +450,11 @@ export interface components {
             nextCursor: string | null;
         };
         PieceWithDataSet: components["schemas"]["Piece"] & {
-            /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
-            owner: string | null;
+            /**
+             * @description Client address that pays for the data set
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
+             */
+            payer: string | null;
             /**
              * @description Unsigned integer as a decimal string
              * @example 1
@@ -473,6 +483,11 @@ export interface components {
             payee: string;
             /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
             token: string;
+            /**
+             * @description Decimals of the payment token; null for a token the API does not know, whose amounts stay in base units
+             * @example 18
+             */
+            decimals: number | null;
             /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
             operator: string;
             /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
@@ -485,20 +500,20 @@ export interface components {
              */
             commissionRateBps: string;
             /**
-             * @description Current payment rate in token base units per epoch
-             * @example 1
+             * @description Current payment rate per epoch (30 seconds, 2,880 a day) in token units
+             * @example 0.312
              */
             paymentRate: string;
             /**
-             * @description Unsigned integer as a decimal string
+             * @description Lockup period in epochs
              * @example 1
              */
             lockupPeriod: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
-            lockupFixed: string;
+            fixedLockup: string;
             /**
              * @description Unsigned integer as a decimal string
              * @example 1
@@ -507,28 +522,28 @@ export interface components {
             /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
             terminatedBy: string | null;
             /**
-             * @description Unsigned integer as a decimal string
+             * @description Epoch the rail is settled up to
              * @example 1
              */
             settledUpTo: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             totalSettledAmount: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             totalNetPayeeAmount: string;
             /**
              * @description Sum of one-time payments, such as Warm Storage CDN usage
-             * @example 1
+             * @example 0.312
              */
             totalOneTimeAmount: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             totalOneTimeNetPayeeAmount: string;
             /**
@@ -541,8 +556,11 @@ export interface components {
              * @example 1
              */
             createdAtBlock: string;
-            /** @description Unix timestamp */
-            createdAt: number;
+            /**
+             * @description ISO 8601 time in UTC
+             * @example 2026-12-01T20:31:00.000Z
+             */
+            createdAt: string;
         };
         RailResponse: {
             data: components["schemas"]["Rail"];
@@ -559,23 +577,28 @@ export interface components {
              */
             railId: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Decimals of the payment token; null for a token the API does not know, whose amounts stay in base units
+             * @example 18
+             */
+            decimals: number | null;
+            /**
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             totalSettledAmount: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             totalNetPayeeAmount: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             operatorCommission: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Exact decimal string in token units; base units when `decimals` is null
+             * @example 0.312
              */
             networkFee: string;
             /**
@@ -588,7 +611,11 @@ export interface components {
              * @example 1
              */
             blockNumber: string;
-            timestamp: number;
+            /**
+             * @description ISO 8601 time in UTC
+             * @example 2026-12-01T20:31:00.000Z
+             */
+            timestamp: string;
             txHash: string;
         };
         SessionKeyPage: {
@@ -597,17 +624,23 @@ export interface components {
             nextCursor: string | null;
         };
         SessionKey: {
-            /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
-            identity: string;
-            /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
-            signer: string;
+            /**
+             * @description Wallet that authorized the session key (`identity` in the SessionKeyRegistry)
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
+             */
+            rootAddress: string;
+            /**
+             * @description Address of the session key (`signer` in the SessionKeyRegistry)
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
+             */
+            sessionAddress: string;
             /** @description Whether any permission is unexpired */
             active: boolean;
             /**
-             * @description Latest permission expiry
-             * @example 1
+             * @description Latest permission expiry; null when every permission is revoked
+             * @example 2026-12-01T20:31:00.000Z
              */
-            expiry: string;
+            expiresAt: string | null;
             /**
              * @description Unsigned integer as a decimal string
              * @example 1
@@ -616,18 +649,18 @@ export interface components {
             permissions: components["schemas"]["SessionKeyPermission"][];
         };
         SessionKeyPermission: {
-            /** @description EIP-712 typehash the signer may sign for */
+            /** @description EIP-712 typehash the session key may sign for */
             permission: string;
             /**
-             * @description Known Warm Storage operation for the typehash
-             * @example CreateDataSet
+             * @description Permission id for a known typehash, as `filecoin login --scopes` and the Filecoin Pay console take it; null for an unknown typehash
+             * @example createDataSet
              */
             name: string | null;
             /**
-             * @description Unix timestamp; 0 when revoked
-             * @example 1
+             * @description ISO 8601 expiry; null when revoked or later than the year 275760
+             * @example 2026-12-01T20:31:00.000Z
              */
-            expiry: string;
+            expiresAt: string | null;
             active: boolean;
             origin: string | null;
             /**
@@ -642,15 +675,22 @@ export interface components {
             nextCursor: string | null;
         };
         SessionKeyEvent: {
-            /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
-            identity: string;
-            /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
-            signer: string;
             /**
-             * @description Unsigned integer as a decimal string
-             * @example 1
+             * @description Wallet that authorized the session key (`identity` in the SessionKeyRegistry)
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
              */
-            expiry: string;
+            rootAddress: string;
+            /**
+             * @description Address of the session key (`signer` in the SessionKeyRegistry)
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
+             */
+            sessionAddress: string;
+            /**
+             * @description ISO 8601 expiry; null when revoked or later than the year 275760
+             * @example 2026-12-01T20:31:00.000Z
+             */
+            expiresAt: string | null;
+            /** @description EIP-712 typehashes the event sets */
             permissions: string[];
             origin: string | null;
             /**
@@ -658,7 +698,11 @@ export interface components {
              * @example 1
              */
             blockNumber: string;
-            timestamp: number;
+            /**
+             * @description ISO 8601 time in UTC
+             * @example 2026-12-01T20:31:00.000Z
+             */
+            timestamp: string;
             txHash: string;
         };
     };
@@ -880,14 +924,14 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response `nextCursor` */
                 cursor?: string;
-                /** @description Client address that owns the data set */
-                owner?: string;
+                /** @description Client address that pays for the data set */
+                payer?: string;
                 /** @description Storage provider id */
-                provider_id?: string;
+                providerId?: string;
                 /** @description Deleted data sets */
                 deleted?: "true" | "false";
                 /** @description Data sets with CDN enabled */
-                with_cdn?: "true" | "false";
+                withCdn?: "true" | "false";
             };
             header?: never;
             path: {
@@ -1166,14 +1210,14 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response `nextCursor` */
                 cursor?: string;
-                /** @description Client address that owns the data set */
-                owner?: string;
+                /** @description Client address that pays for the data set */
+                payer?: string;
                 /** @description PieceCID v2 */
-                cid?: string;
+                pieceCid?: string;
                 /** @description IPFS root CID in the ipfsRootCID piece metadata, any CID version or base */
-                ipfs_cid?: string;
+                rootCid?: string;
                 /** @description Storage provider id */
-                provider_id?: string;
+                providerId?: string;
                 /** @description Removed pieces */
                 removed?: "true" | "false";
             };
@@ -1186,7 +1230,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Pieces with data set owner and provider */
+            /** @description Pieces with data set payer and provider */
             200: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1454,10 +1498,10 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response `nextCursor` */
                 cursor?: string;
-                /** @description Identity that authorized the key */
-                identity?: string;
-                /** @description Session key signer address */
-                signer?: string;
+                /** @description Wallet that authorized the session key */
+                rootAddress?: string;
+                /** @description Address of the session key */
+                sessionAddress?: string;
                 /** @description Keys with any unexpired permission */
                 active?: "true" | "false";
             };
@@ -1525,10 +1569,10 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response `nextCursor` */
                 cursor?: string;
-                /** @description Identity that authorized the key */
-                identity?: string;
-                /** @description Session key signer address */
-                signer?: string;
+                /** @description Wallet that authorized the session key */
+                rootAddress?: string;
+                /** @description Address of the session key */
+                sessionAddress?: string;
             };
             header?: never;
             path: {
