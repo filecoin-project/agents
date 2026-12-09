@@ -186,7 +186,7 @@ const SessionAddress = AddressOut.openapi({
 /** Expiry of a session key permission. */
 const ExpiresAt = IsoTime.nullable().openapi({
   description:
-    'ISO 8601 expiry; null when revoked or later than the year 275760',
+    'ISO 8601 expiry; null when revoked. An expiry later than the year 275760 is +275760-09-13T00:00:00.000Z',
 })
 
 /** Current expiry of one session key permission. */
@@ -223,7 +223,7 @@ export const SessionKeySchema = z
     }),
     expiresAt: ExpiresAt.openapi({
       description:
-        'Latest permission expiry; null when every permission is revoked',
+        'Latest permission expiry; null when every permission is revoked. An expiry later than the year 275760 is +275760-09-13T00:00:00.000Z',
     }),
     updatedAtBlock: Uint,
     permissions: z.array(SessionKeyPermissionSchema),
