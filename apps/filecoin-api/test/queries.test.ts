@@ -9,6 +9,7 @@ import {
 } from '../src/pagination.ts'
 import { listDataSets } from '../src/queries/data-sets.ts'
 import { listPieces } from '../src/queries/pieces.ts'
+import { getProvider, listProviders } from '../src/queries/providers.ts'
 import {
   getRail,
   listRailSettlements,
@@ -137,6 +138,39 @@ describe('parseCheckpoint', () => {
     })
     expect(parseCheckpoint(null)).toBeNull()
     expect(parseCheckpoint('123')).toBeNull()
+  })
+})
+
+describe('providers', () => {
+  it('filters case-insensitively by address and payee', async () => {
+    const { db, queries } = fakeDb()
+    await listProviders(db, network, {
+      address: '0xff9fe691b4b01d0d130d2aa2cdd83df013d9eb1f',
+      payee: '0x6bde9de4171e493c18ae1ea045bc37726767820c',
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toContain('from "ozone".providers')
+    expect(q?.text).toContain('lower(provider_address) = $1')
+    expect(q?.text).toContain('lower(payee) = $2')
+    expect(q?.params).toEqual([
+      '0xff9fe691b4b01d0d130d2aa2cdd83df013d9eb1f',
+      '0x6bde9de4171e493c18ae1ea045bc37726767820c',
+      6,
+    ])
+  })
+
+  it('preserves null payee and lowercases checksummed addresses', async () => {
+    const { db } = fakeDb(() => [
+      {
+        ...rows.provider,
+        provider_address: '0x658e67B13F814fa48af1cd0b5695B158E596822E',
+        payee: null,
+      },
+    ])
+    const provider = await getProvider(db, network, '2')
+    expect(provider.address).toBe('0x658e67b13f814fa48af1cd0b5695b158e596822e')
+    expect(provider.payee).toBeNull()
   })
 })
 

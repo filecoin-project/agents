@@ -68,10 +68,10 @@ interface SettlementRow {
 
 /**
  * Rails matching `filter`, newest first, each with the Warm Storage data set
- * it pays for: the PDP, cache-miss or CDN rail of one data set. Rails of
- * other operators have none. The data set lookup runs for the returned page
- * only, short-circuiting on `pdp_rail_id` before checking the rarer rail
- * columns.
+ * it currently pays for: the PDP, cache-miss or CDN rail of one data set.
+ * Rails of other operators and FWSS rails replaced by payee retargeting have
+ * none. The data set lookup runs for the returned page only, short-circuiting
+ * on `pdp_rail_id` before checking the rarer rail columns.
  *
  * @see https://github.com/FilOzone/indexer/blob/main/packages/indexer/docs/rails.md
  */
