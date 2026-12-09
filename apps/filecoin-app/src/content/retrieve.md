@@ -7,7 +7,7 @@ Everything `filecoin` stores has a PieceCID. Unless you pass `--raw`, it also ha
 
 `filecoin put` returns two links on filecoin-api's [`/get/{cid}` route](/docs/api#retrieval), which redirects to a provider that stores the content:
 
-- `urls.browser` is the link to share. A browser opens a CAR (a file or a folder) through [inbrowser.link](https://inbrowser.link), and renders a `--raw` file straight from the provider.
+- `urls.browser` is the link to share. A browser opens a CAR (a file or a folder) through [filecoin.page](https://filecoin.page), and renders a `--raw` file straight from the provider.
 - `urls.piece` returns the exact stored bytes.
 
 filecoin-api finds providers through its indexer, so a new piece link returns 404 until the indexer has the piece. `filecoin inspect <ref> --check` reports when the piece link answers, and `pieces` stays empty until the indexer has the put.

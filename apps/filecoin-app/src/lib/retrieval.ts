@@ -2,7 +2,7 @@ import type { Network } from './networks.ts'
 
 /**
  * filecoin-api retrieval URL for a CID: `/get/{cid}` redirects to a provider
- * serving the piece, or to inbrowser.link when the piece has an IPFS root.
+ * serving the piece, or to filecoin.page when the piece has an IPFS root.
  *
  * @param baseUrl - filecoin-api base URL.
  * @param network - Filecoin network.
