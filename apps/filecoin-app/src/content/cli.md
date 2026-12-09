@@ -27,7 +27,7 @@ The session key signs each request, the provider submits the transactions, and t
 
 In a terminal, `filecoin login` opens the browser and waits for approval. An agent, or any run without a terminal, gets a `login_pending` error instead and never waits. The error's `next` steps are the approval link for the user and `filecoin login --check` for the agent to run after the user approves. `--check` only confirms the saved key and never makes a new one.
 
-Running `filecoin login` again never changes a saved key's request. Flags you leave out keep the key's scopes, name, and expiry. An interrupted login resumes with the same key. `filecoin login` reuses an approved key that has the requested permissions. `filecoin login` replaces a saved key on its own only when the key has expired. If `--scopes` asks for more than a pending or valid key has, you get a `session_conflict` error. The key stays, because the owner may already have approved it. Pass `--fresh` to replace it.
+Running `filecoin login` again never drops permissions from a saved key. Flags you leave out keep the key's scopes, name, and expiry. An interrupted login resumes with the same key. `filecoin login` reuses an approved key when every requested permission is live. Passing additional `--scopes`, a different `--name`, or updated `--days` updates the saved key in place. Passing only live `--scopes` drops unapproved permissions. `filecoin login` generates a new key on its own only when no key is saved or every permission on chain has expired. To replace a live key with a new one, run `filecoin logout` and then `filecoin login`.
 
 For CI or a [cloud agent](/agents#cloud-agents), set `FILECOIN_SESSION_KEY` and `FILECOIN_ROOT_ADDRESS` instead of running `filecoin login`.
 
