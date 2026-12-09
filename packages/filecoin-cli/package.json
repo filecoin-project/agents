@@ -37,15 +37,15 @@
     "@filecoin-project/encryption": "workspace:*",
     "@filecoin-project/unixfs": "workspace:*",
     "@filoz/synapse-core": "catalog:",
-    "@ipld/car": "^6.2.1",
+    "@ipld/car": "catalog:",
     "@types/node": "catalog:",
     "clipact": "0.7.0",
     "esbuild": "0.28.2",
     "iso-conf": "1.0.0",
     "msw": "3.0.10",
-    "multiformats": "^14.0.8",
+    "multiformats": "catalog:",
     "typescript": "catalog:",
-    "viem": "^2.58.10",
+    "viem": "catalog:",
     "zod": "catalog:"
   },
   "engines": {
