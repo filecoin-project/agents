@@ -37,3 +37,10 @@ minimumReleaseAgeExclude:
   - "@filoz/synapse-sdk@3.1.0"
   - "@filoz/keysmith@0.2.1"
   - filecoin-encryption-envelope@0.1.2
+  - "@cloudflare/build-output-utils@1.0.0"
+  - "@cloudflare/config@1.0.0"
+  - "@cloudflare/runtime-types@1.0.0 || 1.0.1"
+  - "@cloudflare/vite-plugin@2.0.1"
+  - "@cloudflare/vitest-plugin@1.11.1"
+  - cf@1.0.0
+  - miniflare@5.20261207.0 || 5.20261207.1

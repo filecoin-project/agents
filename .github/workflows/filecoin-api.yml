@@ -21,10 +21,10 @@ on:
 permissions:
   contents: read
 
-# Cloudflare credentials are set only on the steps that call wrangler, so
+# Cloudflare credentials are set only on the steps that call cf, so
 # dependency install scripts never see them.
 env:
-  WRANGLER_SEND_METRICS: "false"
+  CF_SEND_TELEMETRY: "false"
   PRODUCTION_URL: https://api.filecoin.io
   MCP_URL: https://mcp.filecoin.io
 
@@ -135,12 +135,10 @@ jobs:
         working-directory: apps/filecoin-api
         run: |
           set -o pipefail
-          output="$(pnpm exec wrangler preview \
-            --name "pr-$PR_NUMBER" \
-            --message "$HEAD_SHA" \
-            --json)"
+          output="$(pnpm exec cf previews deploy \
+            --preview-name "pr-$PR_NUMBER")"
           printf '%s\n' "$output"
-          preview_url="$(printf '%s' "$output" | jq -er '.preview.urls[0]')"
+          preview_url="$(printf '%s' "$output" | jq -er '.preview_urls[0]')"
           echo "preview_url=$preview_url" >> "$GITHUB_OUTPUT"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -214,7 +212,7 @@ jobs:
 
       - name: Delete preview
         working-directory: apps/filecoin-api
-        run: pnpm exec wrangler preview delete --name "pr-$PR_NUMBER" --skip-confirmation
+        run: pnpm exec cf previews delete "pr-$PR_NUMBER" --worker fil-api --force
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

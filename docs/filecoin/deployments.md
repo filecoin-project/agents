@@ -30,14 +30,13 @@ We checked the Cloudflare behavior below against the Cloudflare docs on 2026-10-
 
 ## Subdomains of filecoin.cloud
 
-`filecoin.cloud` is a zone in the FilOz Cloudflare account, which `account_id` in `wrangler.jsonc` sets. Its hostnames are therefore [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) on the Worker:
+`filecoin.cloud` is a zone in the FilOz Cloudflare account, which `accountId` in `cloudflare.config.ts` sets. Its hostnames are therefore [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) on the Worker:
 
-```jsonc
-{ "pattern": "api.filecoin.cloud", "custom_domain": true },
-{ "pattern": "mcp.filecoin.cloud", "custom_domain": true },
+```ts
+domains: ['api.filecoin.cloud', 'mcp.filecoin.cloud'],
 ```
 
-`wrangler deploy` creates the DNS records and the certificates. Cloudflare can't create a Custom Domain on a hostname that already has a CNAME record.
+`cf deploy` creates the DNS records and the certificates. Cloudflare can't create a Custom Domain on a hostname that already has a CNAME record.
 
 ## Subdomains of filecoin.io
 
@@ -50,7 +49,7 @@ We checked the Cloudflare behavior below against the Cloudflare docs on 2026-10-
 | DNSimple                                              | `api.filecoin.io` and `mcp.filecoin.io` are CNAMEs to `fallback.filecoin.cloud`                                                                                                                                                                                                                            |
 | `filecoin.cloud` zone, **SSL/TLS > Custom Hostnames** | `api.filecoin.io` and `mcp.filecoin.io` are custom hostnames. Cloudflare issues and renews their certificates through [HTTP validation](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/security/certificate-management/issue-and-validate/validate-certificates/http/)     |
 | `filecoin.cloud` zone, DNS                            | A proxied `fallback.filecoin.cloud AAAA 100::` record is the fallback origin. The Worker is the real origin, so the record only has to exist ([Workers as your fallback origin](https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/advanced-settings/worker-as-origin/)) |
-| filecoin-api's `wrangler.jsonc`                       | Worker routes on the `filecoin.cloud` zone send both hostnames to the Worker. They are routes, not Custom Domains                                                                                                                                                                                          |
+| filecoin-api's `cloudflare.config.ts`                 | Worker fetch triggers on the `filecoin.cloud` zone send both hostnames to the Worker. They are routes, not Custom Domains                                                                                                                                                                                  |
 
 The `filecoin.cloud` zone also serves other FilOz sites, such as `docs.filecoin.cloud` and `pay.filecoin.cloud`. All custom hostnames on the zone share one fallback origin, so change the fallback origin only with whoever manages the zone.
 
@@ -63,7 +62,7 @@ Server-side code on the `filecoin.cloud` zone calls filecoin-api at `api.filecoi
 These files advertise `https://api.filecoin.io` or `https://mcp.filecoin.io`:
 
 - The plugin's [`mcp.json`](../../plugins/filecoin/mcp.json) and [`.claude-plugin/plugin.json`](../../plugins/filecoin/.claude-plugin/plugin.json), and the custom connector URL in its [README](../../plugins/filecoin/README.md)
-- `MCP_PUBLIC_URL` in filecoin-api's [`wrangler.jsonc`](../../apps/filecoin-api/wrangler.jsonc), which the server card advertises
+- `MCP_PUBLIC_URL` in filecoin-api's [`cloudflare.config.ts`](../../apps/filecoin-api/cloudflare.config.ts), which the server card advertises
 - The CLI's `DEFAULT_API_URL` in [`src/globals.ts`](../../packages/filecoin-cli/src/globals.ts), which builds the retrieval links it prints unless `FILECOIN_API_URL` overrides it
 - The REST API and MCP server rows in the [Filecoin for Agents README](README.md)
 - filecoin-app's defaults in [`src/config/env.ts`](../../apps/filecoin-app/src/config/env.ts), which its retrieval links, explorer, discovery files, and `llms.txt` use ([development](../../apps/filecoin-app/README.md#development))

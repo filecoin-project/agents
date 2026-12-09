@@ -194,7 +194,7 @@ The hint stays after the indexer. A hint ahead of the indexer would skip one que
 
 ### The route looks up providers with delegated routing
 
-[`findIpniProviders`](../../apps/filecoin-api/src/ipni.ts) sends `GET {IPNI_URL}/routing/v1/providers/{cid}` with `Accept: application/x-ndjson`. `IPNI_URL` is a Worker variable in [`wrangler.jsonc`](../../apps/filecoin-api/wrangler.jsonc), set to `https://cid.contact`. The delegated routing format is a published spec that cid.contact, delegated-ipfs.dev, and self-hosted routers all serve, so the route can switch routers through `IPNI_URL` alone. cid.contact is the only router the route calls.
+[`findIpniProviders`](../../apps/filecoin-api/src/ipni.ts) sends `GET {IPNI_URL}/routing/v1/providers/{cid}` with `Accept: application/x-ndjson`. `IPNI_URL` is a Worker variable in [`cloudflare.config.ts`](../../apps/filecoin-api/cloudflare.config.ts), set to `https://cid.contact`. The delegated routing format is a published spec that cid.contact, delegated-ipfs.dev, and self-hosted routers all serve, so the route can switch routers through `IPNI_URL` alone. cid.contact is the only router the route calls.
 
 The lookup times out after 2 seconds. It reads the NDJSON body line by line and cancels it after 20 records, so the Worker never buffers the whole answer for a CID with many providers. `/cid/{cid}` also returns the context ID, but only Curio's context IDs contain a PieceCID, and the route does not need the PieceCID to redirect.
 

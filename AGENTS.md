@@ -13,7 +13,7 @@ Before editing files for a substantial task:
 - Multiple matches: prefer the most specific local skill for the package or concern you are changing; load additional skills only when the task spans multiple packages or concerns.
 <!-- intent-skills:end -->
 
-- Cloudflare: before changing `apps/filecoin-api` or `apps/filecoin-app` server code, `wrangler.jsonc`, or Cloudflare resources, load the `workers-best-practices` and `wrangler` skills.
+- Cloudflare: before changing `apps/filecoin-api`, `apps/filecoin-app`, or `apps/filecoin-page` server code, `cloudflare.config.ts`, or Cloudflare resources, load the `workers-best-practices` skill and consult the [Cloudflare CLI docs](https://developers.cloudflare.com/cf/index.md).
 
 ## Changes and validation
 

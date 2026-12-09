@@ -275,7 +275,7 @@ A Cloudflare Worker with [static assets](https://developers.cloudflare.com/worke
 - A missing file under `/_fp/`, with a 404. A shell with a 200 in its place could be cached as that file.
 - Every other path on every host, with the shell and its Content Security Policy. The apex's shell also gets `Cross-Origin-Opener-Policy: same-origin`, and `frame-ancestors 'none'` in its policy. A tab that navigates to a root CID's host also gets two `Link` headers that preload the router lookups, so the lookups start before the shell's script has loaded. The service worker's own request for the shell gets none, so a later visit preloads nothing.
 
-`wrangler.jsonc` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. Since then the `filecoin-page` workflow deploys on a push to `main`, with a token for that account in the `fil-page-production` environment.
+`cloudflare.config.ts` routes `filecoin.page` and `*.filecoin.page/*` to the Worker. The zone needs a proxied wildcard DNS record. Universal SSL covers one level of subdomain, which is why a content origin is `{cid}.filecoin.page` and not `{cid}.ipfs.filecoin.page`. The first deploy ran by hand on 2026-12-04, from a machine logged in to the personal Cloudflare account that holds the zone. Since then the `filecoin-page` workflow deploys on a push to `main`, with a token for that account in the `fil-page-production` environment.
 
 ## Live checks on 2026-12-04
 
