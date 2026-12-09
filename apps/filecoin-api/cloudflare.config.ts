@@ -26,16 +26,20 @@ export default defineConfig(({ isPreview, mode }) => ({
     // custom hostnames on the filecoin.cloud zone, reached by Worker routes.
     // https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/advanced-settings/worker-as-origin/
     domains: ['api.filecoin.cloud', 'mcp.filecoin.cloud'],
-    triggers: [
-      triggers.fetch({
-        pattern: 'api.filecoin.io/*',
-        zone: 'filecoin.cloud',
-      }),
-      triggers.fetch({
-        pattern: 'mcp.filecoin.io/*',
-        zone: 'filecoin.cloud',
-      }),
-    ],
+    ...(isPreview
+      ? {}
+      : {
+          triggers: [
+            triggers.fetch({
+              pattern: 'api.filecoin.io/*',
+              zone: 'filecoin.cloud',
+            }),
+            triggers.fetch({
+              pattern: 'mcp.filecoin.io/*',
+              zone: 'filecoin.cloud',
+            }),
+          ],
+        }),
     workersDev: false,
     previewUrls: true,
     // Run next to Hyperdrive's connection pool, which sits in Frankfurt for the
