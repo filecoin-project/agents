@@ -26,7 +26,7 @@ export interface Source {
   /** Every entry under the root, in batches. Resolves with whether the listing was cut. */
   tree(
     onEntries: (entries: TreeEntry[]) => void,
-    signal: AbortSignal
+    signal?: AbortSignal
   ): Promise<{ truncated: boolean }>
   /** The URL that serves a path's bytes. A directory's URL ends with a slash. */
   url(path: readonly string[], directory?: boolean): string

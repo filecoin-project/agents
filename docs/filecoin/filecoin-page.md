@@ -193,11 +193,12 @@ A single-page app opts in with `/* /index.html 200`, and a custom 404 page with 
 
 `src/shared/redirects.ts` parses the file and matches paths. The service worker reads the file once for each site root, when a path first names nothing. At the root CID it looks the name up in the root's block, which the request has already read, so a site without the file costs no request. The rules of a DNSLink name are kept for the root it points at, so a new release brings its own rules.
 
-Three places apply the rules:
+Two places apply the rules:
 
 - **A request for content.** It gets the redirect, or the target's bytes with the rule's status.
 - **`/_fp/api/stat`.** The shell asks it about the path in the address bar. It answers with the target's stat, or with `{ redirect }`, which the shell follows. A navigation to a name that says image or video first asks whether the root has a `_redirects` file, from the root's block, without reading it. Without one it gets the shell without a lookup. With one it reads the path's metadata: a file gets the shell, and a missing path gets the rule's status and not a 200.
-- **A share.** The page that holds the key applies the folder's own `_redirects` to a path that names nothing. A redirect stays under the share's `/_fp/enc/{session}/` prefix. A rule that leads to another site gets a 404, because following it would tell that site who opened the share.
+
+Encrypted shares do not run `_redirects` rules. A missing path inside a share returns a 404.
 
 ## Encrypted shares
 
@@ -217,7 +218,6 @@ Four rules protect the person who opens a share:
 - **A decrypted web page runs no script and loads nothing from other sites.** Every decrypted response carries a Content Security Policy that allows only the share's own files, turns scripts off, and sandboxes any document made from it. The viewer's frame has the same sandbox. A script in a same-origin frame could reach the viewer around it and make requests to other sites through it, and any such request would tell that site who opened the share. The policy covers an SVG as well as an HTML page, and a file opened in a tab of its own.
 - **A link inside a decrypted site stays inside the share.** A link to `/about/` would move the frame out of `/_fp/enc/`, so the service worker redirects the frame back under the share's prefix.
 - **Markdown in a share loads no remote images**, for the same reason. That covers an image node in a Mermaid diagram.
-- **A `_redirects` rule can't send the frame out of the share.** Rules work inside the share, and a rule that leads to another site gets a 404.
 
 `archive.open(path, { offset, length })` is new in the encryption package. It decrypts only the leaves a range overlaps, which is what lets a video in a share seek.
 
@@ -394,7 +394,7 @@ Two rows don't compare the same work:
 | 41  | A legacy PieceCID v1 gets an error that asks for the v2                                                                                   | A v1 doesn't carry the size of the bytes, so a download can't be checked to the byte                                                                                                                                                                                                    |
 | 42  | The CLI's and the API's piece links stay as they are                                                                                      | Hugo's decision on 2026-12-04                                                                                                                                                                                                                                                           |
 | 43  | `_redirects` follows the IPFS spec as boxo applies it, with no implicit `404.html` and no guessed single-page-app fallback                | Hugo's choice on 2026-12-04. A site behaves the same as on other IPFS gateways, and a missing file never gets HTML with a 200                                                                                                                                                           |
-| 44  | A share applies its folder's `_redirects`, and a rule that leads to another site gets a 404                                               | Following it would tell that site who opened the share                                                                                                                                                                                                                                  |
+| 44  | Encrypted shares do not run `_redirects` rules                                                                                            | Shares run no script and already stay under `/_fp/enc/{session}/`. Skipping `_redirects` inside shares removes client-side rule parsing and stops redirects from leaking share visits                                                                                                    |
 | 45  | The owner opens an upload with a wallet on the apex, which writes a share link for the root's origin                                      | Hugo asked for the owner's flow on 2026-12-04. The rest of the share path stays as it is, and the signature that roots the group key is asked for only on an origin that runs no stored script                                                                                          |
 | 46  | Wallets are found with EIP-6963 and asked through viem, without wagmi or WalletConnect                                                    | Extension wallets cover the owners who upload today. WalletConnect needs a project id and sends every request through its relay                                                                                                                                                         |
 | 47  | A wallet opens only an envelope stored alone, and only after the key opens the metadata                                                   | A stored script on the root's origin could read the key from the share link, and a forged header could ask for another upload's key                                                                                                                                                     |

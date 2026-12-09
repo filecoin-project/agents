@@ -70,26 +70,25 @@ function pickAccount(
   )
 }
 
-/** The owner's commitment lookups, by address, so each runs once and starts before the wallet is picked. */
+/** The owner's commitment lookups, by address and group key, so each runs once and starts before the wallet is picked. */
 const lookups = new Map<string, Promise<string | undefined>>()
 
 /**
  * The commitment the owner's data sets record for the upload's group key,
- * looked up once per address. A failed lookup is undefined, and the wallet
- * then signs twice.
+ * looked up once per address and group key. A failed lookup is undefined,
+ * and the wallet then signs twice.
  */
 function commitmentFor(
   upload: OwnedUpload,
   owner: string
 ): Promise<string | undefined> {
-  const key = owner.toLowerCase()
+  const { groupKeyId } = upload.header.view
+  const key = `${owner.toLowerCase()}:${groupKeyId}`
   let lookup = lookups.get(key)
   if (lookup == null) {
-    lookup = findCommitment(
-      FILECOIN_API,
-      owner,
-      upload.header.view.groupKeyId
-    ).catch(() => undefined)
+    lookup = findCommitment(FILECOIN_API, owner, groupKeyId).catch(
+      () => undefined
+    )
     lookups.set(key, lookup)
   }
   return lookup
@@ -132,6 +131,19 @@ async function unlockWith(
   } catch (error) {
     return toUnlockError(error).message
   }
+}
+
+/** A spinner beside a short line describing what the page is waiting on. */
+function Status(props: { children: ReactNode }) {
+  return (
+    <div
+      className="flex items-center gap-3 text-sm text-muted-foreground"
+      role="status"
+    >
+      <Spinner />
+      {props.children}
+    </div>
+  )
 }
 
 /** One wallet as a button: its icon and its name. */
@@ -206,15 +218,7 @@ function Unlock(props: { cid: CID }) {
   if (step.kind === 'reading') {
     description =
       'Reading the encrypted upload and checking it against its CID.'
-    body = (
-      <div
-        className="flex items-center gap-3 text-sm text-muted-foreground"
-        role="status"
-      >
-        <Spinner />
-        Fetching the upload
-      </div>
-    )
+    body = <Status>Fetching the upload</Status>
   } else if (step.kind === 'choose') {
     const owner = step.upload.header.view.owner
     description =
@@ -224,13 +228,7 @@ function Unlock(props: { cid: CID }) {
     body = (
       <div className="flex flex-col gap-3">
         {wallets == null ? (
-          <div
-            className="flex items-center gap-3 text-sm text-muted-foreground"
-            role="status"
-          >
-            <Spinner />
-            Looking for wallets
-          </div>
+          <Status>Looking for wallets</Status>
         ) : wallets.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-no-wallet>
             This browser has no wallet extension. Install one, or open this page
@@ -262,26 +260,10 @@ function Unlock(props: { cid: CID }) {
     )
   } else if (step.kind === 'signing') {
     description = `Connect, then confirm the signature in ${step.wallet.info.name}.`
-    body = (
-      <div
-        className="flex items-center gap-3 text-sm text-muted-foreground"
-        role="status"
-      >
-        <Spinner />
-        Waiting for {step.wallet.info.name}
-      </div>
-    )
+    body = <Status>Waiting for {step.wallet.info.name}</Status>
   } else if (step.kind === 'opening') {
     description = 'The key works. Opening the upload.'
-    body = (
-      <div
-        className="flex items-center gap-3 text-sm text-muted-foreground"
-        role="status"
-      >
-        <Spinner />
-        Opening
-      </div>
-    )
+    body = <Status>Opening</Status>
   } else {
     description = 'The upload could not be opened with a wallet.'
     body = (

@@ -201,9 +201,12 @@ describe('opening an upload with the owner wallet', async () => {
   })
 
   it('refuses a folder with other files beside the envelope', async () => {
-    expect(await failure(findUpload(content.gateway, content.mixed))).toBe(
-      'not-bare'
-    )
+    await expect(
+      findUpload(content.gateway, content.mixed)
+    ).rejects.toMatchObject({
+      code: 'not-bare',
+      message: expect.stringContaining('holds other files'),
+    })
   })
 
   it('refuses a folder it could not list in full', async () => {
@@ -217,7 +220,10 @@ describe('opening an upload with the owner wallet', async () => {
       },
       open: content.gateway.open.bind(content.gateway),
     } as unknown as Gateway
-    expect(await failure(findUpload(partial, content.folder))).toBe('not-bare')
+    await expect(findUpload(partial, content.folder)).rejects.toMatchObject({
+      code: 'not-bare',
+      message: expect.stringContaining('could not be listed in full'),
+    })
   })
 
   it('refuses content that is not encrypted', async () => {

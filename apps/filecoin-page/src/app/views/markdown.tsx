@@ -5,6 +5,7 @@ import light from '@pierre/highlights/themes/pierre-light'
 import { createHighlightsPlugin } from '@pierre/words/highlights'
 import { Markdown, type PluginConfig } from '@pierre/words/react'
 import { useEffect, useState } from 'react'
+import { pathSegments } from '../../shared/path.ts'
 import { TextFile, type ViewProps } from './shared.tsx'
 
 /** Highlights code fences. One plugin serves every Markdown file. */
@@ -63,21 +64,14 @@ function resolvePath(
   reference: string
 ): string[] | undefined {
   const [pathPart = ''] = reference.split(/[?#]/)
-  const out = pathPart.startsWith('/') ? [] : [...directory]
-  for (const raw of pathPart.split('/')) {
-    if (raw === '' || raw === '.') continue
-    if (raw === '..') {
-      if (out.length === 0) return undefined
-      out.pop()
-      continue
-    }
-    try {
-      out.push(decodeURIComponent(raw))
-    } catch {
-      out.push(raw)
-    }
+  const combined = pathPart.startsWith('/')
+    ? pathPart
+    : `${directory.map(encodeURIComponent).join('/')}/${pathPart}`
+  try {
+    return pathSegments(combined)
+  } catch {
+    return undefined
   }
-  return out
 }
 
 /**

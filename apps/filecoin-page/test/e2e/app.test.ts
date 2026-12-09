@@ -520,35 +520,6 @@ scenario('an open share link decrypts in the browser', async (page) => {
       .locator('#dot')
       .evaluate((element) => (element as HTMLImageElement).naturalWidth)
   ).toBe(7)
-  // The share's `_redirects` applies inside the share, and a rule that leaves it is a 404.
-  const shared = await page.evaluate(async () => {
-    const frame = document.querySelector('.view-html iframe')
-    const base = new URL(
-      (frame as HTMLIFrameElement).src,
-      location.href
-    ).pathname.replace(/^(\/_fp\/enc\/[^/]+\/[^/]+\/).*$/, '$1')
-    const moved = await fetch(`${base}old`)
-    const missing = await fetch(`${base}nowhere`)
-    const away = await fetch(`${base}away`)
-    // A target that climbs out of the share once the browser resolves its dots.
-    const climbed = await fetch(`${base}escape/x`)
-    // A folder without an index.html exists, so no rule answers for it.
-    const folder = await fetch(`${base}src/`)
-    return {
-      moved: [moved.status, new URL(moved.url).pathname.endsWith('/more/')],
-      missing: [missing.status, (await missing.text()).includes('share-404')],
-      away: away.status,
-      escape: climbed.status,
-      folder: [folder.status, (await folder.text()).includes('share-404')],
-    }
-  })
-  expect(shared).toStrictEqual({
-    moved: [200, true],
-    missing: [404, true],
-    away: 404,
-    escape: 404,
-    folder: [404, false],
-  })
   // No file name reaches the address bar.
   expect(!page.url().includes('secret')).toBeTruthy()
   // A decrypted video plays, and a seek reads the range it needs through the page.

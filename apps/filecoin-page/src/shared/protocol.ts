@@ -128,8 +128,6 @@ export interface ReadRequest {
   path: string[]
   /** The request's `Range` header. */
   range: string | null
-  /** The request's query, such as `?a=1`, which a rule of the share's `_redirects` keeps. */
-  search: string
   port: MessagePort
 }
 
@@ -145,8 +143,6 @@ export type ReadHead =
       partial: boolean
       /** Whether the path named a folder, and the file is its `index.html`. */
       directory?: boolean
-      /** The status of a file that a rule of the share's `_redirects` serves in place of a missing path, when it is not 200. */
-      status?: number
     }
   | {
       ok: false
@@ -154,8 +150,6 @@ export type ReadHead =
       message: string
       /** For a 416, the file's size. */
       size?: number
-      /** For a redirect, where to: a path under this share's session. */
-      location?: string
     }
 
 /** One piece of a decrypted file, or its end. */

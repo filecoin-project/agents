@@ -31,13 +31,8 @@ import { createShare } from '@filecoin-project/encryption/share'
 import { ENCRYPTED_FILE_NAME } from '@filecoin-project/encryption/utils'
 import type { CID } from 'multiformats/cid'
 import type { Gateway, TreeEntry } from '../ipfs/gateway.ts'
+import { cachedEnvelopeSource, type EnvelopeSource } from './envelope-source.ts'
 import type { RememberingSigner } from './wallet.ts'
-
-/** Bytes of the envelope read up front: its header and, for a small upload, all of its metadata. */
-const HEAD_BYTES = 256 * 1024
-
-/** A read from the envelope with range requests, as `openArchive` takes it. */
-type EnvelopeSource = Exclude<Parameters<typeof openArchive>[0], Uint8Array>
 
 /** Why an upload can't be opened with a wallet. */
 export type UnlockErrorCode =
@@ -96,11 +91,7 @@ async function gatewaySource(
   path: string[],
   size: number
 ): Promise<{ source: EnvelopeSource; head: Uint8Array }> {
-  const read = async (
-    offset: number,
-    length: number,
-    signal?: AbortSignal
-  ): Promise<ReadableStream<Uint8Array>> => {
+  return await cachedEnvelopeSource(size, async (offset, length, signal) => {
     const opened = await gateway.open(cid, path, {
       range: { first: offset, last: offset + length - 1 },
       ...(signal == null ? {} : { signal }),
@@ -108,24 +99,7 @@ async function gatewaySource(
     if (!('body' in opened))
       throw new UnlockError('not-encrypted', 'The encrypted file is missing')
     return opened.body
-  }
-  const head = new Uint8Array(
-    await new Response(await read(0, Math.min(size, HEAD_BYTES))).arrayBuffer()
-  )
-  return {
-    head,
-    source: {
-      size,
-      openRange(offset, length, signal) {
-        if (offset + length <= head.length)
-          return Promise.resolve(
-            new Response(head.subarray(offset, offset + length))
-              .body as ReadableStream<Uint8Array>
-          )
-        return read(offset, length, signal)
-      },
-    },
-  }
+  })
 }
 
 /**
@@ -151,12 +125,12 @@ export async function findUpload(
     const listed: TreeEntry[] = []
     // The listing has to end on its own, untruncated: a partial one that yielded one entry
     // says nothing about the entries it left out.
-    let complete = false
+    let truncated = true
     const listing = gateway.tree(cid, [], signal)
     for (;;) {
       const step = await listing.next()
       if (step.done === true) {
-        complete = !step.value
+        truncated = step.value
         break
       }
       listed.push(...step.value)
@@ -166,10 +140,12 @@ export async function findUpload(
         break
       }
     }
-    const holds = listed.some((entry) => entry.path === ENCRYPTED_FILE_NAME)
+    const holds = listed.some(
+      (entry) => entry.path === ENCRYPTED_FILE_NAME && entry.kind === 'file'
+    )
     const [only] = listed
     if (
-      !complete ||
+      truncated ||
       listed.length !== 1 ||
       only?.path !== ENCRYPTED_FILE_NAME ||
       only.kind !== 'file'
@@ -177,7 +153,7 @@ export async function findUpload(
       throw new UnlockError(
         holds ? 'not-bare' : 'not-encrypted',
         holds
-          ? complete
+          ? listed.length > 1
             ? `This folder holds other files beside ${ENCRYPTED_FILE_NAME}. A wallet opens only an upload stored on its own. Use its share link instead.`
             : `This folder could not be listed in full, so it may hold other files beside ${ENCRYPTED_FILE_NAME}. Use its share link instead.`
           : 'This CID holds no encrypted upload'
