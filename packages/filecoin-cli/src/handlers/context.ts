@@ -1,4 +1,4 @@
-import type { Context, Mode } from 'clipact'
+import type { CliError, Context, Mode } from 'clipact'
 import { CID } from 'multiformats/cid'
 import { type App, createApp } from '../app.ts'
 import type { ScopeId } from '../auth/scopes.ts'
@@ -174,6 +174,40 @@ export function findResourceByCid(
   return normalized
     ? { resource: normalized, byPieceCid: v1 === normalized.pieceCid }
     : undefined
+}
+
+/**
+ * Resolve a target to a managed resource in local state: a `res_` ref, or a
+ * PieceCID / root CID in the current account scope. Unless `requireCredentials`
+ * is true, a bare CID without credentials returns `undefined` so callers like
+ * `get` can fall back to filecoin-api.
+ */
+export function localResource(
+  app: App,
+  target: string,
+  options: { requireCredentials?: boolean } = {}
+): LocalResourceMatch | undefined {
+  if (target.startsWith('res_') && safeToEcho(target)) {
+    return { resource: findResource(app, target), byPieceCid: false }
+  }
+  if (!options.requireCredentials && !resolveCredentials(app)) {
+    return undefined
+  }
+  return findResourceByCid(app, target)
+}
+
+/** A `not_found` error for an unrecognized resource ref, PieceCID, or CID. */
+export function unknownTarget(target: string): CliError {
+  return notFound(
+    safeToEcho(target)
+      ? `No managed resource, PieceCID, or CID ${target}.`
+      : 'No managed resource, PieceCID, or CID matches that target.',
+    {
+      by: 'agent',
+      command: 'filecoin ls',
+      description: "List the wallet's stored pieces and their refs",
+    }
+  )
 }
 
 /** Resolve an operation in the current account scope. */

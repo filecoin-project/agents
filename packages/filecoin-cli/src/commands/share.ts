@@ -5,7 +5,7 @@ import {
 } from '@filecoin-project/encryption/utils'
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
+import { ErrorCodes, INSPECT_ERRORS } from '../errors.ts'
 import {
   account,
   accountEnv,
@@ -89,13 +89,10 @@ export const share = defineCommand({
       .describe('Managed resource ref, when the upload is in local state'),
   }),
   errors: [
-    ...STORAGE_ERRORS,
-    ErrorCodes.authRequired,
-    ErrorCodes.loginPending,
+    ...INSPECT_ERRORS,
     ErrorCodes.grantRequired,
     ErrorCodes.grantRefused,
     ErrorCodes.decryptFailed,
-    ErrorCodes.notFound,
     ErrorCodes.verificationFailed,
   ],
   readOnly: true,

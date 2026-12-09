@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { type FileHandle, open } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import {
   carHeaderLength,
@@ -24,6 +24,7 @@ import {
 } from '@filecoin-project/unixfs'
 import { CID } from 'multiformats/cid'
 import { invalidInput, sourceChanged } from '../errors.ts'
+import { readFully } from './files.ts'
 import {
   directoryCandidates,
   IMPORTER_OPTIONS,
@@ -425,7 +426,16 @@ async function encodeBlock(
     throw changed(`cannot open ${visit.source}: ${String(error)}`)
   })
   try {
-    await readFully(handle, block, header.length, visit, changed)
+    const bytes = await readFully(
+      handle,
+      visit.offset,
+      visit.length,
+      block,
+      header.length
+    )
+    if (!bytes) {
+      throw changed(`${visit.source} is shorter than when it was imported`)
+    }
   } finally {
     await handle.close()
   }
@@ -438,30 +448,4 @@ async function encodeBlock(
     )
   }
   return block
-}
-
-/**
- * Read `visit.length` bytes at `visit.offset` into `target` from
- * `targetOffset`. A short read means the file shrank.
- */
-async function readFully(
-  handle: FileHandle,
-  target: Uint8Array,
-  targetOffset: number,
-  visit: { source: string; offset: number; length: number },
-  changed: (detail: string) => Error
-): Promise<void> {
-  let done = 0
-  while (done < visit.length) {
-    const { bytesRead } = await handle.read(
-      target,
-      targetOffset + done,
-      visit.length - done,
-      visit.offset + done
-    )
-    if (bytesRead === 0) {
-      throw changed(`${visit.source} is shorter than when it was imported`)
-    }
-    done += bytesRead
-  }
 }

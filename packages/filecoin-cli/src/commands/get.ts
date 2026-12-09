@@ -1,6 +1,6 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, formatDisplayPath, STORAGE_ERRORS } from '../errors.ts'
+import { ErrorCodes, formatDisplayPath, INSPECT_ERRORS } from '../errors.ts'
 import {
   account,
   accountEnv,
@@ -99,13 +99,10 @@ export const get = defineCommand({
     url: z.string().describe('URL the bytes came from, after redirects'),
   }),
   errors: [
-    ...STORAGE_ERRORS,
-    ErrorCodes.authRequired,
-    ErrorCodes.loginPending,
+    ...INSPECT_ERRORS,
     ErrorCodes.grantRequired,
     ErrorCodes.grantRefused,
     ErrorCodes.decryptFailed,
-    ErrorCodes.notFound,
     ErrorCodes.outputExists,
     ErrorCodes.verificationFailed,
     ErrorCodes.unsafePath,

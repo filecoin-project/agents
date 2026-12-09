@@ -1,11 +1,12 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
 import { DEFAULT_KEY_NAME, SCOPE_IDS } from '../auth/scope-ids.ts'
-import { ErrorCodes, STORAGE_ERRORS } from '../errors.ts'
+import { LOGIN_ERRORS } from '../errors.ts'
 import {
   account,
   accountEnv,
   formatSavedGrants,
+  groupInput,
   savedGrantSummary,
 } from './shared.ts'
 
@@ -93,14 +94,9 @@ export const login = defineCommand({
       .describe(
         'Also ask the console for a group key Grant during login, which put --encrypt needs'
       ),
-    group: z
-      .string()
-      .trim()
-      .min(1)
-      .optional()
-      .describe(
-        'Ask for a Grant of this group path only during login, not the whole group key; implies --encrypt'
-      ),
+    group: groupInput.describe(
+      'Ask for a Grant of this group path only during login, not the whole group key; implies --encrypt'
+    ),
   }),
   env: { network: accountEnv.network, sessionKey: accountEnv.sessionKey },
   secrets: ['sessionKey'],
@@ -118,16 +114,7 @@ export const login = defineCommand({
       .optional()
       .describe('Group key Grants saved with the key'),
   }),
-  errors: [
-    ...STORAGE_ERRORS,
-    ErrorCodes.authRequired,
-    ErrorCodes.grantPending,
-    ErrorCodes.grantRefused,
-    ErrorCodes.loginPending,
-    ErrorCodes.permissionDenied,
-    ErrorCodes.sessionConflict,
-    ErrorCodes.sessionExpired,
-  ],
+  errors: LOGIN_ERRORS,
   idempotent: true,
   human: (data) => {
     const lines = [

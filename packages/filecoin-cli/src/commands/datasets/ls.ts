@@ -1,7 +1,7 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../../errors.ts'
-import { account, accountEnv, dataSet, paging } from '../shared.ts'
+import { READ_ERRORS } from '../../errors.ts'
+import { account, accountEnv, dataSet, decimalId, paging } from '../shared.ts'
 
 /** `filecoin datasets ls`: the wallet's data sets from filecoin-api, newest first. */
 export const ls = defineCommand({
@@ -14,9 +14,7 @@ export const ls = defineCommand({
   ],
   input: z.strictObject({
     ...paging,
-    provider: z
-      .string()
-      .regex(/^\d+$/, 'Expected a decimal provider ID')
+    provider: decimalId('provider')
       .optional()
       .describe('Only data sets with this storage provider'),
     all: z
@@ -32,7 +30,7 @@ export const ls = defineCommand({
     dataSets: z.array(dataSet),
     nextCursor: z.string().optional(),
   }),
-  errors: [...STORAGE_ERRORS, ErrorCodes.authRequired, ErrorCodes.loginPending],
+  errors: READ_ERRORS,
   readOnly: true,
   human: (data) =>
     data.dataSets.length === 0

@@ -10,11 +10,7 @@ import { formatEther, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { getBalance } from 'viem/actions'
 import { describeGrants } from '../auth/grants.ts'
-import {
-  buildConsoleUrl,
-  buildFundingUrl,
-  targetBalance,
-} from '../auth/login.ts'
+import { buildConsoleUrl, fundingUrlFor } from '../auth/login.ts'
 import { resolveCredentials } from '../auth/session.ts'
 import { status } from '../commands/status.ts'
 import { ErrorCodes } from '../errors.ts'
@@ -114,18 +110,7 @@ export default defineHandler(status, async (ctx) => {
       depositNeeded: formatUsdfc(costs.depositNeeded),
       ...(costs.ready
         ? {}
-        : {
-            fundingUrl: buildFundingUrl({
-              consoleUrl: app.consoleUrl,
-              network: app.network,
-              tags: app.linkTags,
-              deposit: costs.depositNeeded,
-              balance: targetBalance({
-                ...summary,
-                depositNeeded: costs.depositNeeded,
-              }),
-            }),
-          }),
+        : { fundingUrl: fundingUrlFor(app, summary, costs.depositNeeded) }),
       consoleUrl: buildConsoleUrl({
         consoleUrl: app.consoleUrl,
         tags: app.linkTags,

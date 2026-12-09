@@ -6,67 +6,27 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { after, afterEach, before, test } from 'node:test'
+import { test } from 'node:test'
 import type {
   Piece as ApiPiece,
   DataSet,
   PieceWithDataSet,
 } from '@filecoin-project/api-client'
-import * as Piece from '@filoz/synapse-core/piece'
-import { assertContract, invoke } from 'clipact/testing'
+import { invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
-import { setupServer } from 'msw/node'
-import { CID } from 'multiformats/cid'
-import * as raw from 'multiformats/codecs/raw'
-import { sha256 } from 'multiformats/hashes/sha2'
 import { cli } from '../src/cli.ts'
-import { openDatabase } from '../src/state/db.ts'
-import { type Resource, saveResource } from '../src/state/resources.ts'
-import { tempDir } from './helpers.ts'
+import type { Resource } from '../src/state/resources.ts'
+import {
+  API,
+  apiPiece,
+  OTHER,
+  pieceCidOf,
+  ROOT,
+  rootCidOf,
+  setupApiTest,
+} from './api-harness.ts'
 
-const API = 'http://api.test'
-const SESSION_KEY = `0x${'11'.repeat(32)}`
-const ROOT = '0x1111111111111111111111111111111111111111'
-const OTHER = '0x2222222222222222222222222222222222222222'
-const CALIBRATION = '314159'
-
-/** Environment of every run: the folder, the API, and CI credentials. */
-const env: Record<string, string> = {
-  FILECOIN_API_URL: API,
-  FILECOIN_SESSION_KEY: SESSION_KEY,
-  FILECOIN_ROOT_ADDRESS: ROOT,
-}
-
-const server = setupServer()
-
-before(async () => {
-  env.FILECOIN_CONFIG_DIR = join(await tempDir(), 'filecoin')
-  server.listen({ onUnhandledFrame: 'error' })
-})
-afterEach(() => server.resetHandlers())
-after(() => server.close())
-
-/** Runs the CLI in process and returns the contract-checked JSON result. */
-async function run(args: string[]): Promise<Record<string, unknown>> {
-  return assertContract(await invoke(cli, args, { env }))
-}
-
-/** The PieceCID of `text`, so `Piece.tryFrom` accepts it. */
-function pieceCidOf(text: string): string {
-  const hasher = Piece.hasher()
-  hasher.write(new TextEncoder().encode(text.repeat(64)))
-  return hasher.finalize().toString()
-}
-
-/** A CIDv1 of `text` that is not a PieceCID, standing in for a root. */
-async function rootCidOf(text: string): Promise<CID> {
-  return CID.create(
-    1,
-    raw.code,
-    await sha256.digest(new TextEncoder().encode(text))
-  )
-}
+const { server, env, run, saveTestResource } = setupApiTest()
 
 /** Save a folder resource in local state with one copy. */
 function saveFolder(
@@ -76,15 +36,10 @@ function saveFolder(
   dataSetId: string,
   pieceId: string
 ): Resource {
-  const resource: Resource = {
+  return saveTestResource({
     ref,
-    kind: 'folder',
-    name: 'site',
-    chainId: CALIBRATION,
-    payer: ROOT,
     pieceCid,
     rootCid,
-    size: 2048,
     copies: [
       {
         providerId: '9',
@@ -93,35 +48,7 @@ function saveFolder(
         serviceURL: 'https://calib.ezpdpz.net',
       },
     ],
-    status: 'active',
-    createdAt: '2026-11-13T00:00:00.000Z',
-  }
-  const db = openDatabase(env.FILECOIN_CONFIG_DIR as string)
-  saveResource(db, resource)
-  db.close()
-  return resource
-}
-
-/** A filecoin-api piece with its data set's owner and provider. */
-function apiPiece(
-  dataSetId: string,
-  pieceId: string,
-  overrides: Partial<PieceWithDataSet> = {}
-): PieceWithDataSet {
-  return {
-    dataSetId,
-    pieceId,
-    cid: null,
-    rawSize: '2048',
-    metadata: null,
-    removed: false,
-    addedAtBlock: '3000002',
-    removedAtBlock: null,
-    updatedAtBlock: '3000002',
-    owner: ROOT,
-    providerId: '9',
-    ...overrides,
-  }
+  })
 }
 
 /** Answer `/pieces` with `data` and record each request's query. */

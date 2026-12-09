@@ -1,6 +1,6 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, STORAGE_ERRORS } from '../../errors.ts'
+import { READ_ERRORS } from '../../errors.ts'
 import { account, accountEnv, operationSummary, paging } from '../shared.ts'
 
 /** `filecoin operations ls`: saved put and delete jobs, newest update first. */
@@ -23,7 +23,7 @@ export const ls = defineCommand({
     operations: z.array(operationSummary),
     nextCursor: z.string().optional(),
   }),
-  errors: [...STORAGE_ERRORS, ErrorCodes.authRequired, ErrorCodes.loginPending],
+  errors: READ_ERRORS,
   readOnly: true,
   human: (data) =>
     data.operations.length === 0

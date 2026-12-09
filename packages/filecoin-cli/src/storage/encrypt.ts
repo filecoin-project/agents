@@ -37,9 +37,6 @@ import type { Network } from '../network.ts'
 import { writeAll } from './files.ts'
 import { listEntries } from './pack.ts'
 
-// A short write would stage an envelope that fails to decrypt.
-export { writeAll }
-
 /**
  * `put --encrypt`: walk the input with the same rules as a plain put, plan
  * the inner CAR with `planInnerCar`, and stage `encrypted.fee` with

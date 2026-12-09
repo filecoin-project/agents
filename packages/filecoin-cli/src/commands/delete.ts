@@ -1,9 +1,10 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { JOB_ERRORS } from '../errors.ts'
+import { DELETE_ERRORS } from '../errors.ts'
 import {
   account,
   accountEnv,
+  decimalId,
   formatRemovals,
   removal,
   removeResult,
@@ -48,9 +49,7 @@ export const remove = defineCommand({
       .describe(
         'Resource ref (res_…), PieceCID, root CID, or <dataSetId>/<pieceId>'
       ),
-    provider: z
-      .string()
-      .regex(/^\d+$/, 'Expected a decimal provider ID')
+    provider: decimalId('provider')
       .optional()
       .describe('Only remove the copies on this storage provider'),
     ...account,
@@ -72,7 +71,7 @@ export const remove = defineCommand({
         'Managed resources with a copy among the removals; after the delete when dryRun is false'
       ),
   }),
-  errors: JOB_ERRORS,
+  errors: DELETE_ERRORS,
   dryRun: true,
   confirm: confirmReason,
   human: (data) => {

@@ -1,6 +1,7 @@
 import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
 import type { Commit } from '@filoz/synapse-core/sp'
 import type { MetadataObject } from '@filoz/synapse-core/utils'
+import type { ResolvedLocation } from '@filoz/synapse-core/warm-storage'
 import type { Address, Hex } from 'viem'
 import type { SecondaryCopyBackend } from './secondary-copy.ts'
 
@@ -12,6 +13,19 @@ export type Placement = {
   /** Existing data set to add to; `undefined` when a new one is created. */
   dataSetId?: bigint
   clientDataSetId?: bigint
+}
+
+/** Convert a Warm Storage {@link ResolvedLocation} into a {@link Placement}. */
+export function toPlacement(location: ResolvedLocation): Placement {
+  const { provider, dataSetId, clientDataSetId } = location
+  return {
+    providerId: provider.id,
+    serviceURL: provider.pdp.serviceURL,
+    payee: provider.payee,
+    ...(dataSetId == null || clientDataSetId == null
+      ? {}
+      : { dataSetId, clientDataSetId }),
+  }
 }
 
 /**

@@ -13,21 +13,19 @@ import { CID } from 'multiformats/cid'
 import type { Hex } from 'viem'
 import type { App } from '../app.ts'
 import { type GetGrants, grantsForGet } from '../auth/grants.ts'
-import { resolveCredentials } from '../auth/session.ts'
 import { get } from '../commands/get.ts'
-import { ErrorCodes, invalidInput, notFound, safeToEcho } from '../errors.ts'
+import { ErrorCodes, invalidInput, notFound } from '../errors.ts'
 import type { Resource } from '../state/resources.ts'
-import { type DecryptRoot, downloadDag } from '../storage/dag.ts'
+import {
+  type DecryptRoot,
+  type DownloadDagResult,
+  downloadDag,
+} from '../storage/dag.ts'
 import { decryptTo, shareLinkError } from '../storage/decrypt.ts'
 import { claimOutput } from '../storage/files.ts'
 import { getPiece } from '../storage/piece-decrypt.ts'
 import { getUrl, providerIpfsUrl, providerPieceUrl } from '../storage/urls.ts'
-import {
-  appFor,
-  findResource,
-  findResourceByCid,
-  type LocalResourceMatch,
-} from './context.ts'
+import { appFor, localResource, unknownTarget } from './context.ts'
 
 /** Seconds to wait before retrying a root Curio has not indexed yet. */
 const INDEX_RETRY_SECONDS = 60
@@ -40,22 +38,6 @@ function isProviderIpfs404(url: string, redirected: boolean): boolean {
   } catch {
     return false
   }
-}
-
-/**
- * The managed resource a target names: a ref, or a PieceCID or root CID in
- * local state. A CID is looked up only with credentials, since local state
- * is per account; without them, `get` resolves it through filecoin-api.
- */
-function localResource(
-  app: App,
-  target: string
-): LocalResourceMatch | undefined {
-  if (target.startsWith('res_') && safeToEcho(target)) {
-    return { resource: findResource(app, target), byPieceCid: false }
-  }
-  if (!resolveCredentials(app)) return undefined
-  return findResourceByCid(app, target)
 }
 
 /** A retryable `not_found` for a root Curio has not indexed yet. */
@@ -124,15 +106,21 @@ function decryptRoot(
   }
 }
 
-/** What `get` reports for a download that was decrypted. */
-function decryptedFields(dag: {
-  kind: 'file' | 'folder'
-  files: number
-  encrypted?: true
-}) {
+/** Build the `get` output object for a downloaded or decrypted DAG. */
+function dagResult(
+  dag: DownloadDagResult,
+  ids: { ref?: string; pieceCid?: string; rootCid?: string }
+) {
   return {
+    kind: dag.kind,
+    ...(ids.ref ? { ref: ids.ref } : {}),
+    ...(ids.pieceCid ? { pieceCid: ids.pieceCid } : {}),
+    ...(ids.rootCid ? { rootCid: ids.rootCid } : {}),
+    output: dag.output,
+    size: dag.size,
     ...(dag.kind === 'folder' ? { files: dag.files } : {}),
     ...(dag.encrypted ? { encrypted: true as const } : {}),
+    url: dag.url,
   }
 }
 
@@ -241,14 +229,7 @@ export default defineHandler(get, async (ctx) => {
       },
       signal: ctx.signal,
     })
-    return ctx.ok({
-      kind: dag.kind,
-      rootCid,
-      output: dag.output,
-      size: dag.size,
-      ...decryptedFields(dag),
-      url: dag.url,
-    })
+    return ctx.ok(dagResult(dag, { rootCid }))
   }
 
   const match = localResource(app, target)
@@ -280,16 +261,9 @@ export default defineHandler(get, async (ctx) => {
         signal: ctx.signal,
       })
       if ('decrypted' in piece) {
-        const dag = piece.decrypted
-        return ctx.ok({
-          kind: dag.kind,
-          pieceCid,
-          rootCid: piece.rootCid,
-          output: dag.output,
-          size: dag.size,
-          ...decryptedFields(dag),
-          url: dag.url,
-        })
+        return ctx.ok(
+          dagResult(piece.decrypted, { pieceCid, rootCid: piece.rootCid })
+        )
       }
       return ctx.ok({ kind: 'file', pieceCid, ...piece })
     }
@@ -298,16 +272,7 @@ export default defineHandler(get, async (ctx) => {
       // filecoin-api and Curio name roots in CIDv1.
       rootCid = CID.parse(target).toV1().toString()
     } catch {
-      throw notFound(
-        safeToEcho(target)
-          ? `No managed resource, PieceCID, or CID ${target}.`
-          : 'No managed resource, PieceCID, or CID matches that target.',
-        {
-          by: 'agent',
-          command: 'filecoin ls',
-          description: "List the wallet's stored pieces and their refs",
-        }
-      )
+      throw unknownTarget(target)
     }
     const dag = await downloadDag({
       url,
@@ -325,14 +290,7 @@ export default defineHandler(get, async (ctx) => {
         : {}),
       signal: ctx.signal,
     })
-    return ctx.ok({
-      kind: dag.kind,
-      rootCid,
-      output: dag.output,
-      size: dag.size,
-      ...decryptedFields(dag),
-      url: dag.url,
-    })
+    return ctx.ok(dagResult(dag, { rootCid }))
   }
 
   const wantsPiece = Boolean(match?.byPieceCid)
@@ -361,16 +319,13 @@ export default defineHandler(get, async (ctx) => {
       ...(decrypt ? { decrypt } : {}),
       signal: ctx.signal,
     })
-    return ctx.ok({
-      kind: dag.kind,
-      ref: resource.ref,
-      pieceCid: resource.pieceCid,
-      rootCid: resource.rootCid,
-      output: dag.output,
-      size: dag.size,
-      ...decryptedFields(dag),
-      url: dag.url,
-    })
+    return ctx.ok(
+      dagResult(dag, {
+        ref: resource.ref,
+        pieceCid: resource.pieceCid,
+        rootCid: resource.rootCid,
+      })
+    )
   }
 
   if (decrypt) {
@@ -388,17 +343,13 @@ export default defineHandler(get, async (ctx) => {
     if (!('decrypted' in piece)) {
       throw new Error('A required decryption kept the piece.')
     }
-    const dag = piece.decrypted
-    return ctx.ok({
-      kind: dag.kind,
-      ref: resource.ref,
-      pieceCid: resource.pieceCid,
-      rootCid: resource.rootCid,
-      output: dag.output,
-      size: dag.size,
-      ...decryptedFields(dag),
-      url: dag.url,
-    })
+    return ctx.ok(
+      dagResult(piece.decrypted, {
+        ref: resource.ref,
+        pieceCid: resource.pieceCid,
+        rootCid: resource.rootCid,
+      })
+    )
   }
 
   const output = resolve(

@@ -1,15 +1,16 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { ErrorCodes, JOB_ERRORS } from '../errors.ts'
+import { ErrorCodes, PUT_ERRORS } from '../errors.ts'
 import {
   account,
   accountEnv,
-  copyFailure,
+  decimalId,
   encryptionAccount,
   encryptionAccountEnv,
+  estimateProvider,
   formatBytes,
-  resource,
-  urls,
+  groupInput,
+  putResult,
 } from './shared.ts'
 
 /** What `put --dry-run` reports instead of storing anything. */
@@ -45,19 +46,8 @@ const estimate = z.object({
       'Whether the session key can sign this put; grant_required: --encrypt has no Grant for the group'
     ),
   missingScopes: z.array(z.string()).optional(),
-  provider: z
-    .object({
-      id: z.string(),
-      serviceURL: z.string(),
-      dataSetId: z.string().optional().describe('Existing data set to add to'),
-    })
-    .optional(),
-  secondaryProvider: z
-    .object({
-      id: z.string(),
-      serviceURL: z.string(),
-      dataSetId: z.string().optional().describe('Existing data set to add to'),
-    })
+  provider: estimateProvider.optional(),
+  secondaryProvider: estimateProvider
     .optional()
     .describe('Provider of the second copy; absent when none answers'),
   cost: z
@@ -105,9 +95,7 @@ export const put = defineCommand({
       .describe(
         'Display name, public piece metadata (default: basename; with --encrypt, encrypted.fee). An encrypted upload keeps its real name inside the ciphertext'
       ),
-    provider: z
-      .string()
-      .regex(/^\d+$/, 'Expected a decimal provider ID')
+    provider: decimalId('provider')
       .optional()
       .describe('Storage provider ID of the first copy (default: automatic)'),
     raw: z
@@ -128,13 +116,9 @@ export const put = defineCommand({
       .describe(
         'Encrypt the file or folder before upload with a group key Grant from filecoin login --encrypt or filecoin grants request. Names, content, and the IPFS root stay private; size, owner, and group are public. At most 63.5 GiB, outer CAR included'
       ),
-    group: z
-      .string()
-      .min(1)
-      .optional()
-      .describe(
-        'Group to encrypt under, such as team/notes; implies --encrypt. Needs a Grant that covers it'
-      ),
+    group: groupInput.describe(
+      'Group to encrypt under, such as team/notes; implies --encrypt. Needs a Grant that covers it'
+    ),
     ...account,
     ...encryptionAccount,
   }),
@@ -143,24 +127,17 @@ export const put = defineCommand({
   secrets: ['sessionKey'],
   output: z.object({
     dryRun: z.boolean(),
-    operationId: z.string().optional().describe('Set when dryRun is false'),
-    state: z.literal('ready').optional(),
-    resource: resource.optional(),
-    urls: urls.optional(),
-    requestedCopies: z
-      .number()
-      .int()
+    operationId: putResult.operationId
       .optional()
-      .describe('Copies asked for; fewer resource.copies means some failed'),
-    copyFailures: z
-      .array(copyFailure)
-      .optional()
-      .describe(
-        'Providers that failed to store a copy, including replaced ones'
-      ),
+      .describe('Set when dryRun is false'),
+    state: putResult.state.optional(),
+    resource: putResult.resource.optional(),
+    urls: putResult.urls.optional(),
+    requestedCopies: putResult.requestedCopies,
+    copyFailures: putResult.copyFailures,
     estimate: estimate.optional().describe('Set when dryRun is true'),
   }),
-  errors: [...JOB_ERRORS, ErrorCodes.grantRequired, ErrorCodes.grantRefused],
+  errors: [...PUT_ERRORS, ErrorCodes.grantRequired, ErrorCodes.grantRefused],
   dryRun: true,
   human: (data) => {
     if (data.estimate) {

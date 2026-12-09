@@ -4,10 +4,8 @@
  */
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
 import * as Piece from '@filoz/synapse-core/piece'
 import type { Commit } from '@filoz/synapse-core/sp'
-import { CliError } from 'clipact'
 import type { Hex } from 'viem'
 import { openDatabase } from '../src/state/db.ts'
 import type { JobContext } from '../src/storage/jobs.ts'
@@ -23,16 +21,10 @@ export type FakeOptions = {
   stored?: boolean
   /** The payer cannot afford the upload. */
   unfunded?: boolean
-  /** The payer has funds but has not approved Warm Storage. */
-  unapproved?: boolean
   /** The first commit wait fails, as if the connection dropped. */
   failWaitOnce?: boolean
-  /** The first submission lands on chain but its response is lost. */
-  loseResponseOnce?: boolean
   /** The first submission fails before reaching the provider. */
   failSubmitOnce?: boolean
-  /** The first commit transaction is reported as failed. */
-  rejectOnce?: boolean
   /** The first removal transaction reverts. */
   revertOnce?: boolean
   /** The first streamed upload fails after reading its body. */
@@ -41,18 +33,8 @@ export type FakeOptions = {
   secondaryProviders?: bigint[]
   /** This many pulls fail before one succeeds. */
   failPulls?: number
-  /** The commit wait with this 1-based index fails, as if it dropped. */
-  failWaitAt?: number
   /** On-chain state of pieces by `dataSetId/pieceId`; default `live`. */
   pieces?: Record<string, 'live' | 'scheduled' | 'removed'>
-  /** Payer of every data set on chain; default the context's payer. */
-  dataSetPayer?: Hex
-  /** First-copy providers chosen by each selection, in order; default 7. */
-  primaryIds?: bigint[]
-  /** The first quote reports the payer short of funds. */
-  unfundedOnce?: boolean
-  /** The payer's data sets, as `listDataSets` returns them. */
-  dataSets?: DataSetInfo[]
   /** Keep the bytes of each streamed upload in `calls.bodies`. */
   keepBodies?: boolean
 }
@@ -92,15 +74,13 @@ export function fakeBackend(options: FakeOptions = {}) {
   const landed = new Map<string, CommittedPiece>()
   const once = { ...options }
   const backend: StorageBackend = {
-    listDataSets: () => Promise.resolve(options.dataSets ?? []),
+    listDataSets: () => Promise.resolve([]),
     selectPlacement(opts) {
       calls.select.push(opts.metadata)
-      const id = options.primaryIds?.[calls.select.length - 1] ?? 7n
       return Promise.resolve({
-        providerId: id,
-        serviceURL:
-          id === 7n ? 'https://sp.example' : `https://sp${id}.example`,
-        payee: `0x${id.toString(16).padStart(40, '0')}` as Hex,
+        providerId: 7n,
+        serviceURL: 'https://sp.example',
+        payee: `0x${'7'.padStart(40, '0')}` as Hex,
         ...(options.existingDataSet
           ? { dataSetId: 42n, clientDataSetId: 9n }
           : {}),
@@ -131,12 +111,10 @@ export function fakeBackend(options: FakeOptions = {}) {
     },
     quote: ({ placements }) => {
       calls.quotes.push(placements.map((placement) => placement.providerId))
-      const short = once.unfundedOnce ?? false
-      once.unfundedOnce = false
       return Promise.resolve({
-        ready: !(options.unfunded || options.unapproved || short),
+        ready: !options.unfunded,
         depositNeeded: options.unfunded ? 10n ** 18n : 0n,
-        needsApproval: options.unapproved ?? false,
+        needsApproval: false,
         ratePerMonth: 123n,
         lockup: 456n,
         fundingUrl:
@@ -206,10 +184,6 @@ export function fakeBackend(options: FakeOptions = {}) {
         dataSetId: commit.kind === 'addPieces' ? 42n : 100n,
         pieceId: 5n,
       })
-      if (once.loseResponseOnce) {
-        once.loseResponseOnce = false
-        return Promise.reject(new Error('socket hang up'))
-      }
       return Promise.resolve({ transactionHash: TX })
     },
     findCommit({ commit }) {
@@ -219,19 +193,9 @@ export function fakeBackend(options: FakeOptions = {}) {
     waitForCommit({ commit }) {
       calls.wait++
       const { nonce } = commit
-      if (calls.wait === options.failWaitAt) {
-        return Promise.reject(new Error('connection reset'))
-      }
       if (once.failWaitOnce) {
         once.failWaitOnce = false
         return Promise.reject(new Error('connection reset'))
-      }
-      if (once.rejectOnce) {
-        once.rejectOnce = false
-        landed.delete(nonce)
-        return Promise.reject(
-          new CliError({ code: 'commit_rejected', message: 'failed' })
-        )
       }
       const piece = landed.get(nonce)
       if (!piece)
@@ -242,7 +206,7 @@ export function fakeBackend(options: FakeOptions = {}) {
       const key = `${dataSetId}/${pieceId}`
       calls.states.push(key)
       return Promise.resolve({
-        payer: options.dataSetPayer ?? PAYER,
+        payer: PAYER,
         state: pieces.get(key) ?? 'live',
       })
     },
@@ -260,7 +224,7 @@ export function fakeBackend(options: FakeOptions = {}) {
       return Promise.resolve({ scheduled: true })
     },
   }
-  return { backend, calls }
+  return { backend, calls, landed }
 }
 
 /** Build a job context over a fresh database. */

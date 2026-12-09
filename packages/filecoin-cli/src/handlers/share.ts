@@ -6,18 +6,13 @@ import { CID } from 'multiformats/cid'
 import type { App } from '../app.ts'
 import { type GetGrants, grantsForGet } from '../auth/grants.ts'
 import { share } from '../commands/share.ts'
-import { ErrorCodes, notFound, safeToEcho } from '../errors.ts'
+import { ErrorCodes, notFound } from '../errors.ts'
 import type { Resource } from '../state/resources.ts'
 import { noopStaged, OutOfOrder, readRootFilePrefix } from '../storage/dag.ts'
 import { decryptFailure, verifyEnvelopePrefix } from '../storage/decrypt.ts'
 import { getPiece } from '../storage/piece-decrypt.ts'
 import { getUrl, providerIpfsUrl, providerPieceUrl } from '../storage/urls.ts'
-import {
-  appFor,
-  findResource,
-  findResourceByCid,
-  type LocalResourceMatch,
-} from './context.ts'
+import { appFor, localResource, unknownTarget } from './context.ts'
 
 /** Error for a non-file root (folder or symlink) passed to `filecoin share`. */
 function notEncryptedRoot(): CliError {
@@ -26,21 +21,6 @@ function notEncryptedRoot(): CliError {
     message: "Can't share: This upload is not encrypted.",
     details: { reason: 'not-encrypted' },
   })
-}
-
-/**
- * Look up a managed resource for `share` under the current account scope.
- * Checks exact ref/CID first, then normalizes CIDv0 spellings to CIDv1 so an
- * equivalent CIDv0 still hits the managed `/public` fallback.
- */
-function localResource(
-  app: App,
-  target: string
-): LocalResourceMatch | undefined {
-  if (target.startsWith('res_') && safeToEcho(target)) {
-    return { resource: findResource(app, target), byPieceCid: false }
-  }
-  return findResourceByCid(app, target)
 }
 
 /**
@@ -159,7 +139,7 @@ export default defineHandler(share, async (ctx) => {
   const app = await appFor(ctx)
   const grants = await grantsForGet(app, 'share')
   const { target } = input
-  const match = localResource(app, target)
+  const match = localResource(app, target, { requireCredentials: true })
   const resource = match?.resource
 
   let rootCid: string
@@ -229,16 +209,7 @@ export default defineHandler(share, async (ctx) => {
       try {
         rootCid = CID.parse(target).toV1().toString()
       } catch {
-        throw notFound(
-          safeToEcho(target)
-            ? `No managed resource, PieceCID, or CID ${target}.`
-            : 'No managed resource, PieceCID, or CID matches that target.',
-          {
-            by: 'agent',
-            command: 'filecoin ls',
-            description: "List the wallet's stored pieces and their refs",
-          }
-        )
+        throw unknownTarget(target)
       }
       const { value } = await readRootFilePrefix({
         url: getUrl(app.apiUrl, app.network, rootCid),

@@ -17,7 +17,7 @@ import {
   startPut,
 } from '../storage/jobs.ts'
 import { createSynapseBackend } from '../storage/synapse.ts'
-import type { StorageBackend } from '../storage/types.ts'
+import type { Placement, StorageBackend } from '../storage/types.ts'
 import { formatUsdfc } from '../usdfc.ts'
 import { appFor, jobContext } from './context.ts'
 
@@ -69,6 +69,17 @@ type Authorization =
   | 'login_pending'
   | 'scopes_missing'
   | 'grant_required'
+
+/** Format a selected placement for `put --dry-run` output. */
+function formatEstimateProvider(placement: Placement) {
+  return {
+    id: placement.providerId.toString(),
+    serviceURL: placement.serviceURL,
+    ...(placement.dataSetId == null
+      ? {}
+      : { dataSetId: placement.dataSetId.toString() }),
+  }
+}
 
 /**
  * The Grant an encrypted put writes with, or undefined when the session
@@ -167,28 +178,10 @@ export default defineHandler(put, async (ctx) => {
         network: app.network,
         authorization,
         ...(missing?.length ? { missingScopes: missing } : {}),
-        ...(placement
-          ? {
-              provider: {
-                id: placement.providerId.toString(),
-                serviceURL: placement.serviceURL,
-                ...(placement.dataSetId == null
-                  ? {}
-                  : { dataSetId: placement.dataSetId.toString() }),
-              },
-            }
-          : {}),
+        ...(placement ? { provider: formatEstimateProvider(placement) } : {}),
         // secondary-copy: remove to go back to one copy.
         ...(secondaryPlacement
-          ? {
-              secondaryProvider: {
-                id: secondaryPlacement.providerId.toString(),
-                serviceURL: secondaryPlacement.serviceURL,
-                ...(secondaryPlacement.dataSetId == null
-                  ? {}
-                  : { dataSetId: secondaryPlacement.dataSetId.toString() }),
-              },
-            }
+          ? { secondaryProvider: formatEstimateProvider(secondaryPlacement) }
           : {}),
         ...(quote
           ? {

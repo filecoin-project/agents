@@ -14,7 +14,7 @@ import {
 } from '../src/state/operations.ts'
 import {
   findResourcesByCid,
-  listResources,
+  getResource,
   type Resource,
   saveResource,
 } from '../src/state/resources.ts'
@@ -57,31 +57,34 @@ test('migrations are idempotent', async () => {
   db.close()
 })
 
-test('resources round-trip and list newest first', async () => {
+test('resources round-trip and look up by ref or CID within scope', async () => {
   const db = openDatabase(await tempDir())
-  saveResource(db, resource('res_a', '2026-01-01T00:00:00Z'))
-  saveResource(db, resource('res_b', '2026-01-02T00:00:00Z'))
-  const listed = listResources(db, { ...scope, limit: 10 }).items
+  const a = resource('res_a', '2026-01-01T00:00:00Z')
+  const b = {
+    ...resource('res_b', '2026-01-02T00:00:00Z'),
+    rootCid: a.rootCid,
+  }
+  saveResource(db, a)
+  saveResource(db, b)
+  assert.deepEqual(getResource(db, 'res_a', scope), a)
+  assert.equal(
+    getResource(db, 'res_a', { ...scope, payer: '0xdef' }),
+    undefined
+  )
   assert.deepEqual(
-    listed.map((r) => r.ref),
+    findResourcesByCid(db, scope, a.rootCid as string).map((r) => r.ref),
     ['res_b', 'res_a']
   )
-  assert.deepEqual(listed[1], resource('res_a', '2026-01-01T00:00:00Z'))
-  assert.equal(findResourcesByCid(db, scope, 'root-res_a')[0]?.ref, 'res_a')
+  assert.equal(findResourcesByCid(db, scope, a.pieceCid)[0]?.ref, 'res_a')
   assert.equal(
-    listResources(db, { ...scope, payer: '0xdef', limit: 10 }).items.length,
+    findResourcesByCid(db, { ...scope, payer: '0xdef' }, a.pieceCid).length,
     0
   )
 
-  saveResource(db, {
-    ...resource('res_a', '2026-01-01T00:00:00Z'),
-    status: 'removal_pending',
-  })
-  assert.equal(listResources(db, { ...scope, limit: 10 }).items.length, 1)
-  assert.equal(
-    listResources(db, { ...scope, limit: 10, all: true }).items.length,
-    2
-  )
+  const pending = { ...a, status: 'removal_pending' as const }
+  saveResource(db, pending)
+  assert.equal(getResource(db, 'res_a', scope)?.status, 'removal_pending')
+  db.close()
 })
 
 test('operations merge checkpoints and filter incomplete jobs', async () => {
@@ -171,96 +174,116 @@ test('acquireOperation takes over a job left running under a reused PID', async 
   releaseOperation(op.id)
 })
 
-test('lists page with nextCursor', async () => {
+/** Seed a legacy `state.db` at an older `user_version` to test migrations. */
+async function seedLegacyDb(options: {
+  version: number
+  kindCheck?: string
+  actionCheck: string
+  resourceRefNotNull?: boolean
+  seedSql: string
+}): Promise<string> {
+  const dir = await tempDir()
+  const raw = new DatabaseSync(join(dir, 'state.db'))
+  const kindCol = options.kindCheck
+    ? `kind TEXT NOT NULL CHECK (kind IN (${options.kindCheck}))`
+    : 'kind TEXT'
+  const refCol = options.resourceRefNotNull
+    ? 'resource_ref TEXT NOT NULL'
+    : 'resource_ref TEXT'
+  raw.exec(`
+    CREATE TABLE resources (ref TEXT PRIMARY KEY, ${kindCol}, name TEXT,
+      chain_id TEXT, payer TEXT, piece_cid TEXT, root_cid TEXT, size INTEGER,
+      copies TEXT NOT NULL DEFAULT '[]', url TEXT,
+      status TEXT NOT NULL DEFAULT 'active', created_at TEXT);
+    CREATE TABLE operations (id TEXT PRIMARY KEY,
+      action TEXT NOT NULL CHECK (action IN (${options.actionCheck})),
+      ${refCol}, chain_id TEXT, payer TEXT, execution_status TEXT,
+      phase TEXT, input TEXT NOT NULL DEFAULT '{}',
+      checkpoint TEXT NOT NULL DEFAULT '{}', pid INTEGER, error TEXT,
+      created_at TEXT, updated_at TEXT);
+    ${options.seedSql}
+    PRAGMA user_version = ${options.version};
+  `)
+  raw.close()
+  return dir
+}
+
+test('listOperations pages with nextCursor', async () => {
   const db = openDatabase(await tempDir())
   for (const day of [1, 2, 3, 4, 5]) {
-    saveResource(db, resource(`res_${day}`, `2026-01-0${day}T00:00:00Z`))
+    createOperation(db, {
+      id: `op_${day}`,
+      action: 'put',
+      resourceRef: `res_${day}`,
+      ...scope,
+      input: {},
+    })
+    db.prepare('UPDATE operations SET updated_at = ? WHERE id = ?').run(
+      `2026-01-0${day}T00:00:00Z`,
+      `op_${day}`
+    )
   }
-  const first = listResources(db, { ...scope, limit: 2 })
+  const first = listOperations(db, { ...scope, limit: 2 })
   assert.deepEqual(
-    first.items.map((r) => r.ref),
-    ['res_5', 'res_4']
+    first.items.map((op) => op.id),
+    ['op_5', 'op_4']
   )
   assert.ok(first.nextCursor)
-  const second = listResources(db, {
+  const second = listOperations(db, {
     ...scope,
     limit: 2,
     cursor: first.nextCursor,
   })
   assert.deepEqual(
-    second.items.map((r) => r.ref),
-    ['res_3', 'res_2']
+    second.items.map((op) => op.id),
+    ['op_3', 'op_2']
   )
-  const last = listResources(db, {
+  const last = listOperations(db, {
     ...scope,
     limit: 2,
     cursor: second.nextCursor,
   })
   assert.deepEqual(
-    last.items.map((r) => r.ref),
-    ['res_1']
+    last.items.map((op) => op.id),
+    ['op_1']
   )
   assert.equal(last.nextCursor, undefined)
-  assert.throws(() => listResources(db, { ...scope, limit: 2, cursor: 'x' }), {
+  assert.throws(() => listOperations(db, { ...scope, limit: 2, cursor: 'x' }), {
     code: 'invalid_input',
   })
+  db.close()
 })
 
 test('migration renames saved rm operations to delete', async () => {
-  const dir = await tempDir()
-  const raw = new DatabaseSync(join(dir, 'state.db'))
-  raw.exec(`
-    CREATE TABLE resources (ref TEXT PRIMARY KEY, kind TEXT, name TEXT,
-      chain_id TEXT, payer TEXT, piece_cid TEXT, root_cid TEXT, size INTEGER,
-      copies TEXT, url TEXT, status TEXT, created_at TEXT);
-    CREATE TABLE operations (id TEXT PRIMARY KEY,
-      action TEXT NOT NULL CHECK (action IN ('put', 'rm')),
-      resource_ref TEXT, chain_id TEXT, payer TEXT, execution_status TEXT,
-      phase TEXT, input TEXT, checkpoint TEXT, pid INTEGER, error TEXT,
-      created_at TEXT, updated_at TEXT);
-    INSERT INTO operations VALUES ('op_old', 'rm', 'res_a', '314159', '0xabc',
-      'completed', 'done', '{}', '{}', NULL, NULL, 't', 't');
-    PRAGMA user_version = 1;
-  `)
-  raw.close()
+  const dir = await seedLegacyDb({
+    version: 1,
+    actionCheck: "'put', 'rm'",
+    seedSql: `INSERT INTO operations VALUES ('op_old', 'rm', 'res_a', '314159', '0xabc',
+      'completed', 'done', '{}', '{}', NULL, NULL, 't', 't');`,
+  })
   const db = openDatabase(dir)
   assert.equal(getOperation(db, 'op_old')?.action, 'delete')
+  db.close()
 })
 
 test('migration renames the artifact kind to folder', async () => {
-  const dir = await tempDir()
-  const raw = new DatabaseSync(join(dir, 'state.db'))
-  raw.exec(`
-    CREATE TABLE resources (ref TEXT PRIMARY KEY,
-      kind TEXT NOT NULL CHECK (kind IN ('file', 'artifact')),
-      name TEXT NOT NULL, chain_id TEXT NOT NULL, payer TEXT NOT NULL,
-      piece_cid TEXT NOT NULL, root_cid TEXT, size INTEGER NOT NULL,
-      copies TEXT NOT NULL DEFAULT '[]', url TEXT,
-      status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL);
-    CREATE TABLE operations (id TEXT PRIMARY KEY,
-      action TEXT NOT NULL CHECK (action IN ('put', 'delete')),
-      resource_ref TEXT, chain_id TEXT, payer TEXT, execution_status TEXT,
-      phase TEXT, input TEXT, checkpoint TEXT, pid INTEGER, error TEXT,
-      created_at TEXT, updated_at TEXT);
-    INSERT INTO resources VALUES ('res_a', 'artifact', 'site', '314159',
-      '0xabc', 'piece-a', 'root-a', 1024, '[]', NULL, 'active', 't');
-    INSERT INTO resources VALUES ('res_b', 'file', 'a.txt', '314159',
-      '0xabc', 'piece-b', NULL, 512, '[]', NULL, 'active', 't');
-    INSERT INTO operations VALUES ('op_old', 'put', 'res_a', '314159', '0xabc',
-      'running', 'storing', '{"kind":"artifact","name":"site"}', '{}', NULL,
-      NULL, 't', 't');
-    PRAGMA user_version = 2;
-  `)
-  raw.close()
+  const dir = await seedLegacyDb({
+    version: 2,
+    kindCheck: "'file', 'artifact'",
+    actionCheck: "'put', 'delete'",
+    seedSql: `
+      INSERT INTO resources VALUES ('res_a', 'artifact', 'site', '314159',
+        '0xabc', 'piece-a', 'root-a', 1024, '[]', NULL, 'active', 't');
+      INSERT INTO resources VALUES ('res_b', 'file', 'a.txt', '314159',
+        '0xabc', 'piece-b', NULL, 512, '[]', NULL, 'active', 't');
+      INSERT INTO operations VALUES ('op_old', 'put', 'res_a', '314159', '0xabc',
+        'running', 'storing', '{"kind":"artifact","name":"site"}', '{}', NULL,
+        NULL, 't', 't');
+    `,
+  })
   const db = openDatabase(dir)
-  const kinds = listResources(db, { ...scope, limit: 10 }).items.map((r) => [
-    r.ref,
-    r.kind,
-  ])
-  assert.deepEqual(kinds.sort(), [
-    ['res_a', 'folder'],
-    ['res_b', 'file'],
-  ])
+  assert.equal(getResource(db, 'res_a', scope)?.kind, 'folder')
+  assert.equal(getResource(db, 'res_b', scope)?.kind, 'file')
   assert.deepEqual(getOperation(db, 'op_old')?.input, {
     kind: 'folder',
     name: 'site',
@@ -269,24 +292,13 @@ test('migration renames the artifact kind to folder', async () => {
 })
 
 test('migration keeps saved operations and allows one without a resource', async () => {
-  const dir = await tempDir()
-  const raw = new DatabaseSync(join(dir, 'state.db'))
-  raw.exec(`
-    CREATE TABLE resources (ref TEXT PRIMARY KEY, kind TEXT, name TEXT,
-      chain_id TEXT, payer TEXT, piece_cid TEXT, root_cid TEXT, size INTEGER,
-      copies TEXT, url TEXT, status TEXT, created_at TEXT);
-    CREATE TABLE operations (id TEXT PRIMARY KEY,
-      action TEXT NOT NULL CHECK (action IN ('put', 'delete')),
-      resource_ref TEXT NOT NULL, chain_id TEXT NOT NULL, payer TEXT NOT NULL,
-      execution_status TEXT NOT NULL, phase TEXT NOT NULL,
-      input TEXT NOT NULL DEFAULT '{}', checkpoint TEXT NOT NULL DEFAULT '{}',
-      pid INTEGER, error TEXT, created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL);
-    INSERT INTO operations VALUES ('op_old', 'delete', 'res_a', '314159',
-      '0xabc', 'failed', 'removing', '{}', '{}', NULL, NULL, 't', 't');
-    PRAGMA user_version = 3;
-  `)
-  raw.close()
+  const dir = await seedLegacyDb({
+    version: 3,
+    actionCheck: "'put', 'delete'",
+    resourceRefNotNull: true,
+    seedSql: `INSERT INTO operations VALUES ('op_old', 'delete', 'res_a', '314159',
+      '0xabc', 'failed', 'removing', '{}', '{}', NULL, NULL, 't', 't');`,
+  })
   const db = openDatabase(dir)
   assert.equal(getOperation(db, 'op_old')?.resourceRef, 'res_a')
   const op = createOperation(db, {

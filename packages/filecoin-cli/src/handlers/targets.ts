@@ -1,14 +1,15 @@
 import {
-  ApiError,
+  type ApiClient,
   type PieceWithDataSet,
   unwrap,
 } from '@filecoin-project/api-client'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CliError } from 'clipact'
 import { CID } from 'multiformats/cid'
-import { apiClientFor } from '../api.ts'
+import { apiClientFor, optionalApi } from '../api.ts'
 import type { App } from '../app.ts'
 import { invalidInput } from '../errors.ts'
+import type { Network } from '../network.ts'
 import type { AccountScope } from '../state/resources.ts'
 
 /** The most pieces one read returns, filecoin-api's largest page. */
@@ -44,6 +45,29 @@ export function parseTarget(target: string): Target {
   }
 }
 
+/** Fetch one page of the payer's pieces matching `filter` from filecoin-api. */
+async function fetchPiecesPage(
+  api: ApiClient,
+  network: Network,
+  payer: string,
+  filter: { cid: string } | { ipfs_cid: string },
+  cursor?: string
+) {
+  return unwrap(
+    await api.GET('/v1/{network}/pieces', {
+      params: {
+        path: { network },
+        query: {
+          owner: payer,
+          limit: PIECE_LIMIT,
+          ...filter,
+          ...(cursor ? { cursor } : {}),
+        },
+      },
+    })
+  )
+}
+
 /**
  * The payer's pieces with a PieceCID or an `ipfsRootCID` metadata value, from
  * filecoin-api `/pieces`. Removed pieces are included.
@@ -53,13 +77,11 @@ export async function piecesByCid(
   scope: AccountScope,
   filter: { cid: string } | { ipfs_cid: string }
 ): Promise<PieceWithDataSet[]> {
-  const page = unwrap(
-    await apiClientFor(app).GET('/v1/{network}/pieces', {
-      params: {
-        path: { network: app.network },
-        query: { owner: scope.payer, limit: PIECE_LIMIT, ...filter },
-      },
-    })
+  const page = await fetchPiecesPage(
+    apiClientFor(app),
+    app.network,
+    scope.payer,
+    filter
   )
   return page.data
 }
@@ -77,18 +99,12 @@ export async function allPiecesByCid(
   const pieces: PieceWithDataSet[] = []
   let cursor: string | undefined
   do {
-    const page = unwrap(
-      await api.GET('/v1/{network}/pieces', {
-        params: {
-          path: { network: app.network },
-          query: {
-            owner: scope.payer,
-            limit: PIECE_LIMIT,
-            ...filter,
-            ...(cursor ? { cursor } : {}),
-          },
-        },
-      })
+    const page = await fetchPiecesPage(
+      api,
+      app.network,
+      scope.payer,
+      filter,
+      cursor
     )
     pieces.push(...page.data)
     cursor = page.nextCursor ?? undefined
@@ -109,23 +125,21 @@ export async function pieceById(
   pieceId: string
 ): Promise<PieceWithDataSet | undefined> {
   const api = apiClientFor(app)
-  const missing = (error: unknown) => {
-    if (ApiError.isNotFound(error)) return undefined
-    throw error
-  }
   const [piece, dataSet] = await Promise.all([
-    api
-      .GET('/v1/{network}/data-sets/{dataSetId}/pieces/{pieceId}', {
-        params: { path: { network: app.network, dataSetId, pieceId } },
-      })
-      .then(unwrap)
-      .catch(missing),
-    api
-      .GET('/v1/{network}/data-sets/{dataSetId}', {
-        params: { path: { network: app.network, dataSetId } },
-      })
-      .then(unwrap)
-      .catch(missing),
+    optionalApi(
+      api
+        .GET('/v1/{network}/data-sets/{dataSetId}/pieces/{pieceId}', {
+          params: { path: { network: app.network, dataSetId, pieceId } },
+        })
+        .then(unwrap)
+    ),
+    optionalApi(
+      api
+        .GET('/v1/{network}/data-sets/{dataSetId}', {
+          params: { path: { network: app.network, dataSetId } },
+        })
+        .then(unwrap)
+    ),
   ])
   if (!piece || !dataSet) return undefined
   const owner = dataSet.data.owner

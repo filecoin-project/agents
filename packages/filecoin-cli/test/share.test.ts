@@ -34,10 +34,6 @@ import { join } from 'node:path'
 import { after, afterEach, before, describe, test } from 'node:test'
 import { readEnvelopeHeader } from '@filecoin-project/encryption/envelope'
 import {
-  issueGrant,
-  keyAgreementParams,
-} from '@filecoin-project/encryption/grant'
-import {
   accessKeyText,
   FILECOIN_VIEWER_URL,
   formatShareLink,
@@ -56,24 +52,31 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { cli } from '../src/cli.ts'
 import { formatDisplayPath, safeToEcho } from '../src/errors.ts'
 import { openDatabase } from '../src/state/db.ts'
-import { saveResource } from '../src/state/resources.ts'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
-import {
-  inspectEncrypted,
-  planEncrypted,
-  stageEncrypted,
-} from '../src/storage/encrypt.ts'
-import { publishStaged } from '../src/storage/files.ts'
 import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
+import {
+  API,
+  CALIBRATION,
+  encryptPath as encryptPathWith,
+  entries,
+  envWith as envWithConfig,
+  GOLDEN,
+  GROUP_KEY,
+  makeGrant as makeGrantFor,
+  VECTOR_GROUP_KEY as OTHER_GROUP_KEY,
+  type OuterUpload as Outer,
+  type PackedUpload,
+  packOuter as packOuterIn,
+  providerHandlers,
+  rearranged,
+  runCli as run,
+  SP,
+  saveManaged as saveManagedIn,
+} from './fixtures.ts'
 import { openConfig, POSIX_ONLY, packDirectory, packFile } from './helpers.ts'
-import { OWNER, OWNER_KEY } from './registry.ts'
+import { OWNER } from './registry.ts'
 
-const API = 'http://api.test'
-const SP = 'http://sp.test/base'
-const CALIBRATION = 314159
 const NOW = Math.floor(Date.now() / 1000)
-const GROUP_KEY: Hex = '0x02ca08cf7e0222c8432adc159232b7eb'
-const OTHER_GROUP_KEY: Hex = '0x00112233445566778899aabbccddeeff'
 const SESSION_KEY = generatePrivateKey()
 
 const server = setupServer()
@@ -82,35 +85,15 @@ let cwd: string
 let home: string
 
 /** Issue a format 2 Grant for the test session key. */
-function makeGrant(
-  options: { groupKeyId?: Hex; group?: string; expires?: number } = {}
-): Promise<string> {
-  const expires = options.expires ?? NOW + 30 * 86_400
-  return keyAgreementParams(SESSION_KEY).then((params) =>
-    issueGrant({
-      owner: privateKeyToAccount(OWNER_KEY),
-      groupKeyId: options.groupKeyId ?? GROUP_KEY,
-      chainId: CALIBRATION,
-      bearer: privateKeyToAccount(SESSION_KEY).address,
-      ...params,
-      group: options.group,
-      expires,
-      now: Math.min(NOW, expires - 3600),
-    })
-  )
-}
+const makeGrant = (options?: {
+  groupKeyId?: Hex
+  group?: string
+  expires?: number
+}) => makeGrantFor(SESSION_KEY, options)
 
 /** Env with session key and optional Grants. */
-function envWith(grant?: string, extra: Record<string, string> = {}) {
-  return {
-    FILECOIN_CONFIG_DIR: join(work, 'filecoin'),
-    FILECOIN_API_URL: API,
-    FILECOIN_SESSION_KEY: SESSION_KEY,
-    FILECOIN_ROOT_ADDRESS: OWNER,
-    ...(grant == null ? {} : { FILECOIN_GRANT: grant }),
-    ...extra,
-  }
-}
+const envWith = (grant?: string, extra: Record<string, string> = {}) =>
+  envWithConfig(join(work, 'filecoin'), SESSION_KEY, { grant, extra })
 
 /** Env with no credentials (a recipient with only a share link). */
 function anonEnv(extra: Record<string, string> = {}) {
@@ -121,172 +104,32 @@ function anonEnv(extra: Record<string, string> = {}) {
   }
 }
 
-/** Run the CLI in process and check the clipact contract. */
-async function run(
-  args: string[],
-  env: Record<string, string>
-): Promise<{ json: Record<string, unknown>; stderr: string }> {
-  const result = await invoke(cli, args, { env })
-  return { json: assertContract(result), stderr: result.stderr }
-}
-
-/** An outer CAR of `encrypted.fee`. */
-type Outer = {
-  car: string
-  bytes: Uint8Array
-  envelope: Uint8Array
-  rootCid: string
-  pieceCid: string
-}
-
 /** Pack an envelope into the outer single-file CAR `put` uploads. */
-async function packOuter(envelope: Uint8Array, name: string): Promise<Outer> {
-  const dir = join(work, 'outer', name)
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, 'encrypted.fee'), envelope)
-  const car = join(dir, 'outer.car')
-  const { rootCid } = await packFile(join(dir, 'encrypted.fee'), car)
-  const bytes = new Uint8Array(await readFile(car))
-  const hasher = Piece.hasher()
-  hasher.write(bytes)
-  return {
-    car,
-    bytes,
-    envelope,
-    rootCid: rootCid.toString(),
-    pieceCid: hasher.finalize().toString(),
-  }
-}
+const packOuter = (envelope: Uint8Array, name: string) =>
+  packOuterIn(work, envelope, name)
 
 /** Encrypt `path` as `put --encrypt` does. */
-async function encryptPath(
-  path: string,
-  grant: string,
-  group?: string
-): Promise<Uint8Array> {
-  const source = await inspectEncrypted(path)
-  const plan = await planEncrypted(source, group, 'calibration')
-  const staged = await stageEncrypted({
-    source,
-    plan,
-    dir: await mkdtemp(join(work, 'stage-')),
-    credentials: {
-      sessionKey: SESSION_KEY,
-      walletAddress: OWNER,
-      chainId: CALIBRATION,
-      groupKeyId: GROUP_KEY,
-      grants: [grant],
-    },
-    dataSets: [],
-    group,
-    network: 'calibration',
-  })
-  return new Uint8Array(await readFile(staged.path))
-}
+const encryptPath = (path: string, grant: string, group?: string) =>
+  encryptPathWith(work, path, SESSION_KEY, grant, { group })
 
 /** Save a managed resource pointing at the mocked provider. */
-function saveManaged(
+const saveManaged = (
   ref: string,
   kind: 'file' | 'folder',
-  upload: Pick<Outer, 'rootCid' | 'pieceCid' | 'bytes'>,
+  upload: Pick<PackedUpload, 'rootCid' | 'pieceCid' | 'bytes'>,
   encrypted = true
-) {
-  const db = openDatabase(join(work, 'filecoin'))
-  saveResource(db, {
-    ref,
-    kind,
-    name: encrypted ? 'encrypted.fee' : 'plain.txt',
-    ...(encrypted ? { encrypted: true } : {}),
-    chainId: String(CALIBRATION),
-    payer: OWNER,
-    pieceCid: upload.pieceCid,
-    rootCid: upload.rootCid,
-    size: upload.bytes.length,
-    copies: [{ providerId: '9', dataSetId: '2', pieceId: '0', serviceURL: SP }],
-    status: 'active',
-    createdAt: '2026-12-06T00:00:00.000Z',
-  })
-  db.close()
-}
+) => saveManagedIn(join(work, 'filecoin'), ref, kind, upload, { encrypted })
 
 /** Serve uploads on `/ipfs/:cid`, `/public/:cid`, and `/get/:cid` redirects. */
-function provider(
-  uploads: Pick<Outer, 'car' | 'bytes' | 'rootCid' | 'pieceCid'>[],
+const provider = (
+  uploads: Pick<PackedUpload, 'car' | 'bytes' | 'rootCid' | 'pieceCid'>[],
   seen: string[] = [],
   options: { ipfs404?: boolean } = {}
-) {
-  return [
-    http.get(`${SP}/ipfs/:cid`, async ({ params }) => {
-      seen.push(`ipfs ${params.cid}`)
-      if (options.ipfs404) return new HttpResponse(null, { status: 404 })
-      const upload = uploads.find((u) => u.rootCid === params.cid)
-      if (!upload) return new HttpResponse(null, { status: 404 })
-      const chunks: Uint8Array[] = []
-      for await (const chunk of carStream(
-        CID.parse(upload.rootCid),
-        dfsBlocks(upload.car)
-      )) {
-        chunks.push(chunk)
-      }
-      return new HttpResponse(new Blob(chunks as BlobPart[]), {
-        headers: { 'content-type': DFS_CAR_ACCEPT },
-      })
-    }),
-    http.get(`${SP}/public/:cid`, ({ params }) => {
-      seen.push(`public ${params.cid}`)
-      const upload = uploads.find((u) => u.pieceCid === params.cid)
-      if (!upload) return new HttpResponse(null, { status: 404 })
-      return new HttpResponse(new Blob([upload.bytes as BlobPart]), {
-        headers: { 'content-type': 'application/octet-stream' },
-      })
-    }),
-    http.get(`${API}/get/:cid`, ({ params }) => {
-      const cid = String(params.cid)
-      seen.push(`api ${cid}`)
-      const byPiece = uploads.find((u) => u.pieceCid === cid)
-      if (byPiece) return HttpResponse.redirect(`${SP}/public/${cid}`, 302)
-      const byRoot = uploads.find((u) => u.rootCid === cid)
-      if (byRoot) return HttpResponse.redirect(`${SP}/ipfs/${cid}`, 302)
-      return new HttpResponse(null, { status: 404 })
-    }),
-  ]
-}
+) => providerHandlers(uploads, { seen, includePublic: true, ...options })
 
-/** Rewrite an outer CAR with blocks in another order (such as root last). */
-async function reversedPiece(upload: Outer) {
-  const blocks: Block[] = []
-  for await (const block of dfsBlocks(upload.car)) blocks.push(block)
-  blocks.reverse()
-  const { writer, out } = CarWriter.create([CID.parse(upload.rootCid)])
-  const chunks: Uint8Array[] = []
-  const reading = (async () => {
-    for await (const chunk of out) chunks.push(chunk)
-  })()
-  for (const block of blocks) await writer.put(block)
-  await writer.close()
-  await reading
-  const total = chunks.reduce((sum, c) => sum + c.length, 0)
-  const bytes = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.length
-  }
-  const hasher = Piece.hasher()
-  hasher.write(bytes)
-  return {
-    car: upload.car,
-    bytes,
-    rootCid: upload.rootCid,
-    pieceCid: hasher.finalize().toString(),
-  }
-}
+/** Rewrite an outer CAR with blocks in reverse order (root last). */
+const reversedPiece = (upload: Outer) => rearranged(upload)
 
-/** filecoin-pin's golden envelopes, kept by the encryption package. */
-const GOLDEN = new URL(
-  '../../encryption/test/fixtures/filecoin-pin/',
-  import.meta.url
-)
 /** Deterministic bearer key `T` for the pinned Delivery share links below. */
 const DELIVERY_T: Hex =
   '0x1111111111111111111111111111111111111111111111111111111111111111'
@@ -300,11 +143,6 @@ const EXPIRED_DELIVERY = Buffer.from(
   'gwKBqwACAXgocGllY2U6MHgwMDAxMDIwMzA0MDUwNjA3MDgwOTBhMGIwYzBkMGUwZgJU85_W5RqtiPb0zmq4gnJ5z_-5ImYDUAARIjNEVWZ3iJmqu8zd7v8EVBnn43bnwhO35-fkbMcKXdCG2v8qBQAGGgAEyy8HUIJmvt9fn8UAsAKoeAURvRQIWEFbq_j6dyOGQnV5f31np-sraW54scSPk-BOmhuiccFamQeu6gY0xY-kldEgnsf8uxqiT48rPC9Y2XNkpsHTlatSHApQV3CJIg9j3GYrT8SmCr4bSAsaZVPxAFjbpwACAXgocGllY2U6MHgwMDAxMDIwMzA0MDUwNjA3MDgwOTBhMGIwYzBkMGUwZgJU85_W5RqtiPb0zmq4gnJ5z_-5ImYDUAARIjNEVWZ3iJmqu8zd7v8EWEEEuER2Kpt6C1ygA5Rv-g9A4I-Gga8VUNXB9QzGu5FUC5JAhIpE8-1yC6IY4F7xvRUD9Iib2di9N38mFG-v202chwVMzLgoYlbJ-fdrxlE5Blgw8wU_54cH-unhmlCq7V77SIF3YBbl0bow88Kz1czdCSK-k9l3zHT0fTuzz0iZZswT',
   'base64url'
 )
-
-/** List entries in `dir`. */
-async function entries(dir: string): Promise<string[]> {
-  return (await readdir(dir)).sort()
-}
 
 let grant: string
 let notes: Outer
@@ -1345,56 +1183,6 @@ describe('filecoin get <share-link>', () => {
       assert.equal(err.code, 'decrypt_failed', JSON.stringify(json))
       assert.equal(err.details.reason, 'not-encrypted')
     }
-  })
-
-  test('publishStaged atomically prevents concurrent overwrites and refuses an empty folder', async () => {
-    const dest = join(cwd, 'raced.txt')
-    const srcA = join(cwd, 'staged-a.tmp')
-    const srcB = join(cwd, 'staged-b.tmp')
-    await writeFile(srcA, 'winner-A')
-    await writeFile(srcB, 'winner-B')
-
-    const results = await Promise.allSettled([
-      publishStaged(srcA, dest, { kind: 'file' }),
-      publishStaged(srcB, dest, { kind: 'file' }),
-    ])
-    const fulfilled = results.filter((r) => r.status === 'fulfilled')
-    const rejected = results.filter((r) => r.status === 'rejected')
-    assert.equal(fulfilled.length, 1)
-    assert.equal(rejected.length, 1)
-    const err = (rejected[0] as PromiseRejectedResult).reason as {
-      code?: string
-    }
-    assert.equal(err.code, 'output_exists')
-    const content = await readFile(dest, 'utf8')
-    assert.ok(content === 'winner-A' || content === 'winner-B')
-
-    // ENOTSUP from link (e.g. FAT/exFAT volumes) falls back to claimOutput + rename.
-    const fatSrc = join(cwd, 'staged-fat.tmp')
-    const fatDest = join(cwd, 'fat-dest.txt')
-    await writeFile(fatSrc, 'fat-volume-data')
-    await publishStaged(fatSrc, fatDest, {
-      kind: 'file',
-      link: () =>
-        Promise.reject(
-          Object.assign(new Error('operation not supported'), {
-            code: 'ENOTSUP',
-          })
-        ),
-    })
-    assert.equal(await readFile(fatDest, 'utf8'), 'fat-volume-data')
-
-    // Publishing a folder never replaces an existing empty folder.
-    const stagedDir = join(cwd, 'staged-dir')
-    await mkdir(stagedDir)
-    await writeFile(join(stagedDir, 'inside.txt'), 'staged')
-    const emptyDest = join(cwd, 'empty-dest')
-    await mkdir(emptyDest)
-    await assert.rejects(
-      () => publishStaged(stagedDir, emptyDest, { kind: 'folder' }),
-      (error: unknown) => (error as { code?: string }).code === 'output_exists'
-    )
-    assert.deepEqual(await entries(emptyDest), [])
   })
 
   test('non-canonical PieceCID spelling routes managed get --no-decrypt and share to /public', async () => {

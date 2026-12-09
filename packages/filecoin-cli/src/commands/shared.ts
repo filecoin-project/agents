@@ -122,6 +122,21 @@ export function formatGrantStatuses(
   })
 }
 
+/** Decimal string schema for on-chain numeric IDs (provider, data set). */
+export function decimalId(label: string) {
+  return z.string().regex(/^\d+$/, `Expected a decimal ${label} ID`)
+}
+
+/** Optional group path input for commands that accept `--group`. */
+export const groupInput = z.string().trim().min(1).optional()
+
+/** Provider selected for a `put --dry-run` copy. */
+export const estimateProvider = z.object({
+  id: z.string(),
+  serviceURL: z.string(),
+  dataSetId: z.string().optional().describe('Existing data set to add to'),
+})
+
 /** Page size and cursor of list commands. */
 export const paging = {
   limit: z
@@ -172,31 +187,38 @@ export const resource = z.object({
 })
 
 /**
+ * Common fields of a filecoin-api piece, linked to its managed resource when
+ * one is present in local state.
+ */
+export const pieceBase = z.object({
+  pieceId: z.string(),
+  pieceCid: z.string().optional(),
+  rawSize: z.string().optional().describe('Bytes before padding'),
+  metadata: z.record(z.string(), z.unknown()),
+  removed: z.boolean(),
+  addedAtBlock: z.string().optional(),
+  resourceRef: z
+    .string()
+    .optional()
+    .describe('Managed resource stored as this piece, from local state'),
+})
+
+/**
  * One piece the wallet pays for, from filecoin-api. `name` and `rootCid` come
  * from the piece metadata that `put` writes; `resourceRef` from local state.
  */
-export const storedPiece = z.object({
+export const storedPiece = pieceBase.extend({
   dataSetId: z.string(),
-  pieceId: z.string(),
   providerId: z.string().optional(),
-  pieceCid: z.string().optional(),
   rootCid: z
     .string()
     .optional()
     .describe('IPFS root CID, from the ipfsRootCID piece metadata'),
   name: z.string().optional().describe('From the name piece metadata'),
-  rawSize: z.string().optional().describe('Bytes before padding'),
-  metadata: z.record(z.string(), z.unknown()),
-  removed: z.boolean(),
-  addedAtBlock: z.string().optional(),
   url: z
     .string()
     .optional()
     .describe('filecoin-api link a browser renders; absent without a CID'),
-  resourceRef: z
-    .string()
-    .optional()
-    .describe('Managed resource stored as this piece, from local state'),
 })
 
 /** filecoin-api retrieval URLs, which redirect to a provider or a gateway. */
