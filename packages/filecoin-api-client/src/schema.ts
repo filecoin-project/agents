@@ -297,8 +297,16 @@ export interface components {
              * @example 1
              */
             providerId: string;
-            /** @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd */
+            /**
+             * @description Worker address (serviceProvider) that controls the registration
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
+             */
             address: string;
+            /**
+             * @description Address that receives the provider's Warm Storage payments
+             * @example 0x480c51fe9fc90e01fa742c51300cc29e151a71cd
+             */
+            payee: string | null;
             name: string | null;
             serviceUrl: string | null;
             active: boolean | null;
@@ -357,12 +365,12 @@ export interface components {
              */
             pdpEndEpoch: string | null;
             /**
-             * @description Filecoin Pay storage rail
+             * @description Current Filecoin Pay storage rail
              * @example 1
              */
             pdpRailId: string;
             /**
-             * @description CDN cache-miss rail; null without CDN
+             * @description Current CDN cache-miss rail; null without CDN
              * @example 1
              */
             cacheMissRailId: string | null;
@@ -532,7 +540,7 @@ export interface components {
              */
             totalOneTimeNetPayeeAmount: string;
             /**
-             * @description Warm Storage data set the rail pays for; null for other operators
+             * @description Warm Storage data set the rail currently pays for; null for other operators or rails replaced by payee retargeting
              * @example 1
              */
             dataSetId: string | null;
@@ -737,6 +745,10 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from a previous response `nextCursor` */
                 cursor?: string;
+                /** @description Worker address (serviceProvider) */
+                address?: string;
+                /** @description Payment recipient address */
+                payee?: string;
                 /** @description Approved for Warm Storage */
                 approved?: "true" | "false";
                 /** @description Active in the provider registry */
