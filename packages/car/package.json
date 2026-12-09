@@ -50,11 +50,11 @@
     "@filecoin-project/unixfs": "workspace:^"
   },
   "devDependencies": {
-    "@ipld/car": "^6.2.1",
-    "@ipld/dag-cbor": "^11.0.0",
+    "@ipld/car": "catalog:",
+    "@ipld/dag-cbor": "catalog:",
     "@types/node": "catalog:",
-    "multiformats": "^14.0.8",
-    "playwright-test": "^16.0.0",
+    "multiformats": "catalog:",
+    "playwright-test": "catalog:",
     "typescript": "catalog:"
   },
   "engines": {
