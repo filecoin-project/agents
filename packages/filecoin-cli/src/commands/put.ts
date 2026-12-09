@@ -1,6 +1,7 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
 import { ErrorCodes, PUT_ERRORS } from '../errors.ts'
+import { shortenUsdfc } from '../usdfc.ts'
 import {
   account,
   accountEnv,
@@ -11,6 +12,7 @@ import {
   formatBytes,
   groupInput,
   putResult,
+  putWarning,
 } from './shared.ts'
 
 /** What `put --dry-run` reports instead of storing anything. */
@@ -56,11 +58,58 @@ const estimate = z.object({
       ready: z.boolean().describe('The payer can cover it now'),
       depositNeeded: z.string(),
       needsApproval: z.boolean(),
-      ratePerMonth: z.string().describe('Every copy together'),
-      lockup: z.string().describe('Every copy together'),
+      rateIncreasePerMonth: z
+        .string()
+        .describe(
+          'What this put adds to the burn rate, every copy together. A new data set adds the flat per-data-set fee'
+        ),
+      ratePerMonth: z
+        .string()
+        .describe(
+          'Rate of the data sets this put touches after it, every copy together; not what the put adds'
+        ),
+      lockup: z
+        .string()
+        .describe(
+          'Funds this put locks, every copy together. A new data set locks its lifecycle reserve until it is terminated'
+        ),
+      newDataSets: z.number().int().describe('Data sets this put creates'),
+      burnRatePerMonthAfter: z
+        .string()
+        .describe("The account's burn rate after this put"),
+      availableFundsAfter: z
+        .string()
+        .describe('Available funds after the lockup'),
+      runwayDaysAfter: z
+        .number()
+        .int()
+        .optional()
+        .describe('Days the available funds last after this put'),
+      copies: z
+        .array(
+          z.object({
+            providerId: z.string(),
+            dataSetId: z
+              .string()
+              .optional()
+              .describe('Absent when the copy creates a data set'),
+            rateIncreasePerMonth: z.string(),
+            dataSetRatePerMonth: z
+              .string()
+              .describe("The data set's rate after this put"),
+            lockup: z.string(),
+          })
+        )
+        .describe(
+          'Each copy priced, in the order of provider, secondaryProvider'
+        ),
       fundingUrl: z.string().optional(),
     })
     .optional(),
+  warnings: z
+    .array(putWarning)
+    .optional()
+    .describe('New data sets and a missing second copy'),
   checkedAt: z.string(),
 })
 
@@ -135,6 +184,7 @@ export const put = defineCommand({
     urls: putResult.urls.optional(),
     requestedCopies: putResult.requestedCopies,
     copyFailures: putResult.copyFailures,
+    warnings: putResult.warnings,
     estimate: estimate.optional().describe('Set when dryRun is true'),
   }),
   errors: [...PUT_ERRORS, ErrorCodes.grantRequired, ErrorCodes.grantRefused],
@@ -148,17 +198,24 @@ export const put = defineCommand({
         ...(e.rootCid ? [`rootCid: ${e.rootCid}`] : []),
         `authorization: ${e.authorization}`,
       ]
+      const dataSet = (p: { dataSetId?: string | undefined }) =>
+        p.dataSetId ? `data set ${p.dataSetId}` : 'new data set'
       if (e.provider)
-        lines.push(`provider: ${e.provider.id} (${e.provider.serviceUrl})`)
+        lines.push(
+          `provider: ${e.provider.id} (${e.provider.serviceUrl}), ${dataSet(e.provider)}`
+        )
       if (e.secondaryProvider)
         lines.push(
-          `second copy: ${e.secondaryProvider.id} (${e.secondaryProvider.serviceUrl})`
+          `second copy: ${e.secondaryProvider.id} (${e.secondaryProvider.serviceUrl}), ${dataSet(e.secondaryProvider)}`
         )
       if (e.cost) {
+        const c = e.cost
         lines.push(
-          `cost: ${e.cost.ratePerMonth} USDFC/month, lockup ${e.cost.lockup} USDFC, ${e.cost.ready ? 'funded' : `deposit ${e.cost.depositNeeded} USDFC first`}`
+          `cost: +${shortenUsdfc(c.rateIncreasePerMonth)} USDFC/month${c.newDataSets > 0 ? ` (${c.newDataSets} new data set${c.newDataSets === 1 ? '' : 's'})` : ''}, lockup ${shortenUsdfc(c.lockup)} USDFC, ${c.ready ? 'funded' : `deposit ${c.depositNeeded} USDFC first`}`,
+          `after: burn rate ${shortenUsdfc(c.burnRatePerMonthAfter)} USDFC/month, available ${shortenUsdfc(c.availableFundsAfter)} USDFC${c.runwayDaysAfter == null ? '' : `, runway ${c.runwayDaysAfter} days`}`
         )
       }
+      for (const w of e.warnings ?? []) lines.push(`warning: ${w.message}`)
       return lines.join('\n')
     }
     const stored = data.resource?.copies.length ?? 0

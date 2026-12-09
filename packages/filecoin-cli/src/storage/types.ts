@@ -84,7 +84,33 @@ export type Submission = { transactionHash: Hex }
 /** A confirmed piece in a data set. */
 export type CommittedPiece = { dataSetId: bigint; pieceId: bigint }
 
-/** What storing `size` bytes at every placement costs the payer now. */
+/**
+ * What one copy of an upload costs. Amounts are USDFC base units, and
+ * monthly amounts cover 30 days, as `filecoin status` counts them.
+ */
+export type CopyQuote = {
+  providerId: bigint
+  /** Existing data set to add to; `undefined` when the upload creates one. */
+  dataSetId?: bigint
+  /**
+   * What the copy adds to the burn rate. A new data set adds the flat
+   * per-data-set fee; an existing one adds only the storage rate of the new
+   * bytes.
+   */
+  rateIncreasePerMonth: bigint
+  /** Rate of the copy's data set after the upload, flat fee included. */
+  dataSetRatePerMonth: bigint
+  /**
+   * Funds the copy locks: the new rate for the lockup period, plus a new
+   * data set's lifecycle reserve, which stays locked until it is terminated.
+   */
+  lockup: bigint
+}
+
+/**
+ * What storing `size` bytes at every placement costs the payer now, and the
+ * account it leaves. Amounts are USDFC base units.
+ */
 export type UploadQuote = {
   /** The payer can upload without depositing or approving anything. */
   ready: boolean
@@ -92,12 +118,42 @@ export type UploadQuote = {
   depositNeeded: bigint
   /** The payer must approve Warm Storage as an operator first. */
   needsApproval: boolean
-  /** Storage rate added by this upload, in USDFC base units per month. */
+  /** Each priced copy, in placement order. */
+  copies: CopyQuote[]
+  /** What the upload adds to the burn rate, every copy together. */
+  rateIncreasePerMonth: bigint
+  /**
+   * Rate of the data sets the upload touches after it, every copy
+   * together. Not what the upload adds: see `rateIncreasePerMonth`.
+   */
   ratePerMonth: bigint
-  /** Funds locked by this upload, in USDFC base units. */
+  /** Funds locked by this upload, every copy together. */
   lockup: bigint
+  /** The account's burn rate after the upload. */
+  burnRatePerMonthAfter: bigint
+  /** Available funds after the upload's lockup, never below zero. */
+  availableFundsAfter: bigint
+  /**
+   * Whole days the available funds last after the upload, at the burn rate
+   * after it; absent when nothing would be spent.
+   */
+  runwayDaysAfter?: number
   /** Console link that prefills the Warm Storage approval and any deposit. */
   fundingUrl: string
+}
+
+/**
+ * Something a put or its dry run reports because the result costs more or
+ * keeps fewer copies than a plain put into existing data sets:
+ * `new_data_set` when a copy creates a data set, `one_copy` when a dry run
+ * found no second provider, and `missing_copy` when a put kept fewer copies
+ * than it asked for.
+ */
+export type PutWarning = {
+  code: 'new_data_set' | 'one_copy' | 'missing_copy'
+  message: string
+  providerId?: string
+  dataSetId?: string
 }
 
 /**

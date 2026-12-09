@@ -50,6 +50,8 @@ import { listEntries } from './pack.ts'
 import {
   type CopyFailure,
   copyReport,
+  missingCopyWarning,
+  oneCopyWarning,
   planSecondaryCopy,
   REQUESTED_COPIES,
   selectSecondary,
@@ -59,11 +61,13 @@ import {
   type CommittedPiece,
   fromSavedPlacement,
   type Placement,
+  type PutWarning,
   type StorageBackend,
   toSavedPlacement,
   type UploadQuote,
 } from './types.ts'
 import { type RetrievalUrls, resourceUrls, retrievalUrls } from './urls.ts'
+import { createdDataSetWarnings, plannedDataSetWarnings } from './warnings.ts'
 
 /** Data-set metadata namespacing CLI uploads of raw files (`put --raw`). */
 export const RAW_DATA_SET_METADATA = { source: APPLICATION_SOURCE }
@@ -114,6 +118,8 @@ export type JobContext = {
     message: string
     data?: Record<string, unknown>
   }) => void
+  /** A warning for the caller to print on stderr, which progress could overwrite. */
+  warn?: (message: string) => void
   /** Called once the job's operation is saved and locked. */
   onOperation?: (operation: Operation) => void
 }
@@ -131,6 +137,8 @@ export type PutResult = {
   requestedCopies?: number
   /** Providers that failed to store a copy, including replaced ones. */
   copyFailures?: CopyFailure[]
+  /** New data sets and missing copies; absent when there are none. */
+  warnings?: PutWarning[]
 }
 
 /**
@@ -371,6 +379,8 @@ export type PutEstimate = {
   secondaryPlacement?: Placement
   /** Price of every copy together. */
   quote?: UploadQuote
+  /** New data sets and a missing second copy; absent when there are none. */
+  warnings?: PutWarning[]
 }
 
 /** Options for {@link estimatePut}. */
@@ -493,6 +503,7 @@ async function priceOn(
   placement: Placement
   secondaryPlacement?: Placement
   quote: UploadQuote
+  warnings?: PutWarning[]
 }> {
   const { metadata } = options
   const placement = await backend.selectPlacement({
@@ -501,6 +512,7 @@ async function priceOn(
   })
   // secondary-copy: remove to go back to one copy.
   let secondaryPlacement: Placement | undefined
+  let secondaryError: unknown
   try {
     secondaryPlacement = await selectSecondary(backend, {
       metadata,
@@ -508,6 +520,7 @@ async function priceOn(
     })
   } catch (error) {
     if (options.signal?.aborted) throw error
+    secondaryError = error
   }
   const quote = await backend.quote({
     size: options.size,
@@ -515,10 +528,16 @@ async function priceOn(
       ? [placement, secondaryPlacement]
       : [placement],
   })
+  const warnings = [
+    ...plannedDataSetWarnings(quote),
+    // secondary-copy: remove to go back to one copy.
+    ...(secondaryPlacement ? [] : [oneCopyWarning(secondaryError)]),
+  ]
   return {
     placement,
     ...(secondaryPlacement ? { secondaryPlacement } : {}),
     quote,
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 
@@ -578,12 +597,14 @@ function putResult(
   op: Operation,
   resource: Resource
 ): PutResult {
+  const warnings = putWarnings(op, resource)
   return {
     operationId: op.id,
     state: 'ready',
     resource,
     urls: resourceUrls(resource, ctx.apiUrl),
     ...copyReport(op),
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 
@@ -885,13 +906,25 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       () => undefined
     )
   }
+  const warnings = putWarnings(op, resource)
+  for (const warning of warnings) ctx.warn?.(warning.message)
   return {
     operationId: op.id,
     state: 'ready',
     resource,
     urls,
     ...copyReport(op),
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
+}
+
+/** The warnings of a finished put: data sets it created and copies it lacks. */
+function putWarnings(op: Operation, resource: Resource): PutWarning[] {
+  const missing = missingCopyWarning(op, resource.copies.length)
+  return [
+    ...createdDataSetWarnings(op, resource),
+    ...(missing ? [missing] : []),
+  ]
 }
 
 /**
@@ -946,6 +979,9 @@ async function place(
       : [placement],
   })
   if (!quote.ready) throw insufficientFunds(quote)
+  for (const warning of plannedDataSetWarnings(quote)) {
+    ctx.warn?.(warning.message)
+  }
   op = save(ctx, op, {
     ...toSavedPlacement(placement),
     ...(secondary.checkpoint ? { secondary: secondary.checkpoint } : {}),

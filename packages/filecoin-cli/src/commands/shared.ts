@@ -134,7 +134,10 @@ export const groupInput = z.string().trim().min(1).optional()
 export const estimateProvider = z.object({
   id: z.string(),
   serviceUrl: z.string(),
-  dataSetId: z.string().optional().describe('Existing data set to add to'),
+  dataSetId: z
+    .string()
+    .optional()
+    .describe('Existing data set to add to; absent when the put creates one'),
 })
 
 /** Page size and cursor of list commands. */
@@ -238,6 +241,21 @@ export const copyFailure = z.object({
   error: z.string(),
 })
 
+/**
+ * Something a put or its dry run reports because it costs more or keeps
+ * fewer copies than a put into existing data sets.
+ */
+export const putWarning = z.object({
+  code: z
+    .enum(['new_data_set', 'one_copy', 'missing_copy'])
+    .describe(
+      'new_data_set: a copy creates a data set, which adds a flat monthly fee and locks a reserve until it is terminated; one_copy: no second provider answered the dry run; missing_copy: the put kept fewer copies than it asked for'
+    ),
+  message: z.string(),
+  providerId: z.string().optional(),
+  dataSetId: z.string().optional().describe('Data set the put created'),
+})
+
 /** Result of a put, or of a resumed put. */
 export const putResult = {
   operationId: z.string(),
@@ -255,6 +273,12 @@ export const putResult = {
     .array(copyFailure)
     .optional()
     .describe('Providers that failed to store a copy, including replaced ones'),
+  warnings: z
+    .array(putWarning)
+    .optional()
+    .describe(
+      'Data sets the put created and copies it lacks, also printed on stderr'
+    ),
 }
 
 /** One stored copy a delete removes or skips. */

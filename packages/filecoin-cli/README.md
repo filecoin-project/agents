@@ -131,6 +131,17 @@ filecoin delete 39723/0 --dry-run  # lists the copies a target names; signs noth
 
 `put --raw` stores a file as its exact bytes, with no root CID and no IPFS indexing. Use it when a download from `/public/<pieceCid>` must be the file itself.
 
+Each data set pays a flat fee every month while it holds pieces, 0.12 USDFC on Calibration, on top of its storage rate. A new data set also locks a 0.5 USDFC reserve until you terminate it, which needs the `terminateService` scope that `login` doesn't grant. `--raw` files and encrypted uploads go into their own data sets, so the first such put on a provider creates a data set there. A put into an existing data set adds only the storage rate of its bytes.
+
+`put --dry-run` shows what a put costs before you store anything:
+
+- `cost.rateIncreasePerMonth` is what the put adds to the burn rate that `filecoin status` reports.
+- `cost.ratePerMonth` is the rate of the data sets the put touches, after the put. It is not what the put adds.
+- `cost.newDataSets` counts the data sets the put creates, and `cost.copies` prices each copy.
+- `cost.burnRatePerMonthAfter`, `cost.availableFundsAfter`, and `cost.runwayDaysAfter` show the account after the put.
+
+`put` and its dry run list in `warnings` each data set the put creates and a missing second copy. `put` also prints them on stderr as `filecoin: warning:` lines. Neither asks before it creates a data set.
+
 `put` refuses a path that is itself a symlink, with or without `--raw`, and fails with `invalid_input`. Pass the path the link points to. A symlink in a parent directory of the path is fine.
 
 `put` returns two links on filecoin-api's `/get/{cid}` route, which redirects without proxying the bytes:

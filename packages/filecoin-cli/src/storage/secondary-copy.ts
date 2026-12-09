@@ -9,7 +9,7 @@
  * to one copy, delete this file, the `secondary` checkpoint field in
  * `state/operations.ts`, `SecondaryCopyBackend` in `storage/types.ts`, and
  * each call site marked `secondary-copy` in `storage/jobs.ts`,
- * `storage/synapse.ts`, and `handlers/put.ts`.
+ * `storage/synapse.ts`, `storage/warnings.ts`, and `handlers/put.ts`.
  *
  * @see https://github.com/FilOzone/synapse-sdk/blob/master/packages/synapse-sdk/src/storage/manager.ts
  */
@@ -29,6 +29,7 @@ import type { JobContext } from './jobs.ts'
 import {
   fromSavedPlacement,
   type Placement,
+  type PutWarning,
   type SavedPlacement,
   type StorageBackend,
   toPlacement,
@@ -343,6 +344,34 @@ export function copyReport(op: Operation): {
   return {
     requestedCopies: op.input.copies ?? REQUESTED_COPIES,
     ...(failures.length > 0 ? { copyFailures: failures } : {}),
+  }
+}
+
+/**
+ * The `one_copy` warning of a dry run that found no provider for the second
+ * copy, with the reason when choosing one failed.
+ */
+export function oneCopyWarning(error?: unknown): PutWarning {
+  const reason = error == null ? '' : ` (${messageOf(error)})`
+  return {
+    code: 'one_copy',
+    message: `No provider answered for the second copy${reason}, so this estimate covers one copy. The put tries again for a second copy when it runs.`,
+  }
+}
+
+/**
+ * The `missing_copy` warning of a put that kept fewer than the copies it
+ * asked for, or `undefined` when it kept them all.
+ */
+export function missingCopyWarning(
+  op: Operation,
+  stored: number
+): PutWarning | undefined {
+  const { requestedCopies } = copyReport(op)
+  if (stored >= requestedCopies) return undefined
+  return {
+    code: 'missing_copy',
+    message: `Stored ${stored} of ${requestedCopies} copies; copyFailures says why.`,
   }
 }
 
