@@ -5,7 +5,7 @@ import { retrievalUrl } from '@/lib/retrieval'
 
 /**
  * Link that opens a piece through filecoin-api's `/get/{cid}` in a new tab. filecoin-api
- * redirects to a provider serving the piece, or to inbrowser.link when the
+ * redirects to a provider serving the piece, or to filecoin.page when the
  * piece has an IPFS root.
  *
  * @param props.network - Filecoin network.
