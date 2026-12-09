@@ -9,6 +9,7 @@ import { errorBody, toErrorResponse } from './errors.ts'
 import { checkHealth } from './health.ts'
 import { log } from './log.ts'
 import { handleMcp } from './mcp/http.ts'
+import { mcpLogger } from './mcp/logger.ts'
 import { buildMcpServer, type McpHandle } from './mcp/server.ts'
 import { mcpUrl } from './mcp-host.ts'
 import { rateLimit } from './middleware/rate-limit.ts'
@@ -198,6 +199,7 @@ export function createApp(options: AppOptions = {}) {
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
   app.post('/mcp', rateLimit('RATE_LIMIT_MCP'), async (c) => {
     const handles: McpHandle[] = []
+    const logger = mcpLogger(c.var.requestId)
     const factory = () => {
       const handle = buildMcpServer({
         env: c.env,
@@ -205,6 +207,7 @@ export function createApp(options: AppOptions = {}) {
         dbStats: c.var.dbStats,
         version: VERSION,
         requestId: c.var.requestId,
+        logger,
         origin: new URL(c.req.url).origin,
         docsFetch,
         waitUntil: (p) => c.executionCtx.waitUntil(p),
@@ -213,7 +216,7 @@ export function createApp(options: AppOptions = {}) {
       return handle.server
     }
     try {
-      return await handleMcp(c.req.raw, factory)
+      return await handleMcp(c.req.raw, factory, logger)
     } finally {
       c.executionCtx.waitUntil(
         Promise.all(

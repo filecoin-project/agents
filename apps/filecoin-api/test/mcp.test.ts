@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { VERSION } from '../src/app.ts'
+import { mcpLogger } from '../src/mcp/logger.ts'
 import {
   MCP_SERVER_ICONS,
   MODERN_PROTOCOL_VERSION,
@@ -165,10 +166,14 @@ describe('mcp', () => {
     expect(res.headers.get('Content-Type')).toContain('application/json')
     const body = (await res.json()) as RpcResult<{
       resultType: string
+      content: { type: string; text: string }[]
       structuredContent: { data: { providerId: string }[] }
     }>
     expect(body.result.resultType).toBe('complete')
     expect(body.result.structuredContent.data[0]?.providerId).toBe('2')
+    expect(body.result.content).toEqual([
+      { type: 'text', text: JSON.stringify(body.result.structuredContent) },
+    ])
     expect(fake.closed).toBe(1)
   })
 
@@ -251,9 +256,13 @@ describe('mcp', () => {
       })
     )
     const body = (await res.json()) as RpcResult<{
+      content: { type: string; text: string }[]
       structuredContent: { data: { providerId: string }[] }
     }>
     expect(body.result.structuredContent.data[0]?.providerId).toBe('2')
+    expect(body.result.content).toEqual([
+      { type: 'text', text: JSON.stringify(body.result.structuredContent) },
+    ])
     expect(fake.queries[0]?.params).toEqual([true, 6])
     expect(fake.closed).toBe(1)
   })
@@ -373,5 +382,34 @@ describe('mcp', () => {
   it('rejects GET since the server is stateless', async () => {
     const { request } = testApp()
     expect((await request('/mcp')).status).toBe(405)
+  })
+
+  it('routes MCP SDK warnings to structured JSON logs and discards debug logs', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const logger = mcpLogger('req-123')
+      expect(logger.debug).toBeUndefined()
+      logger.warn?.('sdk warning', new Error('boom'), { code: 42 })
+      expect(warn).toHaveBeenCalledWith(
+        JSON.stringify({
+          level: 'warn',
+          message: 'sdk warning boom {"code":42}',
+          source: 'mcp-sdk',
+          requestId: 'req-123',
+        })
+      )
+
+      warn.mockClear()
+      mcpLogger().warn?.('without request id')
+      expect(warn).toHaveBeenCalledWith(
+        JSON.stringify({
+          level: 'warn',
+          message: 'without request id',
+          source: 'mcp-sdk',
+        })
+      )
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

@@ -1,5 +1,9 @@
 import { z } from '@hono/zod-openapi'
-import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
+import {
+  type CallToolResult,
+  McpServer,
+  type SdkLogger,
+} from '@modelcontextprotocol/server'
 import {
   type Db,
   type DbFactory,
@@ -32,6 +36,7 @@ import {
 } from '../server-card.ts'
 import { activeSpan, setAttributes } from '../tracing.ts'
 import { searchDocs } from './docs-search.ts'
+import { mcpLogger } from './logger.ts'
 
 /** Dependencies for one MCP request. */
 export interface McpContext {
@@ -40,6 +45,8 @@ export interface McpContext {
   dbStats: DbStats
   version: string
   requestId?: string
+  /** Structured logger for MCP SDK diagnostics; defaults to {@link mcpLogger}. */
+  logger?: SdkLogger
   /** Origin of the request; builds absolute cache keys. */
   origin: string
   /** Fetch for the docs search's calls to GitBook. */
@@ -232,6 +239,7 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
     {
       instructions:
         'Read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails and session keys. Every data tool takes a `network` (calibration or mainnet). Large integers are decimal strings. Paginate with `cursor` from `nextCursor`. `search_docs` searches the Filecoin docs at docs.filecoin.io.',
+      logger: ctx.logger ?? mcpLogger(ctx.requestId),
     }
   )
   const opened = new Map<NetworkName, NetworkDb>()
@@ -257,12 +265,11 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
         annotations: ANNOTATIONS,
       },
       // biome-ignore lint/suspicious/noExplicitAny: SDK infers args from the schema
-      (async ({ network, ...args }: any): Promise<CallToolResult> => {
+      (async ({ network, ...args }: any) => {
         try {
           const n = use(network)
           const result = await tool.run(n.db, n.network, args)
           return {
-            content: [{ type: 'text', text: JSON.stringify(result) }],
             structuredContent: result as Record<string, unknown>,
           }
         } catch (error) {
