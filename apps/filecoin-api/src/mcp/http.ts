@@ -2,8 +2,10 @@ import {
   createMcpHandler,
   isLegacyRequest,
   type McpServer,
+  type SdkLogger,
   WebStandardStreamableHTTPServerTransport,
 } from '@modelcontextprotocol/server'
+import { mcpLogger } from './logger.ts'
 
 /**
  * Serve one MCP POST over Streamable HTTP, statelessly, for both protocol
@@ -15,11 +17,13 @@ import {
  *
  * @param request - POST to the MCP endpoint.
  * @param factory - Builds a fresh server for this request.
+ * @param logger - Structured logger for SDK HTTP diagnostics.
  * @see https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#backward-compatibility
  */
 export async function handleMcp(
   request: Request,
-  factory: () => McpServer
+  factory: () => McpServer,
+  logger: SdkLogger = mcpLogger()
 ): Promise<Response> {
   if (await isLegacyRequest(request)) {
     const transport = new WebStandardStreamableHTTPServerTransport({
@@ -29,5 +33,7 @@ export async function handleMcp(
     await factory().connect(transport)
     return await transport.handleRequest(request)
   }
-  return await createMcpHandler(factory, { legacy: 'reject' }).fetch(request)
+  return await createMcpHandler(factory, { legacy: 'reject', logger }).fetch(
+    request
+  )
 }
