@@ -78,15 +78,40 @@ function writeCborHead(
   return offset + 5
 }
 
-/** Compute the CBOR body byte length of `{ roots, version: 1 }` without allocating. */
-function carHeaderBodyLength(rootByteLengths: readonly number[]): number {
-  // 0xa2 (1) + "roots" (6) + array head + items + "version" (8) + 0x01 (1)
-  let len = 1 + 6 + cborHeadLength(rootByteLengths.length) + 8 + 1
-  for (let i = 0; i < rootByteLengths.length; i++) {
-    const taggedLen = 1 + (rootByteLengths[i] as number) // 0x00 multibase prefix + cid bytes
-    len += 2 + cborHeadLength(taggedLen) + taggedLen // 0xd8 0x2a (tag 42) + bytes head + bytes
+/** CBOR byte length of one DAG-CBOR tag-42 root CID (`0xd8 0x2a || bstr(0x00 || cid)`). */
+function cborRootLength(cidByteLen: number): number {
+  const taggedLen = 1 + cidByteLen // 0x00 multibase prefix + cid bytes
+  return 2 + cborHeadLength(taggedLen) + taggedLen
+}
+
+/** Base CBOR byte length of `{ roots: [...], version: 1 }` excluding root items. */
+function cborHeaderBaseLength(rootCount: number): number {
+  // 0xa2 (1) + "roots" (6) + array head + "version" (8) + 0x01 (1)
+  return 1 + 6 + cborHeadLength(rootCount) + 8 + 1
+}
+
+/**
+ * Validate that a decoded CARv1 header CBOR body length is non-zero and
+ * within `maxHeaderBytes`.
+ *
+ * @param length - Decoded header length varint value.
+ * @param maxHeaderBytes - Maximum permitted header length in bytes.
+ * @throws {CarError} `invalid-header` when `length` is `0`, or `header-too-large` when it exceeds `maxHeaderBytes`.
+ * @internal
+ */
+export function assertHeaderLength(
+  length: number,
+  maxHeaderBytes: number
+): void {
+  if (length === 0) {
+    throw new CarError('invalid-header', 'CAR header length cannot be 0')
   }
-  return len
+  if (length > maxHeaderBytes) {
+    throw new CarError(
+      'header-too-large',
+      `CAR header of length ${length} exceeds maxAllowedHeaderSize of ${maxHeaderBytes}`
+    )
+  }
 }
 
 /**
@@ -96,11 +121,10 @@ function carHeaderBodyLength(rootByteLengths: readonly number[]): number {
  * @param roots - Root CIDs (or raw CID bytes).
  */
 export function carHeaderLength(roots: readonly CidInput[]): number {
-  const lengths = new Array<number>(roots.length)
+  let bodyLen = cborHeaderBaseLength(roots.length)
   for (let i = 0; i < roots.length; i++) {
-    lengths[i] = toCidBytes(roots[i] as CidInput).length
+    bodyLen += cborRootLength(toCidBytes(roots[i] as CidInput).length)
   }
-  const bodyLen = carHeaderBodyLength(lengths)
   return varintLength(bodyLen) + bodyLen
 }
 
@@ -114,13 +138,12 @@ export function carHeaderLength(roots: readonly CidInput[]): number {
  */
 export function encodeCarHeader(roots: readonly CidInput[]): Uint8Array {
   const cidBytesList = new Array<Uint8Array>(roots.length)
-  const lengths = new Array<number>(roots.length)
+  let bodyLen = cborHeaderBaseLength(roots.length)
   for (let i = 0; i < roots.length; i++) {
     const cidBytes = toCidBytes(roots[i] as CidInput)
     cidBytesList[i] = cidBytes
-    lengths[i] = cidBytes.length
+    bodyLen += cborRootLength(cidBytes.length)
   }
-  const bodyLen = carHeaderBodyLength(lengths)
   const prefixLen = varintLength(bodyLen)
   const out = new Uint8Array(prefixLen + bodyLen)
 
@@ -159,48 +182,25 @@ function readCborHead(cursor: CborCursor): { major: number; value: number } {
   const major = first >>> 5
   const ai = first & 0x1f
   if (ai < 24) return { major, value: ai }
-  if (ai === 24) {
-    if (cursor.pos >= bytes.length) {
-      throw new CarError('truncated', 'Unexpected end of CAR header')
-    }
-    const v = bytes[cursor.pos++] as number
-    if (v < 24) {
-      throw new CarError('invalid-header', 'Non-minimal CBOR integer in header')
-    }
-    return { major, value: v }
+  if (ai > 26) {
+    throw new CarError(
+      'invalid-header',
+      'Unsupported CBOR additional info in CAR header'
+    )
   }
-  if (ai === 25) {
-    if (cursor.pos + 2 > bytes.length) {
-      throw new CarError('truncated', 'Unexpected end of CAR header')
-    }
-    const v =
-      ((bytes[cursor.pos] as number) << 8) | (bytes[cursor.pos + 1] as number)
-    cursor.pos += 2
-    if (v < 0x100) {
-      throw new CarError('invalid-header', 'Non-minimal CBOR integer in header')
-    }
-    return { major, value: v }
+  const byteLen = 1 << (ai - 24)
+  if (cursor.pos + byteLen > bytes.length) {
+    throw new CarError('truncated', 'Unexpected end of CAR header')
   }
-  if (ai === 26) {
-    if (cursor.pos + 4 > bytes.length) {
-      throw new CarError('truncated', 'Unexpected end of CAR header')
-    }
-    const v =
-      ((bytes[cursor.pos] as number) * 0x1000000 +
-        (((bytes[cursor.pos + 1] as number) << 16) |
-          ((bytes[cursor.pos + 2] as number) << 8) |
-          (bytes[cursor.pos + 3] as number))) >>>
-      0
-    cursor.pos += 4
-    if (v < 0x10000) {
-      throw new CarError('invalid-header', 'Non-minimal CBOR integer in header')
-    }
-    return { major, value: v }
+  let value = 0
+  for (let i = 0; i < byteLen; i++) {
+    value = value * 256 + (bytes[cursor.pos++] as number)
   }
-  throw new CarError(
-    'invalid-header',
-    'Unsupported CBOR additional info in CAR header'
-  )
+  const minValue = ai === 24 ? 24 : ai === 25 ? 0x100 : 0x10000
+  if (value < minValue) {
+    throw new CarError('invalid-header', 'Non-minimal CBOR integer in header')
+  }
+  return { major, value }
 }
 
 /** Check whether `bytes[offset..offset+len]` equals ASCII `literal`. */
@@ -378,15 +378,7 @@ export function decodeCarHeader(
     )
   }
   const [bodyLen, prefixLen] = lengthVarint
-  if (bodyLen === 0) {
-    throw new CarError('invalid-header', 'CAR header length cannot be 0')
-  }
-  if (bodyLen > maxHeaderBytes) {
-    throw new CarError(
-      'header-too-large',
-      `CAR header of length ${bodyLen} exceeds maxAllowedHeaderSize of ${maxHeaderBytes}`
-    )
-  }
+  assertHeaderLength(bodyLen, maxHeaderBytes)
   const nextOffset = prefixLen + bodyLen
   if (nextOffset > bytes.length) {
     throw new CarError(

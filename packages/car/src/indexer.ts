@@ -8,10 +8,18 @@
  * @module
  */
 
-import { type Cid, decodeCidPrefix } from '@filecoin-project/unixfs'
+import { type Cid, decodeCid, decodeCidPrefix } from '@filecoin-project/unixfs'
 import { CarError } from './errors.ts'
-import { DEFAULT_MAX_HEADER_BYTES, decodeCarHeaderBody } from './header.ts'
-import { DEFAULT_MAX_SECTION_BYTES, readCarVarint } from './section.ts'
+import {
+  assertHeaderLength,
+  DEFAULT_MAX_HEADER_BYTES,
+  decodeCarHeaderBody,
+} from './header.ts'
+import {
+  assertSectionLength,
+  DEFAULT_MAX_SECTION_BYTES,
+  readCarVarint,
+} from './section.ts'
 
 /** Default bytes buffered at the start of a section to parse its length varint + CID. */
 const DEFAULT_SECTION_HEAD_BYTES = 160
@@ -131,77 +139,37 @@ export class CarIndexer {
   }
 
   #readHeader(bytes: Uint8Array): number {
-    let varint: [number, number] | undefined
     try {
-      varint = readCarVarint(bytes, 0)
+      const varint = readCarVarint(bytes, 0)
+      if (varint === undefined) return 0
+      const [bodyLen, prefixLen] = varint
+      assertHeaderLength(bodyLen, this.#maxHeaderBytes)
+      const total = prefixLen + bodyLen
+      if (bytes.length < total) return 0
+      this.roots = decodeCarHeaderBody(bytes.subarray(prefixLen, total)).roots
+      return total
     } catch (error) {
-      return this.#fail(
-        error instanceof CarError
-          ? error
-          : new CarError('invalid-varint', 'Malformed CAR header length')
-      )
+      if (error instanceof CarError) return this.#fail(error)
+      throw error
     }
-    if (varint === undefined) return 0
-    const [bodyLen, prefixLen] = varint
-    if (bodyLen === 0) {
-      return this.#fail(
-        new CarError('invalid-header', 'CAR header length cannot be 0')
-      )
-    }
-    if (bodyLen > this.#maxHeaderBytes) {
-      return this.#fail(
-        new CarError(
-          'header-too-large',
-          `CAR header of length ${bodyLen} exceeds maxAllowedHeaderSize of ${this.#maxHeaderBytes}`
-        )
-      )
-    }
-    const total = prefixLen + bodyLen
-    if (bytes.length < total) return 0
-    try {
-      const header = decodeCarHeaderBody(bytes.subarray(prefixLen, total))
-      this.roots = header.roots
-    } catch (error) {
-      return this.#fail(
-        error instanceof CarError
-          ? error
-          : new CarError('invalid-header', 'Malformed CAR header', {
-              cause: error,
-            })
-      )
-    }
-    return total
   }
 
   #readSection(
     bytes: Uint8Array,
     onBlock?: (entry: CarIndexEntry) => void
   ): number {
-    let varint: [number, number] | undefined
+    let sectionLen: number
+    let prefixLen: number
     try {
-      varint = readCarVarint(bytes, 0)
+      const varint = readCarVarint(bytes, 0)
+      if (varint === undefined) return 0
+      ;[sectionLen, prefixLen] = varint
+      assertSectionLength(sectionLen, this.#maxSectionBytes)
     } catch (error) {
-      return this.#fail(
-        error instanceof CarError
-          ? error
-          : new CarError('invalid-varint', 'Malformed CAR section length')
-      )
+      if (error instanceof CarError) return this.#fail(error)
+      throw error
     }
-    if (varint === undefined) return 0
-    const [sectionLen, prefixLen] = varint
-    if (sectionLen === 0) {
-      return this.#fail(
-        new CarError('invalid-section', 'CAR section length cannot be 0')
-      )
-    }
-    if (sectionLen > this.#maxSectionBytes) {
-      return this.#fail(
-        new CarError(
-          'section-too-large',
-          `CAR section of length ${sectionLen} exceeds maxAllowedSectionSize of ${this.#maxSectionBytes}`
-        )
-      )
-    }
+
     const headLen = Math.min(sectionLen, this.#maxSectionHeadBytes)
     if (bytes.length < prefixLen + headLen) return 0
 
@@ -209,11 +177,9 @@ export class CarIndexer {
     let cidEnd: number
     try {
       const head = bytes.subarray(prefixLen, prefixLen + headLen)
-      const decoded = decodeCidPrefix(head, 0)
+      cidEnd = decodeCidPrefix(head, 0).nextOffset
       // Copy CID bytes so `entry.cid` does not pin the caller's stream chunk.
-      const ownedBytes = new Uint8Array(head.subarray(0, decoded.nextOffset))
-      cid = decodeCidPrefix(ownedBytes, 0).cid
-      cidEnd = decoded.nextOffset
+      cid = decodeCid(new Uint8Array(head.subarray(0, cidEnd)))
     } catch (error) {
       return this.#fail(
         new CarError('invalid-cid', 'Invalid CID in CAR section', {
