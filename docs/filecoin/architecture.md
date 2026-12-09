@@ -304,7 +304,7 @@ Data sets match on their exact metadata, so a put creates a data set on a provid
 
 - `rateIncreasePerMonth` is `rateDeltaPerEpoch` times 86,400 epochs: what the put adds to the account's lockup rate, which `filecoin status` reports as `burnRatePerMonth`.
 - `ratePerMonth` is synapse-core's `rates.perMonth`: the whole rate of each data set the put touches, after the put and with the flat fee. It is not what the put adds.
-- `lockup` is synapse-core's `lockups.total`: 30 days of the new rate, plus the lifecycle reserve of each new data set and any reserve top-up.
+- `lockup` is synapse-core's `lockups.total`: 30 days of the rate increase, plus the lifecycle reserve of each new data set and any reserve top-up. Each copy's `reserveLockup` is that reserve part. The rate part shrinks when pieces are removed, but the reserve stays locked until the data set is terminated.
 - `burnRatePerMonthAfter`, `availableFundsAfter`, and `runwayDaysAfter` show the account after the put. The available funds after are the available funds minus `lockup`, and the runway divides them by the burn rate after.
 
 `put` and its dry run report three warnings in `warnings`. `put` also prints each one on stderr as `filecoin: warning: <message>` through clipact's `ctx.log`, because `ctx.progress` rewrites a single status line on a terminal. Neither command asks before it creates a data set.
