@@ -15,14 +15,14 @@ describe('health', () => {
         calibration: {
           status: 'ok',
           chainId: 314159,
-          blockNumber: 4121900,
-          indexers: { ozone: 4121900 },
+          blockNumber: '4121900',
+          indexers: { ozone: '4121900' },
         },
         mainnet: {
           status: 'ok',
           chainId: 314,
-          blockNumber: 4121900,
-          indexers: { ozone: 4121900 },
+          blockNumber: '4121900',
+          indexers: { ozone: '4121900' },
         },
       },
     })

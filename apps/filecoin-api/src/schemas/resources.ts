@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { AddressOut, Metadata, Uint } from './common.ts'
+import { AddressOut, IsoTime, Metadata, TokenAmount, Uint } from './common.ts'
 
 /**
  * Storage provider from the ServiceProviderRegistry, with Warm Storage
@@ -25,14 +25,17 @@ export const ProviderSchema = z
 /** Provider response item. */
 export type Provider = z.infer<typeof ProviderSchema>
 
-/** Warm Storage data set (a PDP proof set paid by its owner). */
+/** Client address that pays for a data set. */
+const Payer = AddressOut.openapi({
+  description: 'Client address that pays for the data set',
+})
+
+/** Warm Storage data set (a PDP proof set paid by its payer). */
 export const DataSetSchema = z
   .object({
     dataSetId: Uint,
     providerId: Uint.nullable(),
-    owner: AddressOut.nullable().openapi({
-      description: 'Client address that pays for the data set',
-    }),
+    payer: Payer.nullable(),
     source: z.string().nullable(),
     metadata: Metadata,
     withCdn: z.boolean().nullable(),
@@ -59,8 +62,16 @@ export const PieceSchema = z
   .object({
     dataSetId: Uint,
     pieceId: Uint,
-    cid: z.string().nullable().openapi({ description: 'PieceCID (v2)' }),
-    rawSize: Uint.nullable(),
+    pieceCid: z.string().nullable().openapi({ description: 'PieceCID (v2)' }),
+    rootCid: z.string().nullable().openapi({
+      description:
+        'IPFS root CID from the `ipfsRootCID` piece metadata, as a base32 CIDv1; null when the metadata is missing or not a CID',
+    }),
+    size: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'Bytes before padding' }),
     metadata: Metadata,
     removed: z.boolean().nullable(),
     addedAtBlock: Uint.nullable(),
@@ -72,9 +83,9 @@ export const PieceSchema = z
 /** Piece response item. */
 export type Piece = z.infer<typeof PieceSchema>
 
-/** Piece with the owner and provider of its data set. */
+/** Piece with the payer and provider of its data set. */
 export const PieceWithDataSetSchema = PieceSchema.extend({
-  owner: AddressOut.nullable(),
+  payer: Payer.nullable(),
   providerId: Uint.nullable(),
 }).openapi('PieceWithDataSet')
 
@@ -86,9 +97,17 @@ export const RailStateSchema = z
   .enum(['active', 'terminated', 'finalized'])
   .openapi({ description: 'Rail lifecycle state' })
 
+/** Decimals of the rail's payment token. */
+const Decimals = z.number().int().nullable().openapi({
+  description:
+    'Decimals of the payment token; null for a token the API does not know, whose amounts stay in base units',
+  example: 18,
+})
+
 /**
  * Filecoin Pay payment rail, derived from rail events. A finalized rail keeps
- * its last terms, though the contract zeroes them.
+ * its last terms, though the contract zeroes them. Amounts are in token
+ * units.
  *
  * @see https://github.com/FilOzone/filecoin-pay
  */
@@ -99,47 +118,52 @@ export const RailSchema = z
     payer: AddressOut,
     payee: AddressOut,
     token: AddressOut,
+    decimals: Decimals,
     operator: AddressOut,
     validator: AddressOut,
     serviceFeeRecipient: AddressOut,
     commissionRateBps: Uint,
-    paymentRate: Uint.openapi({
-      description: 'Current payment rate in token base units per epoch',
+    paymentRate: TokenAmount.openapi({
+      description:
+        'Current payment rate per epoch (30 seconds, 2,880 a day) in token units',
     }),
-    lockupPeriod: Uint,
-    lockupFixed: Uint,
+    lockupPeriod: Uint.openapi({ description: 'Lockup period in epochs' }),
+    fixedLockup: TokenAmount,
     endEpoch: Uint.nullable(),
     terminatedBy: AddressOut.nullable(),
-    settledUpTo: Uint,
-    totalSettledAmount: Uint,
-    totalNetPayeeAmount: Uint,
-    totalOneTimeAmount: Uint.openapi({
+    settledUpTo: Uint.openapi({
+      description: 'Epoch the rail is settled up to',
+    }),
+    totalSettledAmount: TokenAmount,
+    totalNetPayeeAmount: TokenAmount,
+    totalOneTimeAmount: TokenAmount.openapi({
       description: 'Sum of one-time payments, such as Warm Storage CDN usage',
     }),
-    totalOneTimeNetPayeeAmount: Uint,
+    totalOneTimeNetPayeeAmount: TokenAmount,
     dataSetId: Uint.nullable().openapi({
       description:
         'Warm Storage data set the rail pays for; null for other operators',
     }),
     createdAtBlock: Uint,
-    createdAt: z.number().int().openapi({ description: 'Unix timestamp' }),
+    createdAt: IsoTime,
   })
   .openapi('Rail')
 
 /** Rail response item. */
 export type Rail = z.infer<typeof RailSchema>
 
-/** One rail settlement event. */
+/** One rail settlement event. Amounts are in the rail's token units. */
 export const SettlementSchema = z
   .object({
     railId: Uint,
-    totalSettledAmount: Uint,
-    totalNetPayeeAmount: Uint,
-    operatorCommission: Uint,
-    networkFee: Uint,
+    decimals: Decimals,
+    totalSettledAmount: TokenAmount,
+    totalNetPayeeAmount: TokenAmount,
+    operatorCommission: TokenAmount,
+    networkFee: TokenAmount,
     settledUpTo: Uint,
     blockNumber: Uint,
-    timestamp: z.number().int(),
+    timestamp: IsoTime,
     txHash: z.string(),
   })
   .openapi('Settlement')
@@ -147,17 +171,36 @@ export const SettlementSchema = z
 /** Settlement response item. */
 export type Settlement = z.infer<typeof SettlementSchema>
 
+/** Wallet that authorized a session key: the registry's `identity`. */
+const RootAddress = AddressOut.openapi({
+  description:
+    'Wallet that authorized the session key (`identity` in the SessionKeyRegistry)',
+})
+
+/** Session key address: the registry's `signer`. */
+const SessionAddress = AddressOut.openapi({
+  description:
+    'Address of the session key (`signer` in the SessionKeyRegistry)',
+})
+
+/** Expiry of a session key permission. */
+const ExpiresAt = IsoTime.nullable().openapi({
+  description:
+    'ISO 8601 expiry; null when revoked or later than the year 275760',
+})
+
 /** Current expiry of one session key permission. */
 export const SessionKeyPermissionSchema = z
   .object({
     permission: z.string().openapi({
-      description: 'EIP-712 typehash the signer may sign for',
+      description: 'EIP-712 typehash the session key may sign for',
     }),
     name: z.string().nullable().openapi({
-      description: 'Known Warm Storage operation for the typehash',
-      example: 'CreateDataSet',
+      description:
+        'Permission id for a known typehash, as `filecoin login --scopes` and the Filecoin Pay console take it; null for an unknown typehash',
+      example: 'createDataSet',
     }),
-    expiry: Uint.openapi({ description: 'Unix timestamp; 0 when revoked' }),
+    expiresAt: ExpiresAt,
     active: z.boolean(),
     origin: z.string().nullable(),
     blockNumber: Uint.openapi({
@@ -167,18 +210,21 @@ export const SessionKeyPermissionSchema = z
   .openapi('SessionKeyPermission')
 
 /**
- * Session key authorized by an identity in the SessionKeyRegistry.
+ * Session key authorized by a root wallet in the SessionKeyRegistry.
  *
  * @see https://github.com/FilOzone/SessionKeyRegistry
  */
 export const SessionKeySchema = z
   .object({
-    identity: AddressOut,
-    signer: AddressOut,
+    rootAddress: RootAddress,
+    sessionAddress: SessionAddress,
     active: z.boolean().openapi({
       description: 'Whether any permission is unexpired',
     }),
-    expiry: Uint.openapi({ description: 'Latest permission expiry' }),
+    expiresAt: ExpiresAt.openapi({
+      description:
+        'Latest permission expiry; null when every permission is revoked',
+    }),
     updatedAtBlock: Uint,
     permissions: z.array(SessionKeyPermissionSchema),
   })
@@ -190,13 +236,15 @@ export type SessionKey = z.infer<typeof SessionKeySchema>
 /** Raw SessionKeyRegistry `AuthorizationsUpdated` event. */
 export const SessionKeyEventSchema = z
   .object({
-    identity: AddressOut,
-    signer: AddressOut,
-    expiry: Uint,
-    permissions: z.array(z.string()),
+    rootAddress: RootAddress,
+    sessionAddress: SessionAddress,
+    expiresAt: ExpiresAt,
+    permissions: z.array(z.string()).openapi({
+      description: 'EIP-712 typehashes the event sets',
+    }),
     origin: z.string().nullable(),
     blockNumber: Uint,
-    timestamp: z.number().int(),
+    timestamp: IsoTime,
     txHash: z.string(),
   })
   .openapi('SessionKeyEvent')
@@ -207,8 +255,8 @@ export type SessionKeyEvent = z.infer<typeof SessionKeyEventSchema>
 /** Indexer block position. */
 export const CheckpointSchema = z
   .object({
-    blockNumber: z.number().int(),
-    timestamp: z.number().int(),
+    blockNumber: Uint,
+    timestamp: IsoTime,
   })
   .openapi('Checkpoint')
 

@@ -16,14 +16,14 @@ export interface ListDataSetPiecesParams {
 
 /**
  * Filters for {@link listPieces}, named like the API query parameters; at
- * least one of owner, cid, ipfs_cid or provider_id is required.
+ * least one of payer, pieceCid, rootCid or providerId is required.
  */
 export interface ListPiecesParams {
-  owner?: string
-  cid?: string
+  payer?: string
+  pieceCid?: string
   /** `ipfsRootCID` metadata as a base32 CIDv1, from `parseIpfsRootCid`. */
-  ipfs_cid?: string
-  provider_id?: string
+  rootCid?: string
+  providerId?: string
   removed?: boolean
   limit: number
   cursor?: string
@@ -35,6 +35,7 @@ interface PieceRow {
   piece_id: string
   cid: string
   raw_size: string
+  ipfs_root_cid: string | null
   metadata: Record<string, unknown> | null
   removed: boolean
   added_at_block: string
@@ -48,16 +49,18 @@ interface PieceWithDataSetRow extends PieceRow {
   provider_id: string
 }
 
-const COLUMNS = raw(`p.data_set_id, p.piece_id, p.cid, p.raw_size, p.metadata,
-  p.removed, p.added_at_block, p.removed_at_block, p.updated_at_block`)
+const COLUMNS = raw(`p.data_set_id, p.piece_id, p.cid, p.raw_size,
+  p.ipfs_root_cid, p.metadata, p.removed, p.added_at_block, p.removed_at_block,
+  p.updated_at_block`)
 
 /** Map a `pieces` row to the API shape. */
 function mapPiece(row: PieceRow): Piece {
   return {
     dataSetId: row.data_set_id,
     pieceId: row.piece_id,
-    cid: row.cid,
-    rawSize: row.raw_size,
+    pieceCid: row.cid,
+    rootCid: row.ipfs_root_cid,
+    size: Number(row.raw_size),
     metadata: row.metadata,
     removed: row.removed,
     addedAtBlock: row.added_at_block,
@@ -70,7 +73,7 @@ function mapPiece(row: PieceRow): Piece {
 function mapPieceWithDataSet(row: PieceWithDataSetRow): PieceWithDataSet {
   return {
     ...mapPiece(row),
-    owner: addr(row.payer),
+    payer: addr(row.payer),
     providerId: row.provider_id,
   }
 }
@@ -110,10 +113,10 @@ export async function getPiece(
 }
 
 /**
- * List pieces across data sets by owner, PieceCID, IPFS root CID or provider,
- * newest first. `owner` matches the data set's paying client.
+ * List pieces across data sets by payer, PieceCID, IPFS root CID or provider,
+ * newest first. `payer` matches the data set's paying client.
  *
- * `ipfs_cid` matches `p.ipfs_root_cid`, which the indexer stores normalized
+ * `rootCid` matches `p.ipfs_root_cid`, which the indexer stores normalized
  * to a base32 CIDv1, so pass it through `parseIpfsRootCid` in `cid.ts`. Unlike
  * {@link findIpfsRootProvider}, it does not require `with_ipfs_indexing`:
  * this lists the pieces recorded on chain, and the metadata names the root
@@ -130,14 +133,14 @@ export async function listPieces(
     : []
   // Look up the matching data sets first and scan pieces only within them.
   // As a join filter the planner instead walks the whole pieces index in
-  // order and keeps the few rows that match a small owner.
+  // order and keeps the few rows that match a small payer.
   const inDataSets =
-    (params.owner !== undefined || params.provider_id !== undefined) &&
+    (params.payer !== undefined || params.providerId !== undefined) &&
     sql`p.data_set_id = any(array(select data_set_id
          from ${table(network, 'data_sets')} ${where([
-           params.owner !== undefined && sql`payer = ${params.owner}`,
-           params.provider_id !== undefined &&
-             sql`provider_id = ${params.provider_id}::bigint`,
+           params.payer !== undefined && sql`payer = ${params.payer}`,
+           params.providerId !== undefined &&
+             sql`provider_id = ${params.providerId}::bigint`,
            dataSetId !== undefined && sql`data_set_id <= ${dataSetId}::bigint`,
          ])}))`
   const rows = await db.query<PieceWithDataSetRow>(
@@ -145,9 +148,8 @@ export async function listPieces(
      from ${table(network, 'pieces')} p
      join ${table(network, 'data_sets')} d on d.data_set_id = p.data_set_id
      ${where([
-       params.cid !== undefined && sql`p.cid = ${params.cid}`,
-       params.ipfs_cid !== undefined &&
-         sql`p.ipfs_root_cid = ${params.ipfs_cid}`,
+       params.pieceCid !== undefined && sql`p.cid = ${params.pieceCid}`,
+       params.rootCid !== undefined && sql`p.ipfs_root_cid = ${params.rootCid}`,
        params.removed !== undefined && sql`p.removed = ${params.removed}`,
        inDataSets,
        dataSetId !== undefined &&

@@ -144,7 +144,7 @@ const TOOLS: ToolDef[] = [
   defineTool(
     'list_data_sets',
     'List data sets',
-    'List Warm Storage data sets, filtered by owner (paying client), provider, deleted or CDN.',
+    'List Warm Storage data sets, filtered by payer (paying client), provider, deleted or CDN.',
     input({ ...filters.dataSets(bool), ...page }),
     (db, network, q) => listDataSets(db, network, q)
   ),
@@ -176,7 +176,7 @@ const TOOLS: ToolDef[] = [
   defineTool(
     'list_pieces',
     'Find pieces',
-    'Find pieces across data sets by owner (paying client), PieceCID, IPFS root CID (ipfsRootCID metadata) or provider. Requires at least one of owner, cid, ipfs_cid or provider_id.',
+    'Find pieces across data sets by payer (paying client), PieceCID, IPFS root CID (ipfsRootCID metadata) or provider. Requires at least one of payer, pieceCid, rootCid or providerId.',
     input({ ...filters.pieces(bool), ...page }).refine(hasPieceSelector, {
       message: PIECE_SELECTOR_MESSAGE,
     }),
@@ -185,7 +185,7 @@ const TOOLS: ToolDef[] = [
   defineTool(
     'list_rails',
     'List payment rails',
-    'List Filecoin Pay payment rails with current rate, lockup, state and settlement totals.',
+    'List Filecoin Pay payment rails with current rate per epoch, lockup, state and settlement totals, in token units.',
     input({ ...filters.rails, ...page }),
     (db, network, q) => listRails(db, network, q)
   ),
@@ -208,7 +208,7 @@ const TOOLS: ToolDef[] = [
   defineTool(
     'list_session_keys',
     'List session keys',
-    'List session keys with the latest expiry of each permission per (identity, signer).',
+    'List session keys with the latest expiry of each permission per (rootAddress, sessionAddress).',
     input({ ...filters.sessionKeys(bool), ...page }),
     (db, network, q) => listSessionKeys(db, network, q)
   ),
@@ -238,7 +238,7 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
     },
     {
       instructions:
-        'Read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails and session keys. Every data tool takes a `network` (calibration or mainnet). Large integers are decimal strings. Paginate with `cursor` from `nextCursor`. `search_docs` searches the Filecoin docs at docs.filecoin.io.',
+        'Read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails and session keys. Every data tool takes a `network` (calibration or mainnet). Ids and block numbers are decimal strings. Token amounts are exact decimal strings in token units, such as 0.312 USDFC; a rail with `decimals: null` is in a token the API does not know, and its amounts stay in base units. Rail rates are per epoch: an epoch is 30 seconds, 2,880 a day. Times are ISO 8601. Addresses are lowercase. A field the indexer has no value for is null. Paginate with `cursor` from `nextCursor`. `search_docs` searches the Filecoin docs at docs.filecoin.io.',
       logger: ctx.logger ?? mcpLogger(ctx.requestId),
     }
   )

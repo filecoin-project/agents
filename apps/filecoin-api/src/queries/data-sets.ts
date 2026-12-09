@@ -11,10 +11,10 @@ import { addr } from './map.ts'
  * REST and MCP input passes through unchanged.
  */
 export interface ListDataSetsParams {
-  owner?: string
-  provider_id?: string
+  payer?: string
+  providerId?: string
   deleted?: boolean
-  with_cdn?: boolean
+  withCdn?: boolean
   limit: number
   cursor?: string
 }
@@ -47,7 +47,7 @@ function mapDataSet(row: DataSetRow): DataSet {
   return {
     dataSetId: row.data_set_id,
     providerId: row.provider_id,
-    owner: addr(row.payer),
+    payer: addr(row.payer),
     source: row.source || null,
     metadata: row.metadata,
     withCdn: row.with_cdn,
@@ -62,7 +62,7 @@ function mapDataSet(row: DataSetRow): DataSet {
   }
 }
 
-/** List data sets, newest id first. `owner` matches the paying client. */
+/** List data sets, newest id first. `payer` matches the paying client. */
 export async function listDataSets(
   db: Db,
   network: Network,
@@ -71,11 +71,11 @@ export async function listDataSets(
   const [id] = params.cursor ? decodeCursor(params.cursor, ['int8']) : []
   const rows = await db.query<DataSetRow>(
     sql`select ${COLUMNS} from ${table(network, 'data_sets')} ${where([
-      params.owner !== undefined && sql`payer = ${params.owner}`,
-      params.provider_id !== undefined &&
-        sql`provider_id = ${params.provider_id}::bigint`,
+      params.payer !== undefined && sql`payer = ${params.payer}`,
+      params.providerId !== undefined &&
+        sql`provider_id = ${params.providerId}::bigint`,
       params.deleted !== undefined && sql`deleted = ${params.deleted}`,
-      params.with_cdn !== undefined && sql`with_cdn = ${params.with_cdn}`,
+      params.withCdn !== undefined && sql`with_cdn = ${params.withCdn}`,
       id !== undefined && sql`data_set_id < ${id}::bigint`,
     ])}
      order by data_set_id desc limit ${params.limit + 1}`

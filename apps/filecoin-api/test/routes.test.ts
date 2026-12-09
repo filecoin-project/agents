@@ -7,14 +7,14 @@ const DATA_ROUTES: [string, Row][] = [
   ['/v1/calibration/status', rows.checkpoint],
   ['/v1/calibration/providers/2', rows.provider],
   [
-    '/v1/calibration/data-sets?owner=0x480c51fe9fc90e01fa742c51300cc29e151a71cd',
+    '/v1/calibration/data-sets?payer=0x480c51fe9fc90e01fa742c51300cc29e151a71cd',
     rows.dataSet,
   ],
   ['/v1/calibration/data-sets/14015', rows.dataSet],
   ['/v1/calibration/data-sets/1/pieces?removed=false', rows.piece],
   ['/v1/calibration/data-sets/1/pieces/0', rows.piece],
   [
-    `/v1/calibration/pieces?cid=${rows.piece.cid}`,
+    `/v1/calibration/pieces?pieceCid=${rows.piece.cid}`,
     { ...rows.piece, ...rows.dataSet, data_set_id: '1' },
   ],
   ['/v1/calibration/rails?state=active', rows.rail],
@@ -113,22 +113,74 @@ describe('rest routes', () => {
     expect(data).toMatchObject({
       railId: '12818',
       state: 'active',
-      paymentRate: '694444444444',
-      totalSettledAmount: '466167361110812764',
-      createdAt: 1770396420,
+      decimals: 18,
+      paymentRate: '0.000000694444444444',
+      fixedLockup: '0',
+      totalSettledAmount: '0.466167361110812764',
+      createdAt: new Date(1770396420 * 1000).toISOString(),
     })
   })
 
-  it('maps piece lookups with owner and provider', async () => {
+  it('keeps base units for a token it does not know', async () => {
+    const { request } = testApp(() => [
+      { ...rows.rail, token: '0x1111111111111111111111111111111111111111' },
+    ])
+    const { data } = (await (
+      await request('/v1/calibration/rails/12818')
+    ).json()) as {
+      data: Record<string, unknown>
+    }
+    expect(data).toMatchObject({
+      decimals: null,
+      paymentRate: '694444444444',
+      totalSettledAmount: '466167361110812764',
+    })
+  })
+
+  it('maps pieces with their root CID and size', async () => {
+    const { request } = testApp(() => [rows.piece])
+    const { data } = (await (
+      await request('/v1/calibration/data-sets/1/pieces/0')
+    ).json()) as {
+      data: Record<string, unknown>
+    }
+    expect(data).toMatchObject({
+      pieceCid: rows.piece.cid,
+      rootCid: rows.piece.ipfs_root_cid,
+      size: 9445754,
+    })
+    expect(data).not.toHaveProperty('cid')
+    expect(data).not.toHaveProperty('rawSize')
+  })
+
+  it('maps session keys to root and session addresses with ISO expiry', async () => {
+    const { request } = testApp(() => [rows.sessionKey])
+    const { data } = (await (
+      await request('/v1/calibration/session-keys')
+    ).json()) as {
+      data: Record<string, unknown>[]
+    }
+    expect(data[0]).toMatchObject({
+      rootAddress: rows.sessionKey.identity,
+      sessionAddress: rows.sessionKey.signer,
+      expiresAt: new Date(1789746124 * 1000).toISOString(),
+      permissions: [
+        { name: 'addPieces', expiresAt: '2026-09-18T15:42:04.000Z' },
+        { name: null, expiresAt: null },
+      ],
+    })
+  })
+
+  it('maps piece lookups with payer and provider', async () => {
     const { request, fake } = testApp(() => [
       { ...rows.piece, payer: rows.dataSet.payer, provider_id: '2' },
     ])
     const res = await request(
-      '/v1/calibration/pieces?owner=0x480C51FE9FC90E01FA742C51300CC29E151A71CD'
+      '/v1/calibration/pieces?payer=0x480C51FE9FC90E01FA742C51300CC29E151A71CD'
     )
     const { data } = (await res.json()) as { data: Record<string, unknown>[] }
     expect(data[0]).toMatchObject({
-      owner: rows.dataSet.payer,
+      payer: rows.dataSet.payer,
       providerId: '2',
     })
     // The Address schema lowercases input before it reaches the query.
@@ -139,7 +191,7 @@ describe('rest routes', () => {
     const { request, fake } = testApp(() => [])
     const hex =
       '0x015591202586bdb70313ae7192454f8e556bf57b22b63b61a6313924334ed80f257e47291a377d351b3e'
-    const res = await request(`/v1/calibration/pieces?cid=${hex}`)
+    const res = await request(`/v1/calibration/pieces?pieceCid=${hex}`)
     expect(res.status).toBe(200)
     expect(fake.queries[0]?.params[0]).toBe(rows.piece.cid)
   })
@@ -147,7 +199,7 @@ describe('rest routes', () => {
   it('queries pieces by the base32 CIDv1 of an IPFS root CID', async () => {
     const { request, fake } = testApp(() => [])
     const res = await request(
-      '/v1/calibration/pieces?ipfs_cid=QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG'
+      '/v1/calibration/pieces?rootCid=QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG'
     )
     expect(res.status).toBe(200)
     expect(fake.queries[0]?.text).toContain('p.ipfs_root_cid = $1')
@@ -159,7 +211,7 @@ describe('rest routes', () => {
   it('names legacy v1 PieceCIDs in the error', async () => {
     const { request } = testApp()
     const res = await request(
-      '/v1/calibration/pieces?cid=baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
+      '/v1/calibration/pieces?pieceCid=baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
     )
     const { error } = (await res.json()) as { error: { message: string } }
     expect(error.message).toContain(
@@ -191,18 +243,18 @@ describe('rest routes', () => {
 
   it.each([
     ['/v1/calibration/pieces', 'invalid_request'],
-    ['/v1/calibration/pieces?cid=notacid', 'invalid_request'],
+    ['/v1/calibration/pieces?pieceCid=notacid', 'invalid_request'],
     [
-      '/v1/calibration/pieces?cid=baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq',
+      '/v1/calibration/pieces?pieceCid=baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq',
       'invalid_request',
     ],
     [
-      '/v1/calibration/pieces?cid=bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy',
+      '/v1/calibration/pieces?pieceCid=bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy',
       'invalid_request',
     ],
-    ['/v1/calibration/pieces?ipfs_cid=notacid', 'invalid_request'],
-    [`/v1/calibration/pieces?ipfs_cid=${rows.piece.cid}`, 'invalid_request'],
-    ['/v1/calibration/data-sets?owner=nope', 'invalid_request'],
+    ['/v1/calibration/pieces?rootCid=notacid', 'invalid_request'],
+    [`/v1/calibration/pieces?rootCid=${rows.piece.cid}`, 'invalid_request'],
+    ['/v1/calibration/data-sets?payer=nope', 'invalid_request'],
     ['/v1/calibration/providers?limit=500', 'invalid_request'],
     ['/v1/calibration/providers/abc', 'invalid_request'],
     ['/v1/calibration/data-sets/99999999999999999999', 'invalid_request'],
@@ -234,7 +286,7 @@ describe('rest routes', () => {
 
   it('reports unknown networks before other validation errors', async () => {
     const { request } = testApp()
-    const res = await request('/v1/filecoin/data-sets?owner=nope')
+    const res = await request('/v1/filecoin/data-sets?payer=nope')
     expect(res.status).toBe(404)
     expect(await res.json()).toMatchObject({
       error: { code: 'unknown_network' },

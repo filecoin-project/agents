@@ -107,6 +107,8 @@ export const rows = {
     piece_id: '0',
     cid: 'bafkzcibfq263oaytvzyzerkprzkwx5l3ek3dwyngge4sim2o3ahsk7shfendo7jvdm7a',
     raw_size: '9445754',
+    ipfs_root_cid:
+      'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
     metadata: null,
     removed: false,
     added_at_block: '3144604',
@@ -138,6 +140,7 @@ export const rows = {
   },
   settlement: {
     rail_id: '12818',
+    token: '0xb3042734b608a1b16e9e86b374a3f3e389b4cdf0',
     block_number: '4121949',
     log_index: 3,
     total_settled_amount: '5999999999996160',

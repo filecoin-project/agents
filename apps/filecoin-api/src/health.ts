@@ -8,10 +8,13 @@ export type NetworkHealth =
   | {
       status: 'ok'
       chainId: number
-      /** Lowest latest block across indexers: data is complete up to here. */
-      blockNumber: number | null
-      /** Latest indexed block per indexer schema. */
-      indexers: Record<string, number | null>
+      /**
+       * Lowest latest block across indexers, as a decimal string: data is
+       * complete up to here.
+       */
+      blockNumber: string | null
+      /** Latest indexed block per indexer schema, as a decimal string. */
+      indexers: Record<string, string | null>
     }
   | { status: 'unavailable' }
   | { status: 'error' }
@@ -51,6 +54,20 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+/**
+ * Lowest of decimal-string block numbers, or `null` when any is `null` or
+ * there are none.
+ */
+function lowestBlock(blocks: (string | null)[]): string | null {
+  let lowest: bigint | undefined
+  for (const block of blocks) {
+    if (block === null) return null
+    const n = BigInt(block)
+    if (lowest === undefined || n < lowest) lowest = n
+  }
+  return lowest === undefined ? null : lowest.toString()
+}
+
 /** Check one network: unconfigured networks are `unavailable`, not errors. */
 async function checkNetwork(
   ctx: HealthContext,
@@ -70,9 +87,7 @@ async function checkNetwork(
     return {
       status: 'ok',
       chainId: status.chainId,
-      blockNumber: blocks.includes(null)
-        ? null
-        : Math.min(...(blocks as number[])),
+      blockNumber: lowestBlock(blocks),
       indexers,
     }
   } catch (error) {
