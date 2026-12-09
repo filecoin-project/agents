@@ -136,8 +136,8 @@ function dagResult(
  *
  * Whichever names an encrypted upload, `get` decrypts it with the session's
  * Grants into the file or folder that was encrypted: a root as it streams,
- * a PieceCID once the piece matched it. `--no-decrypt` keeps the
- * ciphertext, as `encrypted.fee` or the stored CAR.
+ * and a PieceCID from staging after the downloaded piece matches its PieceCID.
+ * `--no-decrypt` keeps the ciphertext, as `encrypted.fee` or the stored CAR.
  *
  * Managed resources come from local state and their first copy's provider.
  * Any other CID resolves through filecoin-api `/get/{cid}`, which redirects

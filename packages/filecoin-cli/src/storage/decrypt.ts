@@ -141,18 +141,13 @@ export type VerifyEnvelopePrefixOptions = {
   envelope: ReadableStream<Uint8Array>
   grants: GetGrants
   network: Network
-  /**
-   * Drain the rest of `envelope` after chunk 0 authenticates (used when the
-   * caller must hash the full piece against a bare PieceCID). When `false`,
-   * cancels `envelope` immediately so the HTTP download stops after chunk 0.
-   */
-  drainRest?: boolean | undefined
   signal?: AbortSignal | undefined
 }
 
 /**
  * Read and authenticate the FEE header and first chunk of `envelope` with the
- * session's Grants, returning the authenticated Keysmith piece labels.
+ * session's Grants, cancelling `envelope` immediately afterward and returning
+ * the authenticated Keysmith piece labels.
  *
  * Authenticating chunk 0's AEAD tag proves that a holder of the upload's key
  * wrote those labels and chunk 0, catching wrong-key, wrong-owner, tampered,
@@ -163,43 +158,22 @@ export type VerifyEnvelopePrefixOptions = {
 export async function verifyEnvelopePrefix(
   options: VerifyEnvelopePrefixOptions
 ): Promise<EnvelopeHeader['labels']> {
-  const { signal, drainRest = false } = options
+  const { signal } = options
   const { resolveKey, state } = wrapKeyResolver(
     credentialKeyResolver({ session: options.grants.session })
   )
-  const source = drainRest ? options.envelope.getReader() : undefined
-  const feed = source
-    ? new ReadableStream<Uint8Array>({
-        async pull(controller) {
-          const next = await source.read()
-          if (next.done) controller.close()
-          else controller.enqueue(next.value)
-        },
-        cancel() {
-          // Leave `source` open so the drain loop can finish hashing the piece.
-        },
-      })
-    : options.envelope
   try {
-    const header = await readAuthenticatedHeader(feed, resolveKey, { signal })
-    if (source) {
-      for (;;) {
-        signal?.throwIfAborted()
-        const next = await source.read()
-        if (next.done) break
-      }
-    }
+    const header = await readAuthenticatedHeader(options.envelope, resolveKey, {
+      signal,
+    })
     return header.labels
   } catch (error) {
-    await source?.cancel(error).catch(() => undefined)
     signal?.throwIfAborted()
     throw decryptFailure(state.error ?? error, {
       key: { kind: 'grants', grants: options.grants, network: options.network },
       group: state.group,
       command: 'share',
     })
-  } finally {
-    source?.releaseLock()
   }
 }
 
@@ -420,13 +394,6 @@ export function decryptFailure(
     return error.cause
   }
   if (error instanceof ShareLinkError) {
-    if (command === 'share') {
-      return new CliError({
-        code: ErrorCodes.decryptFailed,
-        message: `${verb}: ${error.message}.`,
-        details: { reason: error.code },
-      })
-    }
     return shareLinkError(
       error,
       options.key.kind === 'share'

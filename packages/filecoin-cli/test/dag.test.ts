@@ -19,9 +19,9 @@ import * as Digest from 'multiformats/hashes/digest'
 import { sha256 } from 'multiformats/hashes/sha2'
 import {
   DFS_CAR_ACCEPT,
-  decryptCarStream,
   downloadDag,
-  PlainRoot,
+  OutOfOrder,
+  readRootFilePrefix,
 } from '../src/storage/dag.ts'
 import { describe as describeCid } from '../src/storage/pack.ts'
 import { type Block, carFetch, carStream, dfsBlocks } from './dfs-car.ts'
@@ -745,105 +745,114 @@ test('downloadDag reports the decryption error when the decryption fails first',
   assert.deepEqual((await readdir(root)).sort(), ['big.bin', 'big.car'])
 })
 
-test('downloadDag with decrypt rebuilds many repeats inside the probe in linear time', async () => {
+test('readRootFilePrefix verifies blocks and aborts the fetch when read cancels', async () => {
   const root = await tempDir()
-  // One root file that links the same 10-byte leaf 20,000 times: a dups=n
-  // CAR sends the leaf once, and the walk rebuilds every other link from
-  // the bytes the probe holds.
-  const count = 20_000
-  const leafBytes = new Uint8Array(10).fill(7)
-  const leafCid = CID.create(1, Raw.code, await sha256.digest(leafBytes))
-  const fileBytes = encodeDagPb({
-    data: encodeUnixfs({
-      type: 'file',
-      fileSize: BigInt(count * 10),
-      blockSizes: Array.from({ length: count }, () => 10n),
-    }),
-    links: Array.from({ length: count }, () => ({
-      hash: leafCid,
-      name: '',
-      tsize: 10n,
-    })),
-  })
-  const fileCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(fileBytes))
-  const output = join(root, 'out.bin')
-  const started = performance.now()
-  const result = await downloadDag({
-    url: SP_URL,
-    rootCid: fileCid.toString(),
-    output,
-    decrypt: {
-      mode: 'detect',
-      open: () => assert.fail('A plain file is not decrypted.'),
-    },
-    fetch: carFetch(
-      () =>
-        carStream(fileCid, [
-          { cid: fileCid, bytes: fileBytes },
-          { cid: leafCid, bytes: leafBytes },
-        ]),
-      { contentType: 'application/vnd.ipld.car;version=1;order=dfs;dups=n' }
-    ),
-  })
-  const elapsed = performance.now() - started
-  assert.equal(result.size, count * 10)
-  assert.equal((await stat(output)).size, count * 10)
-  // Quadratic reads took over 6 s here; linear ones take well under 1 s.
-  assert.ok(elapsed < 1500, `took ${Math.round(elapsed)} ms`)
-})
+  const source = join(root, 'big.bin')
+  const payload = randomBytes(2_500_000)
+  await writeFile(source, payload)
+  const car = join(root, 'big.car')
+  const { rootCid } = await packFile(source, car)
+  const blocks: Block[] = []
+  for await (const block of dfsBlocks(car)) blocks.push(block)
+  assert.ok(blocks.length >= 4)
 
-test('decryptCarStream names the root file in a size error, with no output path', async () => {
-  const leafBytes = new Uint8Array([1, 2, 3])
-  const leafCid = CID.create(1, Raw.code, await sha256.digest(leafBytes))
-  const fileBytes = encodeDagPb({
-    data: encodeUnixfs({ type: 'file', fileSize: 2n, blockSizes: [2n] }),
-    links: [{ hash: leafCid, name: '', tsize: 3n }],
-  })
-  const fileCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(fileBytes))
-  const blocks = [
-    { cid: fileCid, bytes: fileBytes },
-    { cid: leafCid, bytes: leafBytes },
-  ]
-  // With detect, the walk's error before the envelope is the cause of a
-  // PlainRoot: the root is not an encrypted upload.
-  await assert.rejects(
-    decryptCarStream({
-      root: fileCid,
-      decrypt: {
-        mode: 'detect',
-        open: () => assert.fail('Not an envelope.'),
+  let requestSignal: AbortSignal | undefined
+  const fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    requestSignal = init?.signal ?? undefined
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for await (const chunk of carStream(rootCid, blocks)) {
+          if (requestSignal?.aborted) return
+          controller.enqueue(chunk)
+        }
+        controller.close()
       },
+    })
+    return Promise.resolve(
+      new Response(body, { headers: { 'content-type': DFS_CAR_ACCEPT } })
+    )
+  }) as typeof globalThis.fetch
+
+  const { value } = await readRootFilePrefix({
+    url: SP_URL,
+    rootCid: rootCid.toString(),
+    requireCarType: true,
+    fetch,
+    read: async (envelope) => {
+      const reader = envelope.getReader()
+      const first = await reader.read()
+      await reader.cancel()
+      return first.value
+    },
+  })
+  assert.ok(value && value.length > 0)
+  assert.deepEqual(value, new Uint8Array(payload.subarray(0, value.length)))
+  assert.ok(requestSignal?.aborted, 'fetch signal aborted on cancel')
+
+  // Rejects a tampered block whose bytes do not match its CID.
+  const tampered = blocks.map((block, index) => {
+    if (index !== 1) return block
+    const bytes = new Uint8Array(block.bytes)
+    bytes[0] = (bytes[0] ?? 0) ^ 1
+    return { cid: block.cid, bytes }
+  })
+  await rejectsWith(
+    readRootFilePrefix({
       url: SP_URL,
-      next: async () => blocks.shift(),
-      verify: async () => undefined,
-      stop: () => undefined,
+      rootCid: rootCid.toString(),
+      requireCarType: true,
+      fetch: carFetch(() => carStream(rootCid, tampered)),
+      read: async (envelope) => {
+        const reader = envelope.getReader()
+        await reader.read()
+      },
     }),
-    (error: unknown) => {
-      assert.ok(error instanceof PlainRoot, String(error))
-      assert.ok(error.cause instanceof CliError)
-      assert.equal(error.cause.code, 'verification_failed')
-      assert.match(
-        error.cause.message,
-        /^The root file (is larger than its UnixFS size|has 3 bytes, but its UnixFS size is 2)\.$/
-      )
-      return true
-    }
+    'verification_failed'
   )
 })
 
-test('decryptCarStream reports a DAG-CBOR root with detect as a plain root', async () => {
-  const node = new TextEncoder().encode('not UnixFS')
-  const root = CID.create(1, 0x71, await sha256.digest(node))
-  const blocks = [{ cid: root, bytes: node }]
+test('readRootFilePrefix throws OutOfOrder for non-DFS CARs and calls notFile for folders', async () => {
+  const root = await tempDir()
+  const source = join(root, 'big.bin')
+  await writeFile(source, randomBytes(1_500_000))
+  const car = join(root, 'big.car')
+  const { rootCid } = await packFile(source, car)
+  const reversed = (await storedBlocks(car)).reverse()
+
   await assert.rejects(
-    decryptCarStream({
-      root,
-      decrypt: { mode: 'detect', open: () => assert.fail('Not an envelope.') },
+    readRootFilePrefix({
       url: SP_URL,
-      next: async () => blocks.shift(),
-      verify: async () => undefined,
-      stop: () => undefined,
+      rootCid: rootCid.toString(),
+      requireCarType: false,
+      fetch: carFetch(() => carStream(rootCid, reversed), {
+        contentType: 'application/octet-stream',
+      }),
+      read: async (envelope) => {
+        const reader = envelope.getReader()
+        await reader.read()
+      },
     }),
-    PlainRoot
+    OutOfOrder
+  )
+
+  const dir = await site(root)
+  const { rootCid: dirRoot, fetch: dirFetch } = await served(root, dir)
+  const notFileErr = new CliError({
+    code: 'decrypt_failed',
+    message: 'not a file',
+  })
+  await assert.rejects(
+    readRootFilePrefix({
+      url: SP_URL,
+      rootCid: dirRoot.toString(),
+      requireCarType: true,
+      notFile: () => notFileErr,
+      fetch: dirFetch,
+      read: async (envelope) => {
+        const reader = envelope.getReader()
+        await reader.read()
+      },
+    }),
+    (error) => error === notFileErr
   )
 })
