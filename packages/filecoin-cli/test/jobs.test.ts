@@ -1002,6 +1002,97 @@ test('estimatePut prices both copies and names the second provider', async () =>
   assert.equal(calls.pulls.length + calls.sign, 0)
 })
 
+test('estimatePut warns about a new data set and a missing second copy', async () => {
+  const { backend } = fakeBackend()
+  const ctx = await context(backend)
+  const path = await file(ctx, 'report.pdf', 4096)
+
+  const estimate = await estimatePut({ path, backend, raw: true })
+  assert.deepEqual(
+    estimate.warnings?.map((w) => [w.code, w.providerId]),
+    [
+      ['new_data_set', '7'],
+      ['one_copy', undefined],
+    ]
+  )
+  assert.match(
+    estimate.warnings?.[0]?.message ?? '',
+    /Provider 7 has no data set for this upload/
+  )
+})
+
+test('estimatePut names why choosing the second provider failed', async () => {
+  const { backend } = fakeBackend({ existingDataSet: true })
+  backend.selectSecondaryPlacement = () =>
+    Promise.reject(new Error('ping failed'))
+  const ctx = await context(backend)
+  const path = await file(ctx, 'report.pdf', 4096)
+
+  const estimate = await estimatePut({ path, backend })
+  assert.equal(estimate.secondaryPlacement, undefined)
+  assert.deepEqual(
+    estimate.warnings?.map((w) => w.code),
+    ['one_copy']
+  )
+  assert.match(estimate.warnings?.[0]?.message ?? '', /\(ping failed\)/)
+})
+
+test('estimatePut warns only about the copy that creates a data set', async () => {
+  const { backend } = fakeBackend({
+    existingDataSet: true,
+    secondaryProviders: [8n],
+  })
+  const ctx = await context(backend)
+  const path = await file(ctx, 'report.pdf', 4096)
+
+  const estimate = await estimatePut({ path, backend })
+  assert.equal(estimate.quote?.rateIncreasePerMonth, 121n)
+  assert.deepEqual(
+    estimate.warnings?.map((w) => [w.code, w.providerId]),
+    [['new_data_set', '8']]
+  )
+})
+
+test('put warns on stderr before and after it creates data sets', async () => {
+  const { backend } = fakeBackend({ secondaryProviders: [8n] })
+  const ctx = await context(backend)
+  const warnings: string[] = []
+  ctx.warn = (message) => warnings.push(message)
+  const path = await file(ctx, 'report.pdf', 4096)
+
+  const result = await startPut(ctx, { path, raw: true })
+  assert.deepEqual(
+    result.warnings?.map((w) => [w.code, w.providerId, w.dataSetId]),
+    [
+      ['new_data_set', '7', '100'],
+      ['new_data_set', '8', '100'],
+    ]
+  )
+  assert.equal(warnings.length, 4)
+  assert.match(warnings[0] ?? '', /^Provider 7 has no data set/)
+  assert.match(warnings[1] ?? '', /^Provider 8 has no data set/)
+  assert.match(warnings[2] ?? '', /^Created data set 100 on provider 7/)
+})
+
+test('put into an existing data set warns only about the missing copy', async () => {
+  const { backend } = fakeBackend({ existingDataSet: true })
+  const ctx = await context(backend)
+  const warnings: string[] = []
+  ctx.warn = (message) => warnings.push(message)
+  const path = await file(ctx, 'report.pdf', 4096)
+
+  const result = await startPut(ctx, { path })
+  assert.deepEqual(
+    result.warnings?.map((w) => w.code),
+    ['missing_copy']
+  )
+  assert.deepEqual(warnings, ['Stored 1 of 2 copies; copyFailures says why.'])
+  assert.deepEqual(
+    savedOutcome(ctx, getOperation(ctx.db, result.operationId) as Operation),
+    result
+  )
+})
+
 /** The only failed operation of a context's account. */
 function onlyFailed(ctx: JobContext) {
   const { items } = listOperations(ctx.db, {

@@ -111,12 +111,31 @@ export function fakeBackend(options: FakeOptions = {}) {
     },
     quote: ({ placements }) => {
       calls.quotes.push(placements.map((placement) => placement.providerId))
+      // A new data set costs 120 a month and locks 620; an existing one 1.
+      const copies = placements.map((placement) => {
+        const isNew = placement.dataSetId == null
+        return {
+          providerId: placement.providerId,
+          ...(isNew ? {} : { dataSetId: placement.dataSetId }),
+          rateIncreasePerMonth: isNew ? 120n : 1n,
+          dataSetRatePerMonth: 121n,
+          lockup: isNew ? 620n : 1n,
+        }
+      })
       return Promise.resolve({
         ready: !options.unfunded,
         depositNeeded: options.unfunded ? 10n ** 18n : 0n,
         needsApproval: false,
+        copies,
+        rateIncreasePerMonth: copies.reduce(
+          (sum, copy) => sum + copy.rateIncreasePerMonth,
+          0n
+        ),
         ratePerMonth: 123n,
         lockup: 456n,
+        burnRatePerMonthAfter: 1000n,
+        availableFundsAfter: 2000n,
+        runwayDaysAfter: 47,
         fundingUrl:
           'https://pay.example/console/setup?network=calibration&approval=unlimited',
       })

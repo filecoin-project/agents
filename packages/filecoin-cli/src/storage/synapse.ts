@@ -14,7 +14,7 @@ import {
 } from '@filoz/synapse-core/pdp-verifier'
 import * as Piece from '@filoz/synapse-core/piece'
 import * as SP from '@filoz/synapse-core/sp'
-import { calculateUploadCosts } from '@filoz/synapse-core/utils'
+import { calculateUploadCosts, TIME_CONSTANTS } from '@filoz/synapse-core/utils'
 import * as WarmStorage from '@filoz/synapse-core/warm-storage'
 import { CliError } from 'clipact'
 import type { Address, Chain, Client, Transport } from 'viem'
@@ -24,7 +24,12 @@ import { fundingUrlFor } from '../auth/login.ts'
 import type { SessionKey } from '../auth/session.ts'
 import { ErrorCodes, notFound } from '../errors.ts'
 import { createSecondaryCopyBackend } from './secondary-copy.ts'
-import { type Placement, type StorageBackend, toPlacement } from './types.ts'
+import {
+  type CopyQuote,
+  type Placement,
+  type StorageBackend,
+  toPlacement,
+} from './types.ts'
 
 /**
  * Create the synapse-core storage backend for copies on Curio providers,
@@ -127,8 +132,11 @@ export function createSynapseBackend(
         ready: costs.ready,
         depositNeeded: costs.depositNeeded,
         needsApproval: costs.needsFwssMaxApproval,
+        copies: costs.copies,
+        rateIncreasePerMonth: perMonth(costs.lockups.rateDeltaPerEpoch),
         ratePerMonth: costs.rates.perMonth,
         lockup: costs.lockups.total,
+        ...costs.after,
         fundingUrl: fundingUrlFor(app, costs.account, costs.depositNeeded),
       }
     },
@@ -305,7 +313,9 @@ export function createSynapseBackend(
  * together against the payer's account. synapse-core's `getUploadCosts`
  * prices one data set; this follows synapse-sdk's
  * `calculateMultiContextCosts`, which prices several at once so their
- * deposits are not counted against the same funds twice.
+ * deposits are not counted against the same funds twice. Each copy is also
+ * priced alone for its share, and the account is projected past the upload:
+ * the burn rate, available funds, and runway it leaves.
  *
  * @see https://github.com/FilOzone/synapse-sdk/blob/master/packages/synapse-sdk/src/storage/manager.ts
  * @see https://github.com/FilOzone/synapse-sdk/blob/master/packages/synapse-core/src/warm-storage/get-upload-costs.ts
@@ -340,7 +350,7 @@ async function uploadCosts(
   const debt = Pay.calculateAccountDebt(accountParams)
   const { availableFunds, runwayInEpochs } =
     Pay.resolveAccountState(accountParams)
-  const contexts = placements.map((placement) => {
+  const contextOf = (placement: Placement): UploadContext => {
     const { dataSetId } = placement
     if (dataSetId == null) {
       return { pieceSizes: [size], withCDN: false, dataSet: null }
@@ -360,19 +370,68 @@ async function uploadCosts(
         pdpEndEpoch: dataSet.pdpEndEpoch,
       },
     }
-  })
+  }
+  const contexts = placements.map(contextOf)
+  const accountState = {
+    currentLockupRate: account.lockupRate,
+    debt,
+    availableFunds,
+    runwayInEpochs,
+    fwssMaxApproved: approved,
+  }
   const costs = calculateUploadCosts({
     contexts,
     priceList,
-    account: {
-      currentLockupRate: account.lockupRate,
-      debt,
-      availableFunds,
-      runwayInEpochs,
-      fwssMaxApproved: approved,
-    },
+    account: accountState,
   })
-  return { ...costs, account: { availableFunds, debt, runwayInEpochs } }
+  // Each context priced alone gives that copy's share of the totals.
+  const copies = placements.map((placement): CopyQuote => {
+    const one = calculateUploadCosts({
+      contexts: [contextOf(placement)],
+      priceList,
+      account: accountState,
+    })
+    return {
+      providerId: placement.providerId,
+      ...(placement.dataSetId == null
+        ? {}
+        : { dataSetId: placement.dataSetId }),
+      rateIncreasePerMonth: perMonth(one.lockups.rateDeltaPerEpoch),
+      dataSetRatePerMonth: one.rates.perMonth,
+      lockup: one.lockups.total,
+    }
+  })
+  const rateAfter = account.lockupRate + costs.lockups.rateDeltaPerEpoch
+  const left = availableFunds - costs.lockups.total
+  const availableFundsAfter = left > 0n ? left : 0n
+  return {
+    ...costs,
+    copies,
+    after: {
+      burnRatePerMonthAfter: perMonth(rateAfter),
+      availableFundsAfter,
+      ...(rateAfter > 0n
+        ? {
+            runwayDaysAfter: Number(
+              availableFundsAfter / rateAfter / TIME_CONSTANTS.EPOCHS_PER_DAY
+            ),
+          }
+        : {}),
+    },
+    account: { availableFunds, debt, runwayInEpochs },
+  }
+}
+
+/** One data set's part of a {@link calculateUploadCosts} call. */
+type UploadContext = calculateUploadCosts.ContextType
+
+/**
+ * A per-epoch rate over 30 days, as `filecoin status` counts its burn rate.
+ *
+ * @see https://github.com/FilOzone/synapse-sdk/blob/master/packages/synapse-core/src/pay/get-account-summary.ts
+ */
+function perMonth(ratePerEpoch: bigint): bigint {
+  return ratePerEpoch * TIME_CONSTANTS.EPOCHS_PER_MONTH
 }
 
 /** First piece ID of a confirmed commit. */

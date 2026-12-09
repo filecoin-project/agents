@@ -34,7 +34,7 @@ export type AccountInput = {
 export type JobReporter = Pick<
   // biome-ignore lint/suspicious/noExplicitAny: any command's context
   Context<any, any>,
-  'signal' | 'progress' | 'checkpoint'
+  'signal' | 'progress' | 'checkpoint' | 'log'
 >
 
 /**
@@ -102,7 +102,7 @@ export function accountScope(app: App): AccountScope {
 
 /**
  * Build a job context: a session key holding `scopes`, the synapse-core
- * backend, and the handler's signal, progress, and checkpoint. The operation
+ * backend, and the handler's signal, progress, log, and checkpoint. The operation
  * ID is printed as soon as the job is saved, so it survives a SIGKILL.
  */
 export async function jobContext(
@@ -120,6 +120,7 @@ export async function jobContext(
     stagingDir: app.stagingDir,
     signal: ctx.signal,
     progress: (event) => ctx.progress(event),
+    warn: (message) => ctx.log(`filecoin: warning: ${message}`),
     onOperation: (op) =>
       ctx.checkpoint({ id: op.id, next: [resumeStep(op.id)] }),
   }

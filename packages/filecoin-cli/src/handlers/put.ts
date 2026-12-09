@@ -190,12 +190,31 @@ export default defineHandler(put, async (ctx) => {
                 ready: quote.ready,
                 depositNeeded: formatUsdfc(quote.depositNeeded),
                 needsApproval: quote.needsApproval,
+                rateIncreasePerMonth: formatUsdfc(quote.rateIncreasePerMonth),
                 ratePerMonth: formatUsdfc(quote.ratePerMonth),
                 lockup: formatUsdfc(quote.lockup),
+                newDataSets: quote.copies.filter(
+                  (copy) => copy.dataSetId == null
+                ).length,
+                burnRatePerMonthAfter: formatUsdfc(quote.burnRatePerMonthAfter),
+                availableFundsAfter: formatUsdfc(quote.availableFundsAfter),
+                ...(quote.runwayDaysAfter == null
+                  ? {}
+                  : { runwayDaysAfter: quote.runwayDaysAfter }),
+                copies: quote.copies.map((copy) => ({
+                  providerId: copy.providerId.toString(),
+                  ...(copy.dataSetId == null
+                    ? {}
+                    : { dataSetId: copy.dataSetId.toString() }),
+                  rateIncreasePerMonth: formatUsdfc(copy.rateIncreasePerMonth),
+                  dataSetRatePerMonth: formatUsdfc(copy.dataSetRatePerMonth),
+                  lockup: formatUsdfc(copy.lockup),
+                })),
                 ...(quote.ready ? {} : { fundingUrl: quote.fundingUrl }),
               },
             }
           : {}),
+        ...(estimate.warnings ? { warnings: estimate.warnings } : {}),
         checkedAt: new Date().toISOString(),
       },
     })
