@@ -1,8 +1,8 @@
 import { defineHandler } from 'clipact'
 import { privateKeyToAccount } from 'viem/accounts'
 import { describeGrants, groupOf } from '../../auth/grants.ts'
-import { resolveCredentials } from '../../auth/session.ts'
-import { authorizeUrl, noKeyForGrant } from '../../auth/session-flow.ts'
+import { authorizeUrl, resolveCredentials } from '../../auth/session.ts'
+import { noKeyForGrant } from '../../auth/session-flow.ts'
 import { ls } from '../../commands/grants/ls.ts'
 import { appFor } from '../context.ts'
 
