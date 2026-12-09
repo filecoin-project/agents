@@ -10,7 +10,12 @@ import { indexedBlock, waitForIndexer } from '../src/lib/api/indexer.ts'
  */
 function status(...blocks: (number | null)[]): Schemas['Status'] {
   const checkpoint = (blockNumber: number | null) =>
-    blockNumber === null ? null : { blockNumber, timestamp: 0 }
+    blockNumber === null
+      ? null
+      : {
+          blockNumber: String(blockNumber),
+          timestamp: '2026-12-01T20:31:00.000Z',
+        }
   return {
     network: 'calibration',
     chainId: 314159,

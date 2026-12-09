@@ -111,7 +111,7 @@ describe('results', () => {
       {
         dataSetId: '7',
         providerId: '2',
-        owner: OWNER.toLowerCase(),
+        payer: OWNER.toLowerCase(),
         source: null,
         metadata: null,
         withCdn: null,
@@ -140,8 +140,9 @@ describe('results', () => {
       {
         dataSetId: '7',
         pieceId: '0',
-        cid: CID,
-        rawSize: '1024',
+        pieceCid: CID,
+        rootCid: null,
+        size: 1024,
         metadata: null,
         removed: false,
         addedAtBlock: '101',
@@ -159,21 +160,22 @@ describe('results', () => {
       result.retrievalUrl,
       `https://filecoin-api.example/get/${CID}?network=mainnet&browser=true`
     )
+    assert.equal(result.rawSize, '1024')
     assert.ok(!('owner' in result))
   })
 
-  it('turns session key expiries into ISO dates', () => {
+  it('maps session key addresses and expiries', () => {
     const result = sessionKeyResult({
-      identity: OWNER.toLowerCase(),
-      signer: '0x6551d89b91cb6d777bb638864877ff976f47f1d1',
+      rootAddress: OWNER.toLowerCase(),
+      sessionAddress: '0x6551d89b91cb6d777bb638864877ff976f47f1d1',
       active: true,
-      expiry: '1793889968',
+      expiresAt: '2026-11-05T14:46:08.000Z',
       updatedAtBlock: '4132387',
       permissions: [
         {
           permission: '0x25eb',
-          name: 'CreateDataSet',
-          expiry: '1793889968',
+          name: 'createDataSet',
+          expiresAt: '2026-11-05T14:46:08.000Z',
           active: true,
           origin: 'filecoin-cli',
           blockNumber: '4132387',
@@ -181,14 +183,17 @@ describe('results', () => {
         {
           permission: '0x5415',
           name: null,
-          expiry: '0',
+          expiresAt: null,
           active: false,
           origin: null,
           blockNumber: '4132387',
         },
       ],
     })
+    assert.equal(result.owner, OWNER.toLowerCase())
+    assert.equal(result.signer, '0x6551d89b91cb6d777bb638864877ff976f47f1d1')
     assert.equal(result.expiresAt, '2026-11-05T14:46:08.000Z')
+    assert.equal(result.permissions[0].name, 'createDataSet')
     assert.deepEqual(result.permissions[1], {
       name: '0x5415',
       active: false,

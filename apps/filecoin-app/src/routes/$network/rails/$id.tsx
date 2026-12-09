@@ -23,6 +23,7 @@ import { useRail } from '@/hooks-synapse/use-rail'
 import { ApiError, type Rail } from '@/lib/api/client'
 import { railQuery, settlementsInfinite } from '@/lib/api/queries'
 import {
+  apiAmountToBaseUnits,
   epochToDate,
   formatBps,
   formatEpochs,
@@ -92,9 +93,11 @@ interface RailFields {
   operator: string
   validator: string
   token: string
-  paymentRate: bigint | string
+  /** Payment rate per epoch in base units. */
+  paymentRate: bigint
   lockupPeriod: bigint | string
-  lockupFixed: bigint | string | null
+  /** Fixed lockup in base units. */
+  fixedLockup: bigint
   commissionRateBps: bigint | string
   settledUpTo: bigint | string | null
   endEpoch: bigint | string | null
@@ -116,7 +119,7 @@ function railItems(network: Network, rail: RailFields): DetailItem[] {
     return (
       <>
         {String(value)} (
-        <LocalTime seconds={Math.floor(date.getTime() / 1000)} />)
+        <LocalTime time={date} />)
       </>
     )
   }
@@ -150,7 +153,7 @@ function railItems(network: Network, rail: RailFields): DetailItem[] {
         <TokenAmount
           network={network}
           token={rail.token}
-          value={rail.lockupFixed}
+          value={rail.fixedLockup}
         />
       ),
     },
@@ -208,7 +211,7 @@ function OnChainRail(props: { network: Network; id: string }) {
           token: r.token,
           paymentRate: r.paymentRate,
           lockupPeriod: r.lockupPeriod,
-          lockupFixed: r.lockupFixed,
+          fixedLockup: r.lockupFixed,
           commissionRateBps: r.commissionRateBps,
           settledUpTo: r.settledUpTo,
           endEpoch: r.endEpoch,
@@ -232,8 +235,12 @@ function RailPage(props: { network: Network; rail: Rail }) {
     () => settlementColumns(network, rail.token),
     [network, rail.token]
   )
-  const amount = (value: string | null) => (
-    <TokenAmount network={network} token={rail.token} value={value} />
+  const amount = (value: string) => (
+    <TokenAmount
+      network={network}
+      token={rail.token}
+      value={apiAmountToBaseUnits(value, rail.decimals)}
+    />
   )
 
   return (
@@ -245,7 +252,11 @@ function RailPage(props: { network: Network; rail: Rail }) {
       />
       <Details
         items={[
-          ...railItems(network, rail),
+          ...railItems(network, {
+            ...rail,
+            paymentRate: apiAmountToBaseUnits(rail.paymentRate, rail.decimals),
+            fixedLockup: apiAmountToBaseUnits(rail.fixedLockup, rail.decimals),
+          }),
           { label: 'Total settled', value: amount(rail.totalSettledAmount) },
           {
             label: 'Net paid to payee',
@@ -269,7 +280,10 @@ function RailPage(props: { network: Network; rail: Rail }) {
               '—'
             ),
           },
-          { label: 'Created', value: <LocalTime seconds={rail.createdAt} /> },
+          {
+            label: 'Created',
+            value: <LocalTime time={new Date(rail.createdAt)} />,
+          },
           { label: 'Created at block', value: rail.createdAtBlock },
         ]}
       />

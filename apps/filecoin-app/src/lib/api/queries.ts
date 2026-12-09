@@ -207,7 +207,8 @@ export function dataSetPiecesInfinite(
 }
 
 /**
- * Paginated pieces across data sets. Needs `owner`, `cid` or `provider_id`.
+ * Paginated pieces across data sets. Needs `payer`, `pieceCid`, `rootCid`
+ * or `providerId`.
  *
  * @param network - Filecoin network.
  * @param filters - Piece filters.

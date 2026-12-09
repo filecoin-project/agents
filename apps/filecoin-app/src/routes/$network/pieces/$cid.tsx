@@ -15,7 +15,9 @@ export const Route = createFileRoute('/$network/pieces/$cid')({
   // The page renders its own pending state; only the server waits.
   loader: ({ context: { queryClient }, params: { network, cid } }) =>
     awaitOnServer(
-      queryClient.prefetchInfiniteQuery(piecesInfinite(network, { cid }))
+      queryClient.prefetchInfiniteQuery(
+        piecesInfinite(network, { pieceCid: cid })
+      )
     ),
   component: PiecePage,
 })
@@ -23,7 +25,7 @@ export const Route = createFileRoute('/$network/pieces/$cid')({
 /** Every data set and provider holding a PieceCID. */
 function PiecePage() {
   const { network, cid } = Route.useParams()
-  const query = useInfiniteQuery(piecesInfinite(network, { cid }))
+  const query = useInfiniteQuery(piecesInfinite(network, { pieceCid: cid }))
   const rows = useFlatPages(query.data)
   const columns = useMemo(() => pieceWithDataSetColumns(network), [network])
   const first = rows[0]
@@ -42,7 +44,7 @@ function PiecePage() {
       />
       <Details
         items={[
-          { label: 'Size', value: first ? formatBytes(first.rawSize) : '—' },
+          { label: 'Size', value: first ? formatBytes(first.size) : '—' },
           { label: 'Data sets', value: query.isPending ? '…' : rows.length },
           { label: 'Providers', value: query.isPending ? '…' : providers },
           {

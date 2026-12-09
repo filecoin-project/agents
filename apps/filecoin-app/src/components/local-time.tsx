@@ -1,8 +1,8 @@
 import { useHydrated } from '@tanstack/react-router'
-import { formatTimestamp, UTC_TIMESTAMP_FORMAT } from '@/lib/format'
+import { formatDate, UTC_TIMESTAMP_FORMAT } from '@/lib/format'
 
 /**
- * Format a timestamp in the browser's locale and time zone once the page has
+ * Format a time in the browser's locale and time zone once the page has
  * hydrated, and in UTC before that. The server cannot know the visitor's
  * time zone, so rendering local time there would not match the browser.
  *
@@ -10,18 +10,18 @@ import { formatTimestamp, UTC_TIMESTAMP_FORMAT } from '@/lib/format'
  */
 export function useLocalTime() {
   const hydrated = useHydrated()
-  return (seconds: number | bigint | string) =>
+  return (time: Date) =>
     hydrated
-      ? formatTimestamp(seconds)
-      : `${formatTimestamp(seconds, UTC_TIMESTAMP_FORMAT)} UTC`
+      ? formatDate(time)
+      : `${formatDate(time, UTC_TIMESTAMP_FORMAT)} UTC`
 }
 
 /**
- * A Unix timestamp shown with {@link useLocalTime}.
+ * A time shown with {@link useLocalTime}.
  *
- * @param props.seconds - Unix seconds; integer strings and bigints retain precision.
+ * @param props.time - Time to show, such as `new Date(iso)` for a filecoin-api ISO 8601 time.
  */
-export function LocalTime(props: { seconds: number | bigint | string }) {
+export function LocalTime(props: { time: Date }) {
   const format = useLocalTime()
-  return <>{format(props.seconds)}</>
+  return <>{format(props.time)}</>
 }

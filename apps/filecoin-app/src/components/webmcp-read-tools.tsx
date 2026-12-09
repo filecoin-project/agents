@@ -132,7 +132,7 @@ export function WebMcpReadTools() {
             params: {
               path: { network },
               query: {
-                owner,
+                payer: owner,
                 deleted: data.includeDeleted ? undefined : 'false',
                 limit: data.limit ?? DEFAULT_LIMIT,
                 cursor: data.cursor,
@@ -197,7 +197,7 @@ export function WebMcpReadTools() {
             params: {
               path: { network },
               query: {
-                cid: data.cid,
+                pieceCid: data.cid,
                 limit: data.limit ?? DEFAULT_LIMIT,
                 cursor: data.cursor,
               },
@@ -231,7 +231,7 @@ export function WebMcpReadTools() {
             params: {
               path: { network },
               query: {
-                identity: owner,
+                rootAddress: owner,
                 active: data.includeExpired ? undefined : 'true',
                 limit: data.limit ?? DEFAULT_LIMIT,
                 cursor: data.cursor,

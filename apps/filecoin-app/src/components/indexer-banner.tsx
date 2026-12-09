@@ -28,11 +28,12 @@ export function IndexerBanner(props: { network: Network }) {
     )
   }
 
-  const now = Date.now() / 1000
+  const now = Date.now()
   const lagging =
     data?.indexers.filter(
       (indexer) =>
-        indexer.latest && now - indexer.latest.timestamp >= LAG_SECONDS
+        indexer.latest &&
+        now - Date.parse(indexer.latest.timestamp) >= LAG_SECONDS * 1000
     ) ?? []
   if (lagging.length === 0) {
     return null
@@ -45,7 +46,7 @@ export function IndexerBanner(props: { network: Network }) {
         {lagging.map((indexer) => (
           <span key={indexer.schema}>
             The {indexer.schema} indexer last processed a block{' '}
-            {formatRelative(new Date((indexer.latest?.timestamp ?? 0) * 1000))}.
+            {formatRelative(new Date(indexer.latest?.timestamp ?? 0))}.
           </span>
         ))}
       </AlertDescription>

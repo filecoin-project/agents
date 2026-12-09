@@ -20,7 +20,13 @@ import type {
   SessionKeyEvent,
   Settlement,
 } from '@/lib/api/client'
-import { formatBytes, ratePerDay, shortId, urlHost } from '@/lib/format'
+import {
+  apiAmountToBaseUnits,
+  formatBytes,
+  ratePerDay,
+  shortId,
+  urlHost,
+} from '@/lib/format'
 import type { Network } from '@/lib/networks'
 import { permissionLabel } from '@/lib/permissions'
 
@@ -112,8 +118,8 @@ export function dataSetColumns(network: Network): Column<DataSet>[] {
       header: 'Data set',
       cell: (info) => <DataSetLink id={info.getValue()} network={network} />,
     }),
-    c.accessor('owner', {
-      header: 'Owner',
+    c.accessor('payer', {
+      header: 'Payer',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
     c.accessor('providerId', {
@@ -213,7 +219,7 @@ export function pieceColumns(network: Network): Column<Piece>[] {
       header: 'Piece',
       cell: (info) => <span className="tabular-nums">#{info.getValue()}</span>,
     }),
-    c.accessor('cid', {
+    c.accessor('pieceCid', {
       header: 'PieceCID',
       cell: (info) => <PieceLink cid={info.getValue()} network={network} />,
     }),
@@ -221,10 +227,10 @@ export function pieceColumns(network: Network): Column<Piece>[] {
       id: 'retrieve',
       header: 'Retrieve',
       cell: (info) => (
-        <RetrievalLink cid={info.row.original.cid} network={network} />
+        <RetrievalLink cid={info.row.original.pieceCid} network={network} />
       ),
     }),
-    c.accessor('rawSize', {
+    c.accessor('size', {
       header: 'Size',
       cell: (info) => formatBytes(info.getValue()),
     }),
@@ -253,7 +259,7 @@ export function pieceWithDataSetColumns(
 ): Column<PieceWithDataSet>[] {
   const c = columnHelper<PieceWithDataSet>()
   return c.columns([
-    c.accessor('cid', {
+    c.accessor('pieceCid', {
       header: 'PieceCID',
       cell: (info) => <PieceLink cid={info.getValue()} network={network} />,
     }),
@@ -261,7 +267,7 @@ export function pieceWithDataSetColumns(
       id: 'retrieve',
       header: 'Retrieve',
       cell: (info) => (
-        <RetrievalLink cid={info.row.original.cid} network={network} />
+        <RetrievalLink cid={info.row.original.pieceCid} network={network} />
       ),
     }),
     c.accessor('dataSetId', {
@@ -272,15 +278,15 @@ export function pieceWithDataSetColumns(
       header: 'Piece',
       cell: (info) => <span className="tabular-nums">#{info.getValue()}</span>,
     }),
-    c.accessor('owner', {
-      header: 'Owner',
+    c.accessor('payer', {
+      header: 'Payer',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
     c.accessor('providerId', {
       header: 'Provider',
       cell: (info) => <ProviderLink id={info.getValue()} network={network} />,
     }),
-    c.accessor('rawSize', {
+    c.accessor('size', {
       header: 'Size',
       cell: (info) => formatBytes(info.getValue()),
     }),
@@ -328,7 +334,9 @@ export function railColumns(network: Network): Column<Rail>[] {
           network={network}
           suffix="/day"
           token={info.row.original.token}
-          value={ratePerDay(info.getValue())}
+          value={ratePerDay(
+            apiAmountToBaseUnits(info.getValue(), info.row.original.decimals)
+          )}
         />
       ),
     }),
@@ -338,13 +346,16 @@ export function railColumns(network: Network): Column<Rail>[] {
         <TokenAmount
           network={network}
           token={info.row.original.token}
-          value={info.getValue()}
+          value={apiAmountToBaseUnits(
+            info.getValue(),
+            info.row.original.decimals
+          )}
         />
       ),
     }),
     c.accessor('createdAt', {
       header: 'Created',
-      cell: (info) => <LocalTime seconds={info.getValue()} />,
+      cell: (info) => <LocalTime time={new Date(info.getValue())} />,
     }),
   ])
 }
@@ -360,34 +371,33 @@ export function settlementColumns(
   token: string
 ): Column<Settlement>[] {
   const c = columnHelper<Settlement>()
+  const amount = (value: string, settlement: Settlement) => (
+    <TokenAmount
+      network={network}
+      token={token}
+      value={apiAmountToBaseUnits(value, settlement.decimals)}
+    />
+  )
   return c.columns([
     c.accessor('timestamp', {
       header: 'Date',
-      cell: (info) => <LocalTime seconds={info.getValue()} />,
+      cell: (info) => <LocalTime time={new Date(info.getValue())} />,
     }),
     c.accessor('totalSettledAmount', {
       header: 'Settled',
-      cell: (info) => (
-        <TokenAmount network={network} token={token} value={info.getValue()} />
-      ),
+      cell: (info) => amount(info.getValue(), info.row.original),
     }),
     c.accessor('totalNetPayeeAmount', {
       header: 'Net to payee',
-      cell: (info) => (
-        <TokenAmount network={network} token={token} value={info.getValue()} />
-      ),
+      cell: (info) => amount(info.getValue(), info.row.original),
     }),
     c.accessor('operatorCommission', {
       header: 'Commission',
-      cell: (info) => (
-        <TokenAmount network={network} token={token} value={info.getValue()} />
-      ),
+      cell: (info) => amount(info.getValue(), info.row.original),
     }),
     c.accessor('networkFee', {
       header: 'Network fee',
-      cell: (info) => (
-        <TokenAmount network={network} token={token} value={info.getValue()} />
-      ),
+      cell: (info) => amount(info.getValue(), info.row.original),
     }),
     c.accessor('settledUpTo', {
       header: 'Settled up to',
@@ -413,9 +423,13 @@ function PermissionList(props: { permissions: SessionKey['permissions'] }) {
               : 'rounded-md border px-1.5 text-xs text-muted-foreground line-through'
           }
           key={permission.permission}
-          title={`Expires ${formatTime(permission.expiry)}`}
+          title={
+            permission.expiresAt === null
+              ? undefined
+              : `Expires ${formatTime(new Date(permission.expiresAt))}`
+          }
         >
-          {permission.name ?? permissionLabel(permission.permission)}
+          {permissionLabel(permission.permission)}
         </span>
       ))}
     </span>
@@ -430,12 +444,12 @@ function PermissionList(props: { permissions: SessionKey['permissions'] }) {
 export function sessionKeyColumns(network: Network): Column<SessionKey>[] {
   const c = columnHelper<SessionKey>()
   return c.columns([
-    c.accessor('identity', {
-      header: 'Identity',
+    c.accessor('rootAddress', {
+      header: 'Root address',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
-    c.accessor('signer', {
-      header: 'Signer',
+    c.accessor('sessionAddress', {
+      header: 'Session address',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
     c.accessor('active', {
@@ -444,10 +458,16 @@ export function sessionKeyColumns(network: Network): Column<SessionKey>[] {
         <FlagBadge no="Expired" value={info.getValue()} yes="Active" />
       ),
     }),
-    c.accessor('expiry', {
+    c.accessor('expiresAt', {
       header: 'Expires',
-      cell: (info) =>
-        info.getValue() === '0' ? '—' : <LocalTime seconds={info.getValue()} />,
+      cell: (info) => {
+        const expiresAt = info.getValue()
+        return expiresAt === null ? (
+          '—'
+        ) : (
+          <LocalTime time={new Date(expiresAt)} />
+        )
+      },
     }),
     c.accessor('permissions', {
       header: 'Permissions',
@@ -480,26 +500,28 @@ export function sessionKeyEventColumns(
   return c.columns([
     c.accessor('timestamp', {
       header: 'Date',
-      cell: (info) => <LocalTime seconds={info.getValue()} />,
+      cell: (info) => <LocalTime time={new Date(info.getValue())} />,
     }),
-    c.accessor('identity', {
-      header: 'Identity',
+    c.accessor('rootAddress', {
+      header: 'Root address',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
-    c.accessor('signer', {
-      header: 'Signer',
+    c.accessor('sessionAddress', {
+      header: 'Session address',
       cell: (info) => <Address network={network} value={info.getValue()} />,
     }),
-    c.accessor('expiry', {
+    c.accessor('expiresAt', {
       header: 'Action',
-      cell: (info) =>
-        info.getValue() === '0' ? (
+      cell: (info) => {
+        const expiresAt = info.getValue()
+        return expiresAt === null ? (
           <StatusBadge tone="danger">Revoked</StatusBadge>
         ) : (
           <StatusBadge tone="success">
-            Authorized until <LocalTime seconds={info.getValue()} />
+            Authorized until <LocalTime time={new Date(expiresAt)} />
           </StatusBadge>
-        ),
+        )
+      },
     }),
     c.accessor('permissions', {
       header: 'Permissions',
