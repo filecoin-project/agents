@@ -73,6 +73,7 @@ packages/filecoin-cli/
     │   ├── synapse.ts    StorageBackend built on synapse-core
     │   ├── secondary-copy.ts  the second copy of a put: pull, commit, resume, removal steps
     │   ├── jobs.ts       put and delete jobs, signed commits, resume, dry-run estimate
+    │   ├── warnings.ts   warnings for puts that create data sets
     │   ├── dfs-car.ts    file or folder → DFS-ordered UnixFS CAR stream, in two passes
     │   ├── pack.ts       file walk, importer candidates, block hash check
     │   ├── get.ts        streaming verified download, folder extraction
@@ -207,7 +208,7 @@ Before each mutation, `requireSession` rebuilds the key with `fromSecp256k1` and
 
 `filecoin-cli` comes from `APPLICATION_SOURCE` in `source.ts`, which is also the default session-key name. filecoin-pin uses its own name for both in the same way.
 
-A file becomes a resource of kind `file`, and a folder becomes a resource of kind `folder`. A CAR's resource has a `rootCid`, and a raw file's resource has none. `put` and `ls` print the root CID. CARs and raw files go into separate data sets, because data sets match on their exact metadata keys and only CARs belong in an IPFS-indexed data set. Files stored raw by `filecoin` 0.7.0 and earlier stay in their data sets, and new CARs of files go into the IPFS-indexed one.
+A file becomes a resource of kind `file`, and a folder becomes a resource of kind `folder`. A CAR's resource has a `rootCid`, and a raw file's resource has none. `put` and `ls` print the root CID. CARs and raw files go into separate data sets, because data sets match on their exact metadata keys and only CARs belong in an IPFS-indexed data set. The first raw put on a provider therefore creates a data set there, which costs a flat monthly fee and a locked reserve ([what a put costs](#what-a-put-costs)). Files stored raw by `filecoin` 0.7.0 and earlier stay in their data sets, and new CARs of files go into the IPFS-indexed one.
 
 A file's CAR holds the file with no directory around it, so its root CID is the file's own CID. A file of one 1 MiB chunk or less has a raw block root (`bafkrei…`). A larger file has a UnixFS file node root (`bafybei…`). The operation saves `format` (`car` or `raw`) in its input. It also saves `includeHidden`, which `put --include-hidden` sets to pack a folder's [dot-named entries](#car-packing).
 
@@ -262,7 +263,7 @@ The phase is separate from the operation's execution status, which is `pending`,
    - `--provider` calls `resolveProviderLocations({ providerIds: [id] })`, which reads only that provider from the registry and prefers its data set with matching metadata. At the same time, the CLI reads `isProviderApproved` from the FWSS view contract, because `resolveProviderLocations` does not check approval. The provider must be approved for Warm Storage, but it need not be endorsed. If it is not approved or has no active PDP product, the result is `not_found`. The CLI does not ping it.
    - Without `--provider`, the CLI calls `selectReachableProviders({ requireEndorsedPrimary: true })`. It ranks the endorsed providers, preferring one with an existing data set with matching metadata, pings them all at once, and takes the highest-ranked one that answers. If none answers, the result is `service_unavailable`.
    - Both return the matching data set's `clientDataSetId`, so the CLI does not read the data set.
-   - The CLI picks the [second copy](#second-copy)'s provider in memory, then checks the funding for both copies together. synapse-core's `getUploadCosts` prices one data set, so `synapse.ts` passes both data sets to `calculateUploadCosts` with the account's funds read once, as synapse-sdk's `calculateMultiContextCosts` does. Pricing each copy alone would count the same funds twice. It also returns the account's available funds and debt, which set the funding link's target `balance`. If the account is short, the result is `insufficient_funds` with the console funding link as a `by: "user"` step. Once the check passes, the CLI saves both placements together.
+   - The CLI picks the [second copy](#second-copy)'s provider in memory, then checks the funding for both copies together. synapse-core's `getUploadCosts` prices one data set, so `synapse.ts` passes both data sets to `calculateUploadCosts` with the account's funds read once, as synapse-sdk's `calculateMultiContextCosts` does. Pricing each copy alone would count the same funds twice. It also returns the account's available funds and debt, which set the funding link's target `balance`. It prices each copy alone as well, for the [cost breakdown](#what-a-put-costs). If the account is short, the result is `insufficient_funds` with the console funding link as a `by: "user"` step. Once the check passes, the CLI prints a `new_data_set` warning on stderr for each copy that creates a data set, and saves both placements together.
 4. **Upload.**
    - For a raw file, call `SP.hasPiece` first. It returns `false` only when the provider answers 404. Any other failure stops the put, which a resume retries. If the provider does not have the piece yet, pass a file stream to `SP.uploadPieceStreaming` with `waitForParked: true`. It streams the file without holding the piece in memory, then polls `findPiece` until the provider has parked the piece. Save `stored`, and report the early links as `link` progress.
    - For a CAR, write the CAR in the second pass, in first-seen DFS order with each block once, and pass the stream to `SP.uploadPieceStreaming` without a `pieceCid`. synapse-core hashes the body with `Piece.transformStream` as it sends it, then finalizes the upload with the PieceCID it computed. Save `pieceCid` and `stored` together. The PieceCID is unknown before the upload, so `put` cannot ask `SP.hasPiece` first, and a CAR the provider already holds is uploaded again.
@@ -287,9 +288,34 @@ synapse-sdk 3.0 stores two copies by default, and `put` follows its flow. `stora
 
 A failure before step 4 sends anything moves the copy to another provider, up to three providers in all. The checkpoint records each failed provider in `secondary.failures`, and the next try excludes it. When no provider is left, the put completes with one copy. synapse-sdk also treats a failed secondary as partial success. It tries up to five providers, but each try here can wait for a whole pull. A `commit_rejected` used no nonce, so it also counts as a failed try. Any other failure after the commit is sent fails the operation. A resume then asks FWSS whether the commit landed, the same way as for the first copy, so a copy the payer pays for is never dropped from `copies`.
 
-The result reports a partial put. `requestedCopies` is the number of copies the put asked for, 2. When `resource.copies` has fewer, `copyFailures` lists each provider that failed and its error. `copyFailures` also lists a provider that failed before another one took the copy. `operations resume` reports both fields for a completed put. A put saves the copies it asks for in its input as `copies`.
+The result reports a partial put. `requestedCopies` is the number of copies the put asked for, 2. When `resource.copies` has fewer, `copyFailures` lists each provider that failed and its error, and `warnings` has a `missing_copy` entry, which `put` also prints on stderr. `copyFailures` also lists a provider that failed before another one took the copy. `operations resume` reports both fields for a completed put. A put saves the copies it asks for in its input as `copies`.
 
-To return to one copy, delete `secondary-copy.ts` and the code marked `secondary-copy` in `jobs.ts`, `synapse.ts`, `types.ts`, `operations.ts`, and `handlers/put.ts`. The multi-copy quote, `requestedCopies`, `copyFailures`, and the delete of every copy work for one copy too, so they can stay.
+To return to one copy, delete `secondary-copy.ts` and the code marked `secondary-copy` in `jobs.ts`, `synapse.ts`, `types.ts`, `warnings.ts`, `operations.ts`, and `handlers/put.ts`. The multi-copy quote, `requestedCopies`, `copyFailures`, and the delete of every copy work for one copy too, so they can stay.
+
+### What a put costs
+
+FWSS charges each data set through its own rail. The rate is 2.5 USDFC per TiB a month for the data set's pieces, plus a flat `datasetFeePerMonth` of 0.12 USDFC while the data set holds any piece. An empty data set pays no rate. A new data set also locks a lifecycle reserve of 0.5 USDFC, which pays its create and add-pieces fees and stays locked until the owner terminates the data set. The rail locks 30 days of its rate on top. These are the Calibration prices that `WarmStorage.getPriceList` returned on 2026-12-09.
+
+A small put into an existing data set that holds pieces adds almost nothing: 142 bytes add about 0.0000000003 USDFC a month. A put that creates a data set adds the flat fee and the lockup. On Calibration, the first `--raw` put of a 170-byte file created a data set on each of two providers. It raised the burn rate by 0.24 USDFC a month, from 1.503 to 1.743, and locked 1.24 USDFC, which cut the runway from 80 to 47 days. A put that adds the first piece to an emptied data set adds the flat fee again, but it creates nothing and so gets no warning. Its cost still shows it.
+
+Data sets match on their exact metadata, so a put creates a data set on a provider that has none for its kind of upload: the first CAR put, the first raw put, or the first [encrypted put](#encrypted-puts) under a group key.
+
+`synapse.ts` calls synapse-core's `calculateUploadCosts` once for every copy together, then once for each copy alone. The quote reports these amounts:
+
+- `rateIncreasePerMonth` is `rateDeltaPerEpoch` times 86,400 epochs: what the put adds to the account's lockup rate, which `filecoin status` reports as `burnRatePerMonth`.
+- `ratePerMonth` is synapse-core's `rates.perMonth`: the whole rate of each data set the put touches, after the put and with the flat fee. It is not what the put adds.
+- `lockup` is synapse-core's `lockups.total`: 30 days of the new rate, plus the lifecycle reserve of each new data set and any reserve top-up.
+- `burnRatePerMonthAfter`, `availableFundsAfter`, and `runwayDaysAfter` show the account after the put. The available funds after are the available funds minus `lockup`, and the runway divides them by the burn rate after.
+
+`put` and its dry run report three warnings in `warnings`. `put` also prints each one on stderr as `filecoin: warning: <message>` through clipact's `ctx.log`, because `ctx.progress` rewrites a single status line on a terminal. Neither command asks before it creates a data set.
+
+| Code           | When                                                                                                                                                | Built by                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `new_data_set` | The dry run, and `put` before it uploads, find a copy with no data set to add to. After the commit, the result names each data set the put created. | `warnings.ts`: from the quote's copies, then from each commit of kind `createDataSetAndAddPieces` |
+| `one_copy`     | The dry run found no provider for the second copy. The message gives the reason when the selection failed.                                          | `oneCopyWarning` in `secondary-copy.ts`                                                           |
+| `missing_copy` | `put` kept fewer copies than it asked for.                                                                                                          | `missingCopyWarning` in `secondary-copy.ts`                                                       |
+
+`operations resume` reports the same `warnings` for a completed put.
 
 ### CAR packing
 
@@ -361,8 +387,9 @@ The lock is a compare-and-swap `UPDATE` on `(execution_status, pid)`. If an oper
 `put --dry-run` stores nothing and signs nothing. It lists the input files and runs the first pass of [CAR packing](#car-packing) to measure the CAR and compute its `rootCid`. It writes nothing to disk and reads no file twice. When a session key is available, it also selects both providers and prices both copies together. The result reports these fields:
 
 - `authorization`: `ready`, `login_required`, `login_pending`, `scopes_missing`, or, with `--encrypt`, `grant_required`.
-- The provider and any existing data set, and the same for the second copy in `secondaryProvider`. `secondaryProvider` is absent when no other provider answers.
-- The monthly rate, the lockup, and any deposit needed, for both copies.
+- The provider and any existing data set, and the same for the second copy in `secondaryProvider`. `dataSetId` is absent when the copy creates a data set, and `secondaryProvider` is absent when no other provider answers.
+- In `cost`, what the put adds to the burn rate, the rate of the touched data sets, the lockup, the number of new data sets, any deposit needed, and the account after the put. `cost.copies` prices each copy ([what a put costs](#what-a-put-costs)).
+- In `warnings`, each copy that creates a data set, and a missing second copy.
 - A timestamp.
 
 With `--encrypt`, the dry run runs `planInnerCar` but encrypts and stages nothing. `size` is the most the encrypted CAR can take, from `wrapOverhead`, and there is no `rootCid`: the plaintext root stays private, and the encrypted root exists only once `put` encrypts. `name` is `--name` or `encrypted.fee`, and `encrypted` and `group` say what `put` would write. It prices the upload only when a Grant applies, because the Grant's group key picks the data set.
