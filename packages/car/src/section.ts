@@ -13,6 +13,8 @@ import {
   type Block,
   type CidInput,
   toCidBytes,
+  tryReadSafeVarint,
+  UnixFSError,
   varintLength,
   writeVarint,
 } from '@filecoin-project/unixfs'
@@ -33,6 +35,30 @@ export interface CarBlockInput {
 }
 
 /**
+ * Validate that a decoded CARv1 section length is non-zero and within
+ * `maxSectionBytes`.
+ *
+ * @param length - Decoded section length varint value.
+ * @param maxSectionBytes - Maximum permitted section length in bytes.
+ * @throws {CarError} `invalid-section` when `length` is `0`, or `section-too-large` when it exceeds `maxSectionBytes`.
+ * @internal
+ */
+export function assertSectionLength(
+  length: number,
+  maxSectionBytes: number
+): void {
+  if (length === 0) {
+    throw new CarError('invalid-section', 'CAR section length cannot be 0')
+  }
+  if (length > maxSectionBytes) {
+    throw new CarError(
+      'section-too-large',
+      `CAR section of length ${length} exceeds maxAllowedSectionSize of ${maxSectionBytes}`
+    )
+  }
+}
+
+/**
  * Read a minimal unsigned LEB128 varint (up to 8 bytes / 53-bit safe integer)
  * starting at `offset` in `bytes`.
  *
@@ -49,64 +75,14 @@ export function readCarVarint(
   bytes: Uint8Array,
   offset = 0
 ): [value: number, length: number] | undefined {
-  const len = bytes.length
-  if (offset >= len) return undefined
-
-  const b0 = bytes[offset] as number
-  if (b0 < 0x80) return [b0, 1]
-
-  if (offset + 1 >= len) return undefined
-  const b1 = bytes[offset + 1] as number
-  if (b1 < 0x80) {
-    if (b1 === 0) {
-      throw new CarError('invalid-varint', 'Non-minimal varint encoding')
+  try {
+    return tryReadSafeVarint(bytes, offset)
+  } catch (error) {
+    if (error instanceof UnixFSError) {
+      throw new CarError('invalid-varint', error.message, { cause: error })
     }
-    return [(b0 & 0x7f) | (b1 << 7), 2]
+    throw error
   }
-
-  if (offset + 2 >= len) return undefined
-  const b2 = bytes[offset + 2] as number
-  if (b2 < 0x80) {
-    if (b2 === 0) {
-      throw new CarError('invalid-varint', 'Non-minimal varint encoding')
-    }
-    return [(b0 & 0x7f) | ((b1 & 0x7f) << 7) | (b2 << 14), 3]
-  }
-
-  if (offset + 3 >= len) return undefined
-  const b3 = bytes[offset + 3] as number
-  if (b3 < 0x80) {
-    if (b3 === 0) {
-      throw new CarError('invalid-varint', 'Non-minimal varint encoding')
-    }
-    return [
-      (b0 & 0x7f) | ((b1 & 0x7f) << 7) | ((b2 & 0x7f) << 14) | (b3 << 21),
-      4,
-    ]
-  }
-
-  let value =
-    (b0 & 0x7f) | ((b1 & 0x7f) << 7) | ((b2 & 0x7f) << 14) | ((b3 & 0x7f) << 21)
-  let mult = 268_435_456 // 2^28
-  for (let i = 4; i < 8; i++) {
-    if (offset + i >= len) return undefined
-    const b = bytes[offset + i] as number
-    value += (b & 0x7f) * mult
-    if (b < 0x80) {
-      if (b === 0) {
-        throw new CarError('invalid-varint', 'Non-minimal varint encoding')
-      }
-      if (!Number.isSafeInteger(value)) {
-        throw new CarError(
-          'invalid-varint',
-          'Varint exceeds safe integer range'
-        )
-      }
-      return [value, i + 1]
-    }
-    mult *= 128
-  }
-  throw new CarError('invalid-varint', 'Varint exceeds 8 bytes')
 }
 
 /**
@@ -180,12 +156,7 @@ export function writeCarSection(
  * @param block - Raw block payload bytes.
  */
 export function encodeCarSection(cid: CidInput, block: Uint8Array): Uint8Array {
-  const cidBytes = toCidBytes(cid)
-  const total = cidBytes.length + block.length
-  const prefixLen = varintLength(total)
-  const out = new Uint8Array(prefixLen + total)
-  writeVarint(out, 0, total)
-  out.set(cidBytes, prefixLen)
-  out.set(block, prefixLen + cidBytes.length)
+  const out = new Uint8Array(carSectionLength(cid, block.length))
+  writeCarSection(cid, block, out, 0)
   return out
 }
