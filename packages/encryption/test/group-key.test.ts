@@ -4,7 +4,6 @@ import { GroupKeyChoiceError } from '../src/errors.ts'
 import {
   chooseGroupKey,
   type DataSetInfo,
-  dataSetVisibility,
   defaultGroupKeyId,
   ENCRYPTED_DATA_SET_KEYS,
   encryptedDataSetMetadata,
@@ -58,19 +57,6 @@ describe('encrypted data set metadata', () => {
     for (const key of ENCRYPTED_DATA_SET_KEYS)
       assert.equal(isEncryptedDataSet({ [key]: 'x' }), true)
     assert.equal(isEncryptedDataSet({ source: 'filecoin-cli' }), false)
-  })
-
-  test('visibility follows read and foc/enc', () => {
-    assert.equal(dataSetVisibility({}), 'public')
-    assert.equal(dataSetVisibility({ 'foc/ks': 'x' }), 'public encrypted')
-    assert.equal(
-      dataSetVisibility({ read: 'restricted', 'foc/enc': '1' }),
-      'private'
-    )
-    assert.equal(
-      dataSetVisibility({ read: 'restricted' }),
-      'unknown visibility'
-    )
   })
 })
 

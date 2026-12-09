@@ -69,19 +69,6 @@ export const ENCRYPTED_DATA_SET_KEYS: readonly string[] = Object.freeze([
   ENCRYPTION_VERSION_KEY,
 ])
 
-/** Data set metadata key for who may read its pieces. Absent: providers serve them on open paths. */
-export const READ_KEY = 'read'
-
-/** The only `read` value filecoin-pin writes: pieces are served only on the gated `/download` path. */
-export const READ_RESTRICTED = 'restricted'
-
-/** A data set's visibility, as filecoin-pin's `data-set show` prints it. */
-export type DataSetVisibility =
-  | 'public'
-  | 'public encrypted'
-  | 'private'
-  | 'unknown visibility'
-
 /**
  * Whether a data set's metadata marks it as encrypted, by any of
  * {@link ENCRYPTED_DATA_SET_KEYS}. A plain upload must not reuse such a data set.
@@ -92,24 +79,6 @@ export function isEncryptedDataSet(
   metadata: Readonly<Record<string, string>>
 ): boolean {
   return ENCRYPTED_DATA_SET_KEYS.some((key) => key in metadata)
-}
-
-/**
- * A data set's visibility from its metadata. Any `read` other than
- * `restricted` with `foc/enc` is unknown.
- *
- * @param metadata - The data set's metadata.
- */
-export function dataSetVisibility(
-  metadata: Readonly<Record<string, string>>
-): DataSetVisibility {
-  if (READ_KEY in metadata) {
-    return metadata[READ_KEY] === READ_RESTRICTED &&
-      ENCRYPTION_VERSION_KEY in metadata
-      ? 'private'
-      : 'unknown visibility'
-  }
-  return isEncryptedDataSet(metadata) ? 'public encrypted' : 'public'
 }
 
 /** Keysmith's rules for a group path, as this package states them: the message names no part of the group. */

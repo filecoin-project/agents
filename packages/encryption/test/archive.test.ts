@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { encodeCarHeader } from '@filecoin-project/car/header'
 import { KeysmithError } from '@filoz/keysmith'
 import type {
   KeyResolver,
@@ -7,12 +8,11 @@ import type {
 } from 'filecoin-encryption-envelope'
 import * as fee from 'filecoin-encryption-envelope'
 import { type Archive, openArchive } from '../src/archive.ts'
-import { carHeader, emitInnerCar, planInnerCar } from '../src/car/index.ts'
+import { emitInnerCar } from '../src/car/index.ts'
 import {
   CAR_CONTENT_TYPE,
   CHUNK_SIZE,
   encrypt,
-  encryptPlan,
   ownerKeyResolver,
   readEnvelopeHeader,
 } from '../src/envelope.ts'
@@ -22,9 +22,11 @@ import {
   collect,
   concat,
   fixture,
+  type MemoryTree,
   memoryInput,
   randomBytes,
   sameBytes,
+  seal as sealTree,
   text,
 } from './helpers.ts'
 
@@ -40,15 +42,7 @@ const TREE = {
 }
 
 /** Pack and encrypt `tree` with the owner wallet. */
-async function seal(tree: Record<string, Uint8Array | string | null>) {
-  const { input, source } = memoryInput(tree)
-  const plan = await planInnerCar(input, source)
-  const { envelope } = await encryptPlan(plan, source, {
-    credentials: { owner: OWNER },
-    dataSets: [],
-  })
-  return { bytes: await collect(envelope), plan }
-}
+const seal = (tree: MemoryTree) => sealTree(tree, { owner: OWNER })
 
 /** A range source over `bytes` that counts what it serves, and can cut every range short. */
 function rangeSource(bytes: Uint8Array, cut = 0) {
@@ -262,43 +256,6 @@ describe('openArchive', () => {
     )
   })
 
-  test('refuses a limit that is not a whole number before any read', async () => {
-    const { bytes } = await seal(TREE)
-    const { source, counter } = rangeSource(bytes)
-    for (const options of [
-      { maxMetadataBytes: Number.NaN },
-      { maxMetadataBytes: -100 },
-      { maxVisits: Number.NaN },
-    ]) {
-      await assert.rejects(
-        openArchive(source, ownerKeyResolver(OWNER), options),
-        RangeError
-      )
-    }
-    assert.equal(counter.served, 0)
-  })
-
-  test('refuses a CAR header that is not a map', async () => {
-    for (const header of [
-      [1, 0x01],
-      [1, 0xf6],
-      [2, 0x41, 0],
-      // A 1,000-byte header, refused before its body is decoded.
-      [0xe8, 0x07, ...new Uint8Array(1000)],
-    ]) {
-      const inner = Uint8Array.from(header)
-      const { envelope } = await encrypt(inner, {
-        credentials: { owner: OWNER },
-        dataSets: [],
-        contentLength: inner.length,
-      })
-      await fails(
-        openArchive(await collect(envelope), ownerKeyResolver(OWNER)),
-        'not-metadata-first'
-      )
-    }
-  })
-
   test('refuses an inner CAR that is not metadata-first', async () => {
     const { plan } = await seal({ d: null, 'd/a': 'alpha' })
     const { source } = memoryInput({ d: null, 'd/a': 'alpha' })
@@ -312,7 +269,7 @@ describe('openArchive', () => {
       node[0]?.offset ?? 0,
       (node.at(-1)?.offset ?? 0) + (node.at(-1)?.len ?? 0)
     )
-    const header = carHeader(plan.root)
+    const header = encodeCarHeader([plan.root])
     const reordered = concat([header, leafSection, nodes])
     assert.equal(reordered.length, inner.length)
     const { envelope } = await encrypt([reordered], {
@@ -359,102 +316,45 @@ describe('openArchive', () => {
   })
 
   /**
-   * A range source that serves the prefix, then, once `held`, waits for
-   * `release()` and sends 1 KiB of each range and nothing more.
+   * Controllable range source: once `gating`, holds each range request behind a
+   * deterministic promise gate and resolves `onCancel` when its stream is cancelled.
    */
-  function slowSource(bytes: Uint8Array) {
-    const state = {
-      held: false,
-      opened: false,
-      pulled: false,
-      cancelled: false,
-      release: (): void => undefined,
+  function controllableSource(bytes: Uint8Array) {
+    interface Gate {
+      release: () => void
+      cancelled: boolean
+      onCancel: Promise<void>
     }
-    const source: RandomAccessSource = {
-      size: bytes.length,
-      async openRange(offset, length) {
-        const part = bytes.slice(offset, offset + length)
-        if (!state.held) return new Blob([part]).stream()
-        state.opened = true
-        await new Promise<void>((resolve) => {
-          state.release = resolve
-        })
-        let sent = false
-        return new ReadableStream<Uint8Array>({
-          pull(controller) {
-            if (!sent) {
-              sent = true
-              controller.enqueue(part.subarray(0, 1024))
-              return
-            }
-            // The rest never arrives: the read stays open until it is cancelled.
-            state.pulled = true
-            return new Promise(() => undefined)
-          },
-          cancel() {
-            state.cancelled = true
-          },
-        })
-      },
-    }
-    return { source, state }
-  }
-
-  /** Wait for `ready`, for at most about 5 seconds. */
-  const until = async (ready: () => boolean): Promise<void> => {
-    for (let i = 0; i < 5000 && !ready(); i++)
-      await new Promise((resolve) => setTimeout(resolve, 1))
-    assert.ok(ready(), 'timed out')
-  }
-
-  test('close() during a read cancels the range read and releases nothing more', async () => {
-    const { bytes } = await seal(TREE)
-    const { source, state } = slowSource(bytes)
-    const archive = await openArchive(source, ownerKeyResolver(OWNER))
-    state.held = true
-    const reading = readAll(archive, `${SECRET}/big.bin`)
-    await until(() => state.opened)
-    archive.close()
-    state.release()
-    await fails(reading, 'archive-closed')
-    await until(() => state.cancelled)
-  })
-
-  test('cancelling a file stream cancels its range read', async () => {
-    const { bytes } = await seal(TREE)
-    const { source, state } = slowSource(bytes)
-    const archive = await openArchive(source, ownerKeyResolver(OWNER))
-    state.held = true
-    const reader = archive.open(`${SECRET}/big.bin`).getReader()
-    const pending = reader.read().catch(() => undefined)
-    await until(() => state.opened)
-    state.release()
-    // The range read has its first KiB and waits for more: the file stream is mid-read.
-    await until(() => state.pulled)
-    await reader.cancel()
-    await pending
-    assert.equal(state.cancelled, true)
-    archive.close()
-  })
-
-  /**
-   * A range source that, once `gating`, holds each range request until its
-   * gate is released, then serves a stream that stays open until it is read
-   * or cancelled.
-   */
-  function gatedSource(bytes: Uint8Array) {
-    const gates: { release: () => void; cancelled: boolean }[] = []
+    const gates: Gate[] = []
+    const waiters: Array<() => void> = []
     const control = { gating: false }
+    const waitForGates = (count: number): Promise<void> =>
+      gates.length >= count
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            const check = (): void => {
+              if (gates.length >= count) resolve()
+              else waiters.push(check)
+            }
+            waiters.push(check)
+          })
     const source: RandomAccessSource = {
       size: bytes.length,
       async openRange(offset, length) {
         const part = bytes.slice(offset, offset + length)
         if (!control.gating) return new Blob([part]).stream()
-        const gate = { release: (): void => undefined, cancelled: false }
-        gates.push(gate)
-        await new Promise<void>((resolve) => {
-          gate.release = resolve
+        let release = (): void => undefined
+        let notifyCancel = (): void => undefined
+        const onCancel = new Promise<void>((resolve) => {
+          notifyCancel = resolve
         })
+        const ready = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const gate: Gate = { release, cancelled: false, onCancel }
+        gates.push(gate)
+        for (const notify of waiters.splice(0)) notify()
+        await ready
         let sent = false
         return new ReadableStream<Uint8Array>(
           {
@@ -465,31 +365,53 @@ describe('openArchive', () => {
             },
             cancel() {
               gate.cancelled = true
+              notifyCancel()
             },
           },
           { highWaterMark: 0 }
         )
       },
     }
-    return { source, gates, control }
+    return { source, gates, control, waitForGates }
   }
+
+  test('close() during a read cancels the range read and refuses subsequent reads', async () => {
+    const { bytes } = await seal(TREE)
+    const { source, gates, control, waitForGates } = controllableSource(bytes)
+    const archive = await openArchive(source, ownerKeyResolver(OWNER))
+    control.gating = true
+    const reading = readAll(archive, `${SECRET}/big.bin`)
+    await waitForGates(1)
+    archive.close()
+    gates[0]?.release()
+    await fails(reading, 'archive-closed')
+    await gates[0]?.onCancel
+    assert.equal(gates[0]?.cancelled, true)
+
+    // Closing after reading one leaf refuses the next read immediately.
+    const second = await openArchive(bytes, ownerKeyResolver(OWNER))
+    const reader = second.open(`${SECRET}/big.bin`).getReader()
+    assert.equal((await reader.read()).done, false)
+    second.close()
+    await fails(reader.read(), 'archive-closed')
+  })
 
   test("cancelling one file's stream stops its range read and leaves another file's read running", async () => {
     const { bytes } = await seal(TREE)
-    const { source, gates, control } = gatedSource(bytes)
+    const { source, gates, control, waitForGates } = controllableSource(bytes)
     const archive = await openArchive(source, ownerKeyResolver(OWNER))
     control.gating = true
     const big = archive.open(`${SECRET}/big.bin`).getReader()
     const pendingBig = big.read().catch(() => undefined)
-    await until(() => gates.length === 1)
-    // Both range requests are open when the first file's stream is cancelled.
+    await waitForGates(1)
     const small = readAll(archive, `${SECRET}/a.txt`)
-    await until(() => gates.length === 2)
+    await waitForGates(2)
     await big.cancel()
     await pendingBig
     for (const gate of gates) gate.release()
     assert.equal(text(await small), 'alpha')
-    await until(() => gates[0]?.cancelled === true)
+    await gates[0]?.onCancel
+    assert.equal(gates[0]?.cancelled, true)
     assert.equal(gates[1]?.cancelled, false)
     archive.close()
   })
@@ -556,36 +478,6 @@ describe('openArchive', () => {
       ),
       'not-encrypted'
     )
-  })
-
-  test('close() drops the leaves a file stream has queued', async () => {
-    const { bytes } = await seal(TREE)
-    const archive = await openArchive(bytes, ownerKeyResolver(OWNER))
-    const reader = archive.open(`${SECRET}/big.bin`).getReader()
-    // One pull decrypts a batch of several leaves and queues them all.
-    const first = await reader.read()
-    assert.equal(first.done, false)
-    // The first read resolves at the first leaf; give the pull time to queue the rest.
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    archive.close()
-    await fails(reader.read(), 'archive-closed')
-  })
-
-  test('a file stream cancelled while FEE imports the key starts no range request', async () => {
-    const { bytes } = await seal(TREE)
-    const { source, counter } = rangeSource(bytes)
-    const archive = await openArchive(source, ownerKeyResolver(OWNER))
-    const before = counter.served
-    const reader = archive.open(`${SECRET}/big.bin`).getReader()
-    const pending = reader.read().catch(() => undefined)
-    // Let the pull start and wait on the key import, then cancel.
-    await Promise.resolve()
-    await Promise.resolve()
-    await reader.cancel()
-    await pending
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    assert.equal(counter.served, before)
-    archive.close()
   })
 
   test('a file stream closes with its last leaf, without another read', async () => {

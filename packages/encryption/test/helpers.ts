@@ -3,13 +3,15 @@
  * interfaces, and stream helpers, for tests.
  */
 
-import type {
-  InnerCarInput,
-  InputEntry,
-  InputSource,
-  UnpackSink,
-  UnpackTree,
+import {
+  type InnerCarInput,
+  type InputEntry,
+  type InputSource,
+  planInnerCar,
+  type UnpackSink,
+  type UnpackTree,
 } from '../src/car/index.ts'
+import { type Credentials, encryptPlan } from '../src/envelope.ts'
 
 /** A file or folder held in memory: path to bytes, or to `null` for a directory. */
 export type MemoryTree = Record<string, Uint8Array | string | null>
@@ -202,3 +204,19 @@ export async function fixture(name: string): Promise<Uint8Array> {
 
 /** A signal that never aborts, for a test that calls a key resolver itself, as FEE would. */
 export const LIVE: AbortSignal = new AbortController().signal
+
+/** Pack and encrypt `tree` with `credentials`, returning the envelope bytes, plan, labels, and metadata. */
+export async function seal(
+  tree: MemoryTree,
+  credentials: Credentials,
+  group?: string
+) {
+  const { input, source } = memoryInput(tree)
+  const plan = await planInnerCar(input, source)
+  const sealed = await encryptPlan(plan, source, {
+    credentials,
+    dataSets: [],
+    group,
+  })
+  return { ...sealed, bytes: await collect(sealed.envelope), plan }
+}

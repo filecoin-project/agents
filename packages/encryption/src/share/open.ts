@@ -9,7 +9,6 @@
  */
 
 import {
-  type ClaimChain,
   decodeDelivery,
   decodeGrant,
   type Grant,
@@ -18,7 +17,6 @@ import {
   keyForEnvelope,
   openDelivery,
   type PieceMetadata,
-  pieceMetadata,
   pieceNode,
   unwrapWith,
 } from '@filoz/keysmith'
@@ -53,49 +51,6 @@ const expired = (expires: number): ShareLinkError =>
 const otherUpload = (): ShareLinkError =>
   new ShareLinkError('other-upload', 'This share is for another upload')
 
-/**
- * The labels of the piece a chain ends at: the salt from its final piece
- * link, and the group from the group link above the chain's first piece link.
- * Undefined for a chain that doesn't end at a piece.
- */
-function claimedPiece(chain: ClaimChain): PieceMetadata | undefined {
-  const last = chain.links.at(-1)?.node
-  if (last?.startsWith('piece:') !== true) return undefined
-  const first = chain.links.findIndex((link) => link.node.startsWith('piece:'))
-  const above = chain.links[first - 1]?.node
-  try {
-    return pieceMetadata(
-      { owner: chain.owner, groupKeyId: chain.groupKeyId },
-      {
-        salt: last.slice('piece:'.length) as Hex,
-        ...(above?.startsWith('group:') === true && {
-          group: above.slice('group:'.length),
-        }),
-      }
-    )
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Whether a Delivery opens in full for `labels`: every signature, the
- * wrapped key, and its commitment. Only to classify an error: the key it
- * opens is zeroed, never returned.
- */
-async function opensFor(
-  T: Hex,
-  payload: Uint8Array,
-  labels: PieceMetadata
-): Promise<boolean> {
-  try {
-    ;(await openDelivery(T, payload, { piece: labels })).key.fill(0)
-    return true
-  } catch {
-    return false
-  }
-}
-
 /** A share's payload, opened with T: the shared key and the Grant that names its owner, group key, and node. */
 interface OpenedPayload {
   key: Uint8Array
@@ -113,19 +68,10 @@ interface InspectedPayload {
 }
 
 /**
- * Open a share's payload with T. It checks in the order filecoin-pin and the
- * viewer do: T opens the payload, a Delivery hasn't expired, and only then
- * that the share is for this upload, `piece`, when given.
- *
- * A Delivery is opened with Keysmith's `openDelivery`, so one that opens
- * verifies its signatures once. One that doesn't open is checked with
- * `inspectDelivery`, which needs no piece labels: every signature, every step
- * it can decide, the bearer, and that the Grant names the final claim. So a
- * damaged Delivery is `damaged-link` whatever upload it is checked against,
- * and a Delivery that fails only for `piece` is another upload's when it opens
- * in full for the piece its chain names. Without `piece`, a Delivery with a
- * link that narrows a group to the piece returns its verified owner and no
- * key.
+ * Open a share's payload with T. A Delivery is opened once via `openDelivery`
+ * and its `KeysmithError.code` mapped directly; `inspectDelivery` is used only
+ * when `piece` is absent (`shareOwner`) and a group-narrowed link requires
+ * piece labels.
  *
  * @see https://github.com/FilOzone/synapse-sdk/tree/master/packages/keysmith#inspecting-before-fetching-a-pieces-labels
  */
@@ -183,27 +129,36 @@ async function openPayload(
       share.payload,
       piece == null ? {} : { piece }
     )
-  } catch {
-    // A cancelled stream opens nothing more to find out why.
+  } catch (error) {
     signal?.throwIfAborted()
-    // Find out why, in the viewer's order: T, every signature and step, the expiry, then the piece.
-    let inspected: Awaited<ReturnType<typeof inspectDelivery>>
-    try {
-      inspected = await inspectDelivery(bearer, share.payload)
-    } catch (error) {
-      if (error instanceof KeysmithError && error.code === 'wrong-bearer')
-        throw wrongAccessKey()
+    if (
+      piece == null &&
+      error instanceof KeysmithError &&
+      error.code === 'needs-piece-labels'
+    ) {
+      let inspected: Awaited<ReturnType<typeof inspectDelivery>>
+      try {
+        inspected = await inspectDelivery(bearer, share.payload)
+      } catch (inspectError) {
+        if (
+          inspectError instanceof KeysmithError &&
+          inspectError.code === 'wrong-bearer'
+        )
+          throw wrongAccessKey()
+        throw damaged('The share does not verify')
+      }
+      if (inspected.expired) throw expired(inspected.chain.expires)
+      if (inspected.uncheckedLinks.length > 0)
+        return { owner: getAddress(inspected.owner) }
       throw damaged('The share does not verify')
     }
-    if (inspected.expired) throw expired(inspected.chain.expires)
-    if (piece == null && inspected.uncheckedLinks.length > 0)
-      return { owner: getAddress(inspected.owner) }
-    // A cancel during the inspection starts no second open.
-    signal?.throwIfAborted()
-    // Another upload only if the Delivery opens in full for the piece it names, so a damaged one is damaged for every upload.
-    const claimed = piece == null ? undefined : claimedPiece(inspected.chain)
-    if (claimed != null && (await opensFor(T, share.payload, claimed)))
-      throw otherUpload()
+    if (error instanceof KeysmithError) {
+      if (error.code === 'wrong-bearer' || error.code === 'unwrap-failed')
+        throw wrongAccessKey()
+      if (error.code === 'piece-mismatch') throw otherUpload()
+      if (error.code === 'expired')
+        throw expired(typeof error.value === 'number' ? error.value : 0)
+    }
     throw damaged('The share does not verify')
   }
   // Keysmith opens an expired chain and says so; a share's expiry is what its sender set, so it is refused.

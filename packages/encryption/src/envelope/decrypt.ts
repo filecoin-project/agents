@@ -27,42 +27,6 @@ import { DecryptError } from '../internal/error-classes.ts'
 import { format1Message } from '../internal/format1.ts'
 import type { EnvelopeHeader } from './header.ts'
 
-/**
- * Tell FEE's 64 GiB limit apart from a cut download: FEE throws its base
- * length error for both. FEE checks a declared length against the limit
- * before it calls the resolver, and checks a final chunk too short for its tag
- * only after, so the base error with no resolver call is the limit. Past the
- * header, only a count of the bytes tells them apart. Call `resolving` when
- * FEE calls the resolver, and pipe the envelope through `stream`, which only
- * counts.
- */
-function lengthWatch(): {
-  stream: TransformStream<Uint8Array, Uint8Array>
-  resolving: () => void
-  pastLimit: (error: unknown) => boolean
-} {
-  let resolved = false
-  let received = 0
-  const stream = new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      received += chunk.length
-      controller.enqueue(chunk)
-    },
-  })
-  const pastLimit = (error: unknown): boolean =>
-    error instanceof fee.errors.InvalidCiphertextLengthError &&
-    !(error instanceof fee.errors.TruncatedCiphertextError) &&
-    !(error instanceof fee.errors.ExcessCiphertextError) &&
-    (!resolved || received > fee.constants.MAX_ENCODED_OBJECT_SIZE)
-  return {
-    stream,
-    resolving: () => {
-      resolved = true
-    },
-    pastLimit,
-  }
-}
-
 /** Options for {@link decrypt}. */
 export interface DecryptOptions {
   /** Cancels the decryption, and the key resolver through FEE's signal. */
@@ -89,11 +53,11 @@ export function decrypt(
   resolveKey: fee.KeyResolver,
   options: DecryptOptions = {}
 ): ReadableStream<Uint8Array> {
-  let resolved: Uint8Array | undefined
+  let resolvedKey: Uint8Array | undefined
+  let resolved = false
   let ended = false
-  const lengths = lengthWatch()
   const resolver: fee.KeyResolver = async (info, signal) => {
-    lengths.resolving()
+    resolved = true
     // FEE refuses any scheme but chunked before it calls a resolver.
     if (info.contentType !== CAR_CONTENT_TYPE)
       throw new DecryptError('not-encrypted', NOT_ENCRYPTED)
@@ -103,7 +67,7 @@ export function decrypt(
       key.fill(0)
       throw new DecryptError('decrypt-failed', 'The decryption was cancelled')
     }
-    resolved = key
+    resolvedKey = key
     return key
   }
   const pair = fee.decrypt(
@@ -112,9 +76,7 @@ export function decrypt(
   )
   let ciphertext: ReadableStream<Uint8Array>
   try {
-    ciphertext = toStream(envelope)
-      .pipeThrough(lengths.stream)
-      .pipeThrough(pair)
+    ciphertext = toStream(envelope).pipeThrough(pair)
   } catch (error) {
     // A locked envelope stream throws here, before any key exists.
     throw toDecryptError(error)
@@ -123,10 +85,13 @@ export function decrypt(
     ciphertext,
     () => {
       ended = true
-      resolved?.fill(0)
+      resolvedKey?.fill(0)
     },
     (error) =>
-      lengths.pastLimit(error)
+      !resolved &&
+      error instanceof fee.errors.InvalidCiphertextLengthError &&
+      !(error instanceof fee.errors.TruncatedCiphertextError) &&
+      !(error instanceof fee.errors.ExcessCiphertextError)
         ? new DecryptError(
             'wrong-key-or-modified',
             'The encrypted upload is larger than the 64 GiB an upload can be'

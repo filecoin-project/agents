@@ -9,13 +9,10 @@
 
 export {
   type CarLayout,
-  carHeader,
-  DAG_PB_CODEC,
   DEFAULT_MAX_METADATA_BYTES,
   DEFAULT_MAX_OUTPUT_BYTES,
   DEFAULT_MAX_TOTAL_PATH_BYTES,
   DEFAULT_MAX_VISITS,
-  encodeVarint,
   type FileLeaf,
   type FilePlacement,
   isUnsafeName,
@@ -29,9 +26,6 @@ export {
   MAX_PATH_BYTES,
   type MetadataNode,
   type NameOptions,
-  RAW_CODEC,
-  SHA256_CODE,
-  sectionLength,
 } from './layout.ts'
 export {
   emitInnerCar,

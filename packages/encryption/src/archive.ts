@@ -20,13 +20,17 @@
  * @module
  */
 
+import { encodeCarSectionHeader } from '@filecoin-project/car/section'
+import {
+  DAG_PB_CODEC,
+  equalBytes,
+  RAW_CODEC,
+} from '@filecoin-project/unixfs/cid'
 import * as fee from 'filecoin-encryption-envelope'
 import { CID } from 'multiformats/cid'
 import {
   type CarLayout,
-  DAG_PB_CODEC,
   DEFAULT_MAX_METADATA_BYTES,
-  encodeVarint,
   type FileLeaf,
   type FilePlacement,
   type LayoutOptions,
@@ -34,9 +38,7 @@ import {
   limitOption,
   MAX_LEAF_BYTES,
   type MetadataNode,
-  RAW_CODEC,
 } from './car/layout.ts'
-import { equalBytes } from './internal/bytes.ts'
 import {
   checkHeaderLength,
   parseCarHeader,
@@ -509,16 +511,6 @@ function batches(leaves: readonly FileLeaf[], maxBatch: number): Run[] {
   return out
 }
 
-/** The bytes a leaf's section starts with: its varint and its CID. */
-function sectionHead(item: FileLeaf): Uint8Array {
-  const { cid } = item.leaf
-  const prefix = encodeVarint(cid.bytes.length + item.len)
-  const head = new Uint8Array(prefix.length + cid.bytes.length)
-  head.set(prefix)
-  head.set(cid.bytes, prefix.length)
-  return head
-}
-
 /**
  * The leaves of a file that hold bytes of a range. The leaves are in file
  * order, so a binary search finds the first one, and the scan stops at the
@@ -615,7 +607,10 @@ function readFile(
             item.leaf.offset - start,
             item.leaf.dataOffset - start
           )
-          if (!equalBytes(head, sectionHead(item))) throw notMetadataFirst()
+          if (
+            !equalBytes(head, encodeCarSectionHeader(item.leaf.cid, item.len))
+          )
+            throw notMetadataFirst()
           // A copy, so the batch can be zeroed once spent or abandoned.
           const bytes = data.slice(
             item.leaf.dataOffset - start,

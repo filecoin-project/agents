@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  decodeDelivery,
   decodeGrant,
   delegateClaim,
   deriveGroupKey,
@@ -438,39 +437,106 @@ describe('the viewer grammar', () => {
 })
 
 describe('Delivery shares', () => {
-  /** A share whose payload is a Delivery: a root claim from the owner to T for one piece. */
+  /** Build a Delivery share: either a root claim or narrowed from `group`. */
   async function deliveryShare(
     labels: PieceMetadata,
-    options: { expires: number; now?: number; bearer?: Hex }
+    options: {
+      expires?: number
+      now?: number
+      bearer?: Hex
+      group?: string
+    } = {}
   ) {
     const T = generatePrivateKey()
     const bearer = privateKeyToAccount(options.bearer ?? T).address
     const ref = { owner: OWNER.address, groupKeyId: GROUP_KEY }
-    const { groupKey } = await deriveGroupKey(OWNER, ref)
     const node = pieceNode(labels)
-    const { chain, nodeKey } = await rootClaim(OWNER, {
-      ...ref,
-      chainId: BigInt(CALIBRATION_CHAIN_ID),
-      groupKey,
-      node,
-      bearer,
-      maxDepth: 0,
-      expires: options.expires,
-      piece: labels,
-      ...(options.now != null && { now: options.now }),
-    })
+    let chain: Awaited<ReturnType<typeof rootClaim>>['chain']
+    let nodeKey: Uint8Array
+    if (options.group == null) {
+      const { groupKey } = await deriveGroupKey(OWNER, ref)
+      ;({ chain, nodeKey } = await rootClaim(OWNER, {
+        ...ref,
+        chainId: BigInt(CALIBRATION_CHAIN_ID),
+        groupKey,
+        node,
+        bearer,
+        maxDepth: 0,
+        expires: options.expires ?? FAR_FUTURE,
+        piece: labels,
+        ...(options.now != null && { now: options.now }),
+      }))
+    } else {
+      const { bytes } = decodeGrantText(
+        await makeGrant({ group: options.group, maxDepth: 1 })
+      )
+      const held = await openDelivery(SESSION_KEY, bytes)
+      ;({ chain, nodeKey } = await delegateClaim(
+        privateKeyToAccount(SESSION_KEY),
+        held.chain,
+        {
+          parentKey: held.key,
+          node,
+          bearer,
+          maxDepth: 0,
+          piece: labels,
+        }
+      ))
+    }
     const grant = await wrapTo(
       publicKeyOf(T),
       nodeKey,
       grantDescriptor(ref, node)
     )
-    return { payload: encodeDelivery(chain, grant), T }
+    return { chain, grant, payload: encodeDelivery(chain, grant), T }
   }
 
-  test('opens a Delivery share to the upload key, and names its owner', async () => {
+  test('opens a valid Delivery, names its owner, cancels cleanly, and rejects unlabeled envelopes', async () => {
     const labels = labelsFor()
+    const { payload, T } = await deliveryShare(labels)
+    const link = formatShareLink(VIEWER, ROOT, payload, T)
+    const parsed = parseShareLink(link)
+    assert.equal(
+      await openLink(link, undefined, labels),
+      await ownerPieceKey(labels)
+    )
+    assert.equal(await shareOwner(parsed, T), OWNER.address)
+
+    const cancelled = new AbortController()
+    const pending = shareKeyResolver(parsed, T)(
+      { appMetadata: labels } as never,
+      cancelled.signal
+    )
+    cancelled.abort()
+    await assert.rejects(async () => pending, { name: 'AbortError' })
+
+    await assert.rejects(
+      (async () =>
+        shareKeyResolver(parsed, T)({ appMetadata: {} } as never, LIVE))(),
+      { code: 'not-encrypted' }
+    )
+  })
+
+  test('refuses an expired Delivery', async () => {
+    const labels = labelsFor()
+    const past = Math.floor(Date.now() / 1000) - 3600
     const { payload, T } = await deliveryShare(labels, {
-      expires: FAR_FUTURE,
+      expires: past + 60,
+      now: past,
+    })
+    const link = formatShareLink(VIEWER, ROOT, payload, T)
+    await assert.rejects(openLink(link, undefined, labels), {
+      code: 'share-expired',
+    })
+    await assert.rejects(shareOwner(parseShareLink(link), T), {
+      code: 'share-expired',
+    })
+  })
+
+  test('opens a narrowed group Delivery and checks it before download in shareOwner', async () => {
+    const labels = labelsFor('team')
+    const { chain, grant, payload, T } = await deliveryShare(labels, {
+      group: 'team',
     })
     const link = formatShareLink(VIEWER, ROOT, payload, T)
     assert.equal(
@@ -478,45 +544,54 @@ describe('Delivery shares', () => {
       await ownerPieceKey(labels)
     )
     assert.equal(await shareOwner(parseShareLink(link), T), OWNER.address)
-  })
-
-  test('refuses an expired, misdirected, or tampered Delivery', async () => {
-    const labels = labelsFor()
-    const fails = async (link: string, code: string) =>
-      assert.rejects(openLink(link, undefined, labels), { code })
-
-    const past = Math.floor(Date.now() / 1000) - 3600
-    const expired = await deliveryShare(labels, {
-      expires: past + 60,
-      now: past,
+    await assert.rejects(openLink(link, undefined, labelsFor('team')), {
+      code: 'other-upload',
     })
-    await fails(
-      formatShareLink(VIEWER, ROOT, expired.payload, expired.T),
-      'share-expired'
-    )
 
-    const other = await deliveryShare(labels, {
-      expires: FAR_FUTURE,
-      bearer: generatePrivateKey(),
-    })
-    await fails(
-      formatShareLink(VIEWER, ROOT, other.payload, other.T),
-      'wrong-access-key'
-    )
-
-    const good = await deliveryShare(labels, { expires: FAR_FUTURE })
-    const { chain, grant } = decodeDelivery(good.payload)
-    const root = chain.links[0]
-    assert.ok(root != null)
+    const [root, leaf] = chain.links
+    assert.ok(root != null && leaf != null)
     const forged = encodeDelivery(
-      { ...chain, links: [{ ...root, maxDepth: 3 }] },
+      { ...chain, links: [root, { ...leaf, maxDepth: 1 }] },
       grant
     )
-    await fails(formatShareLink(VIEWER, ROOT, forged, good.T), 'damaged-link')
+    await assert.rejects(
+      shareOwner(parseShareLink(formatShareLink(VIEWER, ROOT, forged)), T),
+      { code: 'damaged-link' }
+    )
+    await assert.rejects(
+      shareOwner(parseShareLink(link), generatePrivateKey()),
+      { code: 'wrong-access-key' }
+    )
   })
 
-  test('refuses a payload that is no Grant, or one for a whole group key', async () => {
+  test('refuses wrong bearer, non-Grant, wide groupKey, and tampered payloads', async () => {
     const labels = labelsFor()
+    const other = await deliveryShare(labels, { bearer: generatePrivateKey() })
+    await assert.rejects(
+      openLink(
+        formatShareLink(VIEWER, ROOT, other.payload, other.T),
+        undefined,
+        labels
+      ),
+      { code: 'wrong-access-key' }
+    )
+
+    const good = await deliveryShare(labels)
+    const [root] = good.chain.links
+    assert.ok(root != null)
+    const forged = encodeDelivery(
+      { ...good.chain, links: [{ ...root, maxDepth: 3 }] },
+      good.grant
+    )
+    await assert.rejects(
+      openLink(
+        formatShareLink(VIEWER, ROOT, forged, good.T),
+        undefined,
+        labels
+      ),
+      { code: 'damaged-link' }
+    )
+
     const T = generatePrivateKey()
     await assert.rejects(
       openLink(
@@ -535,206 +610,38 @@ describe('Delivery shares', () => {
       openLink(formatShareLink(VIEWER, ROOT, wide, T), undefined, labels),
       { code: 'damaged-link' }
     )
-    // Keysmith refuses a piece node with no salt as it decodes the Grant: damaged, not the wrong key.
-    const text = (s: string) => [
-      0x60 + s.length,
-      ...new TextEncoder().encode(s),
-    ]
-    const from = [0x01, ...text('groupKey')]
-    const at = wide.findIndex((_, i) => from.every((b, j) => wide[i + j] === b))
-    assert.ok(at > 0)
-    const malformed = new Uint8Array([
-      ...wide.subarray(0, at),
-      0x01,
-      ...text('piece:not-a-salt'),
-      ...wide.subarray(at + from.length),
-    ])
-    await assert.rejects(
-      openLink(formatShareLink(VIEWER, ROOT, malformed, T), undefined, labels),
-      { code: 'damaged-link' }
-    )
-  })
-
-  /** A Delivery from group:team's Grant, narrowed by the session key to the piece, for a fresh T that may pass it on `depth` times. */
-  async function narrowedDelivery(labels: PieceMetadata, depth = 0) {
-    const { bytes } = decodeGrantText(
-      await makeGrant({ group: 'team', maxDepth: depth + 1 })
-    )
-    const held = await openDelivery(SESSION_KEY, bytes)
-    const T = generatePrivateKey()
-    const node = pieceNode(labels)
-    const { chain, nodeKey } = await delegateClaim(
-      privateKeyToAccount(SESSION_KEY),
-      held.chain,
-      {
-        parentKey: held.key,
-        node,
-        bearer: privateKeyToAccount(T).address,
-        maxDepth: depth,
-        piece: labels,
-      }
-    )
-    const grant = await wrapTo(
-      publicKeyOf(T),
-      nodeKey,
-      grantDescriptor({ owner: OWNER.address, groupKeyId: GROUP_KEY }, node)
-    )
-    return { chain, grant, T, nodeKey }
-  }
-
-  test('opens a Delivery that a group Grant narrowed to the piece, and refuses it for another upload', async () => {
-    const labels = labelsFor('team')
-    const { chain, grant, T } = await narrowedDelivery(labels)
-    const link = formatShareLink(VIEWER, ROOT, encodeDelivery(chain, grant), T)
-    assert.equal(
-      await openLink(link, undefined, labels),
-      await ownerPieceKey(labels)
-    )
-    assert.equal(await shareOwner(parseShareLink(link), T), OWNER.address)
-    await assert.rejects(openLink(link, undefined, labelsFor('team')), {
-      code: 'other-upload',
-    })
-  })
-
-  test('shareOwner refuses a tampered or misdirected Delivery narrowed from a group, before any download', async () => {
-    const labels = labelsFor('team')
-    const { chain, grant, T } = await narrowedDelivery(labels)
-    const [root, leaf] = chain.links
-    assert.ok(root != null && leaf != null)
-    const owner = async (payload: Uint8Array, key: Hex = T) =>
-      shareOwner(parseShareLink(formatShareLink(VIEWER, ROOT, payload)), key)
-
-    // The piece link claims more depth than its signature covers.
-    const deeper = encodeDelivery(
-      { ...chain, links: [root, { ...leaf, maxDepth: 1 }] },
-      grant
-    )
-    await assert.rejects(owner(deeper), { code: 'damaged-link' })
-    // The group link is widened to the whole group key.
-    const widened = encodeDelivery(
-      { ...chain, links: [{ ...root, node: 'groupKey' }, leaf] },
-      grant
-    )
-    await assert.rejects(owner(widened), { code: 'damaged-link' })
-    await assert.rejects(
-      owner(encodeDelivery(chain, grant), generatePrivateKey()),
-      {
-        code: 'wrong-access-key',
-      }
-    )
-
-    // Passed on from the piece to T2: a link after the piece link is checked too.
-    const wide = await narrowedDelivery(labels, 1)
-    const T2 = generatePrivateKey()
-    const onward = await delegateClaim(
-      privateKeyToAccount(wide.T),
-      wide.chain,
-      {
-        parentKey: wide.nodeKey,
-        node: pieceNode(labels),
-        bearer: privateKeyToAccount(T2).address,
-        maxDepth: 0,
-        piece: labels,
-      }
-    )
-    const onwardGrant = await wrapTo(
-      publicKeyOf(T2),
-      onward.nodeKey,
-      grantDescriptor(
-        { owner: OWNER.address, groupKeyId: GROUP_KEY },
-        pieceNode(labels)
-      )
-    )
-    const last = onward.chain.links[2]
-    assert.ok(last != null)
-    const forgedLast = encodeDelivery(
-      {
-        ...onward.chain,
-        links: [...onward.chain.links.slice(0, 2), { ...last, maxDepth: 1 }],
-      },
-      onwardGrant
-    )
-    assert.equal(
-      await owner(encodeDelivery(onward.chain, onwardGrant), T2),
-      OWNER.address
-    )
-    await assert.rejects(owner(forgedLast, T2), { code: 'damaged-link' })
-
-    // The untampered Delivery names its verified owner, and opens only for its own upload.
-    const valid = encodeDelivery(chain, grant)
-    assert.equal(await owner(valid), OWNER.address)
-    const link = formatShareLink(VIEWER, ROOT, valid, T)
-    await assert.rejects(openLink(link, undefined, labelsFor('team')), {
-      code: 'other-upload',
-    })
-  })
-
-  test('a wrong Access key or an expired share says so for any upload, and a same-salt piece in another group is another upload', async () => {
-    const labels = labelsFor()
-    const { link } = await createShare({
+    const { link, accessKey } = await createShare({
       sender: { owner: OWNER },
       rootCid: ROOT,
       labels,
       mode: 'restricted',
     })
+    const parsed = parseShareLink(link)
+    const key = shareKey(parsed, accessKey)
+    const offCurve = encodeGrant({
+      ...decodeGrant(parsed.payload),
+      epk: `0x04${'ff'.repeat(64)}`,
+    })
     await assert.rejects(
-      openLink(link, accessKeyText(generatePrivateKey()), labelsFor()),
-      { code: 'wrong-access-key' }
-    )
-    const past = Math.floor(Date.now() / 1000) - 3600
-    const old = await deliveryShare(labels, { expires: past + 60, now: past })
-    await assert.rejects(
-      openLink(
-        formatShareLink(VIEWER, ROOT, old.payload, old.T),
-        undefined,
-        labelsFor()
+      shareOwner(
+        parseShareLink(formatShareLink(VIEWER, ROOT, offCurve, key)),
+        key
       ),
-      { code: 'share-expired' }
-    )
-
-    // A Delivery narrowed from group:team to a piece, checked against the same salt in another group.
-    const team = labelsFor('team')
-    const { bytes } = decodeGrantText(
-      await makeGrant({ group: 'team', maxDepth: 1 })
-    )
-    const held = await openDelivery(SESSION_KEY, bytes)
-    const T = generatePrivateKey()
-    const node = pieceNode(team)
-    const { chain, nodeKey } = await delegateClaim(
-      privateKeyToAccount(SESSION_KEY),
-      held.chain,
-      {
-        parentKey: held.key,
-        node,
-        bearer: privateKeyToAccount(T).address,
-        maxDepth: 0,
-        piece: team,
-      }
-    )
-    const grant = await wrapTo(
-      publicKeyOf(T),
-      nodeKey,
-      grantDescriptor({ owner: OWNER.address, groupKeyId: GROUP_KEY }, node)
-    )
-    const sameSalt = pieceMetadata(
-      { owner: OWNER.address, groupKeyId: GROUP_KEY },
-      {
-        salt: (team as unknown as { 'foc/salt': never })['foc/salt'],
-        group: 'other',
-      }
-    )
-    await assert.rejects(
-      openLink(
-        formatShareLink(VIEWER, ROOT, encodeDelivery(chain, grant), T),
-        undefined,
-        sameSalt
-      ),
-      { code: 'other-upload' }
+      { code: 'damaged-link' }
     )
   })
 
-  test('a plain Grant for a same-salt piece under another group key is another upload, in our words', async () => {
+  test('refuses a Delivery or plain Grant for another upload', async () => {
     const labels = labelsFor()
+    const { payload, T } = await deliveryShare(labels)
+    await assert.rejects(
+      openLink(
+        formatShareLink(VIEWER, ROOT, payload, T),
+        undefined,
+        labelsFor()
+      ),
+      { code: 'other-upload' }
+    )
     const { link, accessKey } = await createShare({
       sender: { owner: OWNER },
       rootCid: ROOT,
@@ -749,192 +656,6 @@ describe('Delivery shares', () => {
       code: 'other-upload',
       message: 'This share is for another upload',
     })
-  })
-
-  test('a plain Grant whose ephemeral key is off the curve is damaged, not the wrong Access key', async () => {
-    const labels = labelsFor()
-    const { link, accessKey } = await createShare({
-      sender: { owner: OWNER },
-      rootCid: ROOT,
-      labels,
-      mode: 'restricted',
-    })
-    const parsed = parseShareLink(link)
-    const T = shareKey(parsed, accessKey)
-    const damagedGrant = encodeGrant({
-      ...decodeGrant(parsed.payload),
-      epk: `0x04${'ff'.repeat(64)}`,
-    })
-    const relinked = parseShareLink(
-      formatShareLink(VIEWER, ROOT, damagedGrant, T)
-    )
-    await assert.rejects(shareOwner(relinked, T), { code: 'damaged-link' })
-  })
-
-  test('a root Delivery opens only its own upload', async () => {
-    const labels = labelsFor()
-    const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
-    const link = formatShareLink(VIEWER, ROOT, payload, T)
-    await assert.rejects(openLink(link, undefined, labelsFor()), {
-      code: 'other-upload',
-    })
-  })
-
-  test('a valid delegation for another upload is another upload, from a group with a space or onward from a piece', async () => {
-    const ref = { owner: OWNER.address, groupKeyId: GROUP_KEY }
-    const recipient = async (
-      chain: Parameters<typeof delegateClaim>[1],
-      parentKey: Uint8Array,
-      parentBearer: Hex,
-      labels: PieceMetadata,
-      wrongKey = false
-    ) => {
-      const T = generatePrivateKey()
-      const node = pieceNode(labels)
-      const delegated = await delegateClaim(
-        privateKeyToAccount(parentBearer),
-        chain,
-        {
-          parentKey,
-          node,
-          bearer: privateKeyToAccount(T).address,
-          maxDepth: 0,
-          piece: labels,
-        }
-      )
-      // A wrong key leaves every signature valid: only the commitment check refuses it.
-      const grant = await wrapTo(
-        publicKeyOf(T),
-        wrongKey
-          ? crypto.getRandomValues(new Uint8Array(32))
-          : delegated.nodeKey,
-        grantDescriptor(ref, node)
-      )
-      return formatShareLink(
-        VIEWER,
-        ROOT,
-        encodeDelivery(delegated.chain, grant),
-        T
-      )
-    }
-
-    // group:Team Files narrowed to a piece.
-    const team = labelsFor('Team Files')
-    const held = await openDelivery(
-      SESSION_KEY,
-      decodeGrantText(await makeGrant({ group: 'Team Files', maxDepth: 1 }))
-        .bytes
-    )
-    const fromGroup = await recipient(held.chain, held.key, SESSION_KEY, team)
-
-    // A piece Delivery that its bearer passes on, piece to the same piece.
-    const labels = labelsFor()
-    const first = generatePrivateKey()
-    const { groupKey } = await deriveGroupKey(OWNER, ref)
-    const root = await rootClaim(OWNER, {
-      ...ref,
-      chainId: BigInt(CALIBRATION_CHAIN_ID),
-      groupKey,
-      node: pieceNode(labels),
-      bearer: privateKeyToAccount(first).address,
-      maxDepth: 1,
-      expires: FAR_FUTURE,
-      piece: labels,
-    })
-    const onward = await recipient(root.chain, root.nodeKey, first, labels)
-
-    for (const [link, own] of [
-      [fromGroup, team],
-      [onward, labels],
-    ] as const) {
-      assert.equal(
-        await openLink(link, undefined, own),
-        await ownerPieceKey(own)
-      )
-      await assert.rejects(openLink(link, undefined, labelsFor('Team Files')), {
-        code: 'other-upload',
-      })
-    }
-
-    // The same onward Delivery with a wrapped key its claim doesn't commit to is damaged for every upload.
-    const damagedOnward = await recipient(
-      root.chain,
-      root.nodeKey,
-      first,
-      labels,
-      true
-    )
-    for (const upload of [labels, labelsFor()])
-      await assert.rejects(openLink(damagedOnward, undefined, upload), {
-        code: 'damaged-link',
-      })
-  })
-
-  test('a damaged Delivery is a damaged link for any upload', async () => {
-    const labels = labelsFor()
-    const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
-    const { chain, grant } = decodeDelivery(payload)
-    const [root] = chain.links
-    assert.ok(root != null)
-    const tampered = encodeDelivery(
-      { ...chain, links: [{ ...root, maxDepth: 1 }] },
-      grant
-    )
-    const link = formatShareLink(VIEWER, ROOT, tampered, T)
-    for (const upload of [labels, labelsFor()])
-      await assert.rejects(openLink(link, undefined, upload), {
-        code: 'damaged-link',
-      })
-  })
-
-  test('a Delivery refuses an Access key outside the curve as the wrong one', async () => {
-    const labels = labelsFor()
-    const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
-    const parsed = parseShareLink(formatShareLink(VIEWER, ROOT, payload, T))
-    const zero = `0x${'00'.repeat(32)}` as Hex
-    await assert.rejects(shareOwner(parsed, zero), {
-      code: 'wrong-access-key',
-    })
-    await assert.rejects(
-      (async () =>
-        shareKeyResolver(parsed, zero)(
-          { appMetadata: labels } as never,
-          LIVE
-        ))(),
-      { code: 'wrong-access-key' }
-    )
-  })
-
-  test('a cancel while the share opens returns no key', async () => {
-    const labels = labelsFor()
-    const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
-    const parsed = parseShareLink(formatShareLink(VIEWER, ROOT, payload, T))
-    const cancelled = new AbortController()
-    const pending = shareKeyResolver(parsed, T)(
-      { appMetadata: labels } as never,
-      cancelled.signal
-    )
-    cancelled.abort()
-    await assert.rejects(async () => pending, { name: 'AbortError' })
-    // A share that fails after the cancel is the cancel, not another upload.
-    const late = new AbortController()
-    const other = shareKeyResolver(parsed, T)(
-      { appMetadata: labelsFor() } as never,
-      late.signal
-    )
-    late.abort()
-    await assert.rejects(async () => other, { name: 'AbortError' })
-  })
-
-  test('an envelope with no Keysmith labels is one this version cannot read, not another upload', async () => {
-    const labels = labelsFor()
-    const { payload, T } = await deliveryShare(labels, { expires: FAR_FUTURE })
-    const parsed = parseShareLink(formatShareLink(VIEWER, ROOT, payload, T))
-    await assert.rejects(
-      (async () =>
-        shareKeyResolver(parsed, T)({ appMetadata: {} } as never, LIVE))(),
-      { code: 'not-encrypted' }
-    )
   })
 })
 

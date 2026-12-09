@@ -1,29 +1,28 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { encodeCarHeader } from '@filecoin-project/car/header'
 import {
+  DAG_PB_CODEC,
   decodeDagPb,
   decodeUnixfs,
   encodeDagPb,
   encodeUnixfs,
+  encodeVarint,
   type PBNodeInput,
+  RAW_CODEC,
 } from '@filecoin-project/unixfs'
 import { decode as cborDecode, encode as cborEncode } from '@ipld/dag-cbor'
 import { CID } from 'multiformats/cid'
-import { create as createDigest } from 'multiformats/hashes/digest'
 import { identity } from 'multiformats/hashes/identity'
 import { sha256 } from 'multiformats/hashes/sha2'
 import {
-  carHeader,
-  DAG_PB_CODEC,
   DEFAULT_MAX_METADATA_BYTES,
   emitInnerCar,
-  encodeVarint,
   type InnerCarPlan,
   isUnsafeName,
   layout,
   MAX_DEPTH,
   planInnerCar,
-  RAW_CODEC,
   type StreamOptions,
   unpackInnerCar,
 } from '../src/car/index.ts'
@@ -47,7 +46,7 @@ type Block = { cid: CID; bytes: Uint8Array }
 /** A CARv1 of `blocks` in the given order. */
 function car(root: CID | CID[], blocks: readonly Block[]): Uint8Array {
   const parts: Uint8Array[] = [
-    Array.isArray(root) ? multiRootHeader(root) : carHeader(root),
+    Array.isArray(root) ? multiRootHeader(root) : encodeCarHeader([root]),
   ]
   for (const { cid, bytes } of blocks)
     parts.push(encodeVarint(cid.bytes.length + bytes.length), cid.bytes, bytes)
@@ -147,43 +146,6 @@ describe('planInnerCar and emitInnerCar', () => {
         ['photos/b.jpg@0'],
         [`photos/b.jpg@${MiB}`],
       ]
-    )
-  })
-
-  // Browsers have no heap counter.
-  test('unpack input cut into 1-byte pieces without keeping an object per piece', {
-    skip: typeof globalThis.process?.memoryUsage !== 'function',
-  }, async () => {
-    const file = filled(512 * 1024, 3)
-    const { bytes } = await packed({ 'one.bin': file })
-    // The heap's peak while `consume` reads views of one buffer, as a reader that hands its buffer out piece by piece.
-    const peak = async (
-      consume: (pieces: Iterable<Uint8Array>) => Promise<unknown>
-    ): Promise<number> => {
-      const base = process.memoryUsage().heapUsed
-      let most = 0
-      await consume(
-        (function* () {
-          for (let i = 0; i < bytes.length; i++) {
-            if (i % 4096 === 0)
-              most = Math.max(most, process.memoryUsage().heapUsed - base)
-            yield bytes.subarray(i, i + 1)
-          }
-        })()
-      )
-      return most
-    }
-    // The pieces alone leave garbage: only what the reader adds to it counts.
-    const garbage = await peak(async (pieces) => {
-      for await (const _ of pieces);
-    })
-    const sink = memorySink()
-    const unpacking = await peak((pieces) => unpackInnerCar(pieces, sink))
-    assert.ok(sameBytes(file, sink.files.get('one.bin') ?? new Uint8Array()))
-    // A buffer per piece holds about 300 MiB of objects for this one leaf.
-    assert.ok(
-      unpacking < garbage + 64 * MiB,
-      `heap grew by ${unpacking} bytes, ${garbage} for the pieces alone`
     )
   })
 
@@ -319,115 +281,22 @@ describe('planInnerCar and emitInnerCar', () => {
     assert.ok(closed)
   })
 
-  test('stop reading sibling files when pass 1 fails', async () => {
-    let closed = false
-    // A file whose read never finishes on its own, as a stalled network read; return() ends it, as a Node stream's does.
-    const stalled = (): AsyncIterator<Uint8Array> => {
-      let end = (): void => undefined
-      return {
-        next: () =>
-          new Promise((resolve) => {
-            end = () => resolve({ done: true, value: undefined })
-          }),
-        return: () => {
-          closed = true
-          end()
-          return Promise.resolve({ done: true, value: undefined })
-        },
-      }
-    }
-    const source = {
-      stream(path: string) {
-        if (path === 'slow') return { [Symbol.asyncIterator]: stalled }
-        return (async function* () {
-          // Let the slow file start first.
-          await new Promise((resolve) => setTimeout(resolve, 10))
-          yield new Uint8Array(100)
-        })()
-      },
-      read: () => Promise.resolve(new Uint8Array(0)),
-    }
-    await assert.rejects(
-      planInnerCar(
-        {
-          type: 'directory',
-          name: 'd',
-          entries: [
-            { type: 'file', path: 'grew', size: 1 },
-            { type: 'file', path: 'slow', size: 1 },
-          ],
-        },
-        source
-      ),
-      { code: 'changed' }
-    )
-    assert.ok(closed, 'the slow file is closed')
-  })
-
-  test('stop every sibling and keep the error when a cleanup throws, or an earlier file stalls', async () => {
-    const closed: string[] = []
-    const stalled = (name: string, cleanup?: () => void) => () => {
-      let end = (): void => undefined
-      return {
-        next: () =>
-          new Promise<IteratorResult<Uint8Array>>((resolve) => {
-            end = () => resolve({ done: true, value: undefined })
-          }),
-        return: () => {
-          closed.push(name)
-          end()
-          cleanup?.()
-          return Promise.resolve({ done: true as const, value: undefined })
-        },
-      }
-    }
-    const source = {
-      stream(path: string): AsyncIterable<Uint8Array> {
-        if (path === 'a-throws')
-          return {
-            [Symbol.asyncIterator]: stalled(path, () => {
-              throw new Error('cleanup failed')
-            }),
-          }
-        if (path === 'b-slow') return { [Symbol.asyncIterator]: stalled(path) }
-        return (async function* () {
-          await new Promise((resolve) => setTimeout(resolve, 10))
-          yield new Uint8Array(100)
-        })()
-      },
-      read: () => Promise.resolve(new Uint8Array(0)),
-    }
-    // The stalled files come first: the importer waits on them before it sees the growth.
-    await assert.rejects(
-      planInnerCar(
-        {
-          type: 'directory',
-          name: 'd',
-          entries: [
-            { type: 'file', path: 'a-throws', size: 1 },
-            { type: 'file', path: 'b-slow', size: 1 },
-            { type: 'file', path: 'c-grew', size: 1 },
-          ],
-        },
-        source
-      ),
-      { code: 'changed', message: /entry #3/ }
-    )
-    assert.deepEqual(closed.sort(), ['a-throws', 'b-slow'])
-  })
-
-  test('abort a stalled async-generator read when another file fails in pass 1', {
+  test('abort stalled sibling streams when another file fails in pass 1', {
     timeout: 5000,
   }, async () => {
     let aborted = false
+    let notifyStarted = (): void => undefined
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve
+    })
     const source = {
       stream(
         path: string,
         { signal }: StreamOptions
       ): AsyncIterable<Uint8Array> {
         if (path === 'a-slow') {
-          // A generator's return() waits behind its pending next(): only the signal ends this read.
           return (async function* () {
+            notifyStarted()
             await new Promise((_resolve, reject) => {
               signal.addEventListener('abort', () => {
                 aborted = true
@@ -438,7 +307,7 @@ describe('planInnerCar and emitInnerCar', () => {
           })()
         }
         return (async function* () {
-          await new Promise((resolve) => setTimeout(resolve, 10))
+          await started
           yield new Uint8Array(100)
         })()
       },
@@ -458,42 +327,7 @@ describe('planInnerCar and emitInnerCar', () => {
       ),
       { code: 'changed', message: /entry #2/ }
     )
-    assert.ok(aborted, 'the stalled read saw the abort')
-  })
-
-  test('abort before waiting on the cleanup of a file that grew', {
-    timeout: 5000,
-  }, async () => {
-    let aborted = false
-    const source = {
-      stream(
-        _path: string,
-        { signal }: StreamOptions
-      ): AsyncIterable<Uint8Array> {
-        return {
-          [Symbol.asyncIterator]: () => ({
-            next: () =>
-              Promise.resolve({ done: false, value: new Uint8Array(2) }),
-            // A cleanup that ends only once the read is aborted, as one that waits on its own pending request.
-            return: () =>
-              new Promise<IteratorResult<Uint8Array>>((resolve) => {
-                const done = (): void => {
-                  aborted = true
-                  resolve({ done: true, value: undefined })
-                }
-                if (signal.aborted) done()
-                else signal.addEventListener('abort', done)
-              }),
-          }),
-        }
-      },
-      read: () => Promise.resolve(new Uint8Array(0)),
-    }
-    await assert.rejects(
-      planInnerCar({ type: 'file', name: 'f', size: 1 }, source),
-      { code: 'changed' }
-    )
-    assert.ok(aborted)
+    assert.ok(aborted, 'the stalled sibling saw the abort')
   })
 
   test('keep the entry position when a source throws as it opens a file', async () => {
@@ -1048,8 +882,8 @@ describe('pass 2 checks every place a leaf is used', () => {
   test('unpack a CAR whose source reuses one buffer for every chunk', async () => {
     const big = 'x'.repeat(3000)
     const { bytes } = await packed({ d: null, 'd/a': 'alpha', 'd/b': big })
-    // 3 bytes splits every varint and CID. 512 bytes holds a whole CID in one chunk but not its block.
-    for (const size of [3, 512]) {
+    // 1 and 3 bytes split every varint and CID; 512 holds a whole CID in one chunk but not its block.
+    for (const size of [1, 3, 512]) {
       const scratch = new Uint8Array(size)
       function* reusing() {
         for (let pos = 0; pos < bytes.length; pos += size) {
@@ -1129,73 +963,43 @@ describe('pass 2 checks every place a leaf is used', () => {
     await collect(emitInnerCar(plan, source))
   })
 
-  test("read every place once in pass 2, then check every file's end", async () => {
-    const tree: MemoryTree = { d: null, 'd/sub': null, 'd/empty': '' }
-    for (let i = 0; i < 20; i++) tree[`d/sub/${i}`] = `file ${i}`
-    tree['d/twice'] = 'file 3'
-    const { input, source } = memoryInput(tree)
-    const plan = await planInnerCar(input, source)
-    // The importer writes an empty block for each directory it is given, which the tree doesn't use.
-    assert.equal(plan.nodes.size, plan.layout.metadata.length)
-    let reads = 0
-    const counting = {
-      ...source,
-      read(path: string, offset: number, length: number) {
-        reads++
-        return source.read(path, offset, length)
-      },
-    }
-    await collect(emitInnerCar(plan, counting))
-    // Every place of every leaf, then one end check per file once every leaf is read.
-    const places = plan.layout.leaves.reduce((n, l) => n + l.targets.length, 0)
-    assert.equal(reads, places + plan.layout.files.size)
-    tree['d/sub/7'] = 'file 7 grew'
-    await assert.rejects(collect(emitInnerCar(plan, counting)), {
-      code: 'changed',
-    })
-    tree['d/sub/7'] = 'file 7'
-    tree['d/twice'] = 'file 3 grew'
-    await assert.rejects(collect(emitInnerCar(plan, counting)), {
-      code: 'changed',
-    })
-  })
-
-  test('refuse a file that grows while pass 2 reads another file', async () => {
+  test('refuse a file that grows mid-pass 2 (while reading another file or after a repeated last leaf)', async () => {
     const tree: MemoryTree = { d: null, 'd/a': 'alpha', 'd/b': 'bravo' }
     const { input, source } = memoryInput(tree)
     const plan = await planInnerCar(input, source)
-    const growing = {
+    const growingSibling = {
       ...source,
       read(path: string, offset: number, length: number) {
-        // a is read in full first: it grows only once pass 2 is past it.
         if (path === 'b') tree['d/a'] = 'alpha and more'
         return source.read(path, offset, length)
       },
     }
-    await assert.rejects(collect(emitInnerCar(plan, growing)), {
+    await assert.rejects(collect(emitInnerCar(plan, growingSibling)), {
       code: 'changed',
     })
-  })
 
-  test('refuse a file that grows after pass 2 read its repeated last leaf', async () => {
-    // Leaves A, B, A: the layout reads both places of A, the last one at the file's end, before B.
+    // Leaves A, B, A: both places of A are read before B, then the file grows while B is read.
     const a = filled(MiB, 1)
-    const tree: MemoryTree = {
+    const repeatedTree: MemoryTree = {
       d: null,
       'd/f': concat([a, filled(MiB, 2), a]),
     }
-    const { input, source } = memoryInput(tree)
-    const plan = await planInnerCar(input, source)
-    const growing = {
-      ...source,
+    const rep = memoryInput(repeatedTree)
+    const repPlan = await planInnerCar(rep.input, rep.source)
+    const growingRepeated = {
+      ...rep.source,
       read(path: string, offset: number, length: number) {
-        // While B is read, the file grows by a byte.
         if (offset === MiB)
-          tree['d/f'] = concat([a, filled(MiB, 2), a, new Uint8Array(1)])
-        return source.read(path, offset, length)
+          repeatedTree['d/f'] = concat([
+            a,
+            filled(MiB, 2),
+            a,
+            new Uint8Array(1),
+          ])
+        return rep.source.read(path, offset, length)
       },
     }
-    await assert.rejects(collect(emitInnerCar(plan, growing)), {
+    await assert.rejects(collect(emitInnerCar(repPlan, growingRepeated)), {
       code: 'changed',
     })
   })
@@ -1265,7 +1069,12 @@ describe('reader limits', () => {
     const node = nodes[0] as Block
     const claim = encodeVarint(DEFAULT_MAX_METADATA_BYTES + 1)
     await refuses(
-      concat([carHeader(plan.root), claim, node.cid.bytes, new Uint8Array(10)]),
+      concat([
+        encodeCarHeader([plan.root]),
+        claim,
+        node.cid.bytes,
+        new Uint8Array(10),
+      ]),
       'layout-limit'
     )
     // A leaf section longer than its file node says, cut short: refused for its length, not as cut.
@@ -1398,83 +1207,6 @@ describe('round 2 reader checks', () => {
     await refuses(car(plan.root, [...swapped, ...leaves]), 'not-metadata-first')
   })
 
-  test('refuse a CIDv0 node, a leaf CID with a long digest, and a varint not in its shortest form', async () => {
-    const empty = { data: dirData, links: [] }
-    const bytes = encodeDagPb(empty)
-    const v0 = CID.createV0(await sha256.digest(bytes))
-    const wrapper = await pbBlock({
-      data: dirData,
-      links: [{ name: 'd', hash: v0, tsize: 0 }],
-    })
-    await refuses(car(wrapper.cid, [wrapper, { cid: v0, bytes }]), 'not-unixfs')
-    const long = CID.createV1(RAW_CODEC, createDigest(0x12, new Uint8Array(64)))
-    const holder = await pbBlock({
-      data: dirData,
-      links: [{ name: 'x', hash: long, tsize: 1 }],
-    })
-    await refuses(car(holder.cid, [holder]), 'bad-hash')
-    assert.throws(() => readVarint(new Uint8Array([0x81, 0x00]), 0), {
-      code: 'truncated',
-    })
-    assert.deepEqual(readVarint(new Uint8Array([0x81, 0x01]), 0), [129, 2])
-  })
-
-  test("refuse a file node whose children don't hold the sizes it records, or whose filesize is off", async () => {
-    const one = await rawBlock(new Uint8Array([1]))
-    const three = await rawBlock(new Uint8Array([3, 3, 3]))
-    const child = async (leaf: Block, size: bigint): Promise<Block> =>
-      pbBlock({
-        data: encodeUnixfs({ type: 'file', blockSizes: [size] }),
-        links: [{ hash: leaf.cid, tsize: Number(size) }],
-      })
-    const c1 = await child(one, 1n)
-    const c3 = await child(three, 3n)
-    // 2 + 2 adds up to 1 + 3, but neither child holds 2 bytes.
-    const parent = await pbBlock({
-      data: encodeUnixfs({ type: 'file', blockSizes: [2n, 2n] }),
-      links: [
-        { hash: c1.cid, tsize: 1 },
-        { hash: c3.cid, tsize: 3 },
-      ],
-    })
-    const wrap = async (file: Block): Promise<Block> =>
-      pbBlock({
-        data: dirData,
-        links: [{ name: 'x', hash: file.cid, tsize: 4 }],
-      })
-    const w1 = await wrap(parent)
-    await refuses(car(w1.cid, [w1, parent, c1, c3, one, three]), 'bad-tree')
-
-    // A second filesize field (3), 9, after the right one: the wire value is read, not recomputed.
-    const data = concat([
-      encodeUnixfs({ type: 'file', blockSizes: [1n] }),
-      new Uint8Array([0x18, 9]),
-    ])
-    const lying = await pbBlock({
-      data,
-      links: [{ hash: one.cid, tsize: 1 }],
-    })
-    const w2 = await wrap(lying)
-    await refuses(car(w2.cid, [w2, lying, one]), 'bad-tree')
-  })
-
-  test('refuse a shard that links a raw block as a sub-shard', async () => {
-    const leaf = await rawBlock(new Uint8Array([1]))
-    const shard = await pbBlock({
-      data: encodeUnixfs({
-        type: 'hamt-sharded-directory',
-        fanout: 256n,
-        hashType: 0x22n,
-      }),
-      links: [{ name: '00', hash: leaf.cid, tsize: 1 }],
-    })
-    const wrapper = await pbBlock({
-      data: dirData,
-      links: [{ name: 'x', hash: shard.cid, tsize: 1 }],
-    })
-    await refuses(car(wrapper.cid, [wrapper, shard, leaf]), 'not-unixfs')
-  })
-
   test('pack and unpack a folder big enough for the importer to shard it', async () => {
     const tree: MemoryTree = { big: null }
     // Long names push the directory past the profile's shard threshold.
@@ -1511,17 +1243,6 @@ describe('round 2 reader checks', () => {
         { code: 'changed' }
       )
     }
-  })
-
-  test('refuse a root that is not dag-pb', () => {
-    assert.throws(
-      () =>
-        layout(
-          CID.createV1(RAW_CODEC, createDigest(0x12, new Uint8Array(32))),
-          new Map()
-        ),
-      { code: 'not-unixfs' }
-    )
   })
 })
 

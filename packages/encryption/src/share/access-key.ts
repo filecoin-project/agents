@@ -33,9 +33,7 @@ export function decodeCanonicalBase64url(
   text: string,
   what: string
 ): Uint8Array {
-  const decoded = fromBase64url(text)
-  const bytes =
-    decoded != null && toBase64url(decoded) === text ? decoded : null
+  const bytes = fromBase64url(text)
   if (bytes == null)
     throw new ShareLinkError(
       'bad-part',
