@@ -180,6 +180,8 @@ On its format-2 `feat/encryption-v2` branch, filecoin-pin caps an encrypted uplo
 
 An encrypted upload reuses a data set only when `foc/enc`, `foc/gkid`, and `foc/kc` all match. A plain upload never reuses a data set that carries any of them, or the format 1 `foc/ks`.
 
+So the first encrypted upload under a group key creates a data set on each provider that holds a copy. Each new data set adds the flat per-data-set fee to the burn rate and locks a lifecycle reserve until it is terminated. `filecoin put --encrypt` reports both in its dry run and warns when it creates one ([what a put costs](architecture.md#what-a-put-costs)).
+
 The owner's first group key id comes from the owner address: the first 16 bytes of `keccak256(utf8("filecoin/default-group-key") ‖ owner)`, with the owner as 20 raw bytes. Every client that sets up encryption before the first upload picks the same id. After that, filecoin-pin picks the oldest valid group key on chain. It groups the live data sets by `foc/gkid`, skips a group key whose data sets disagree on `foc/kc` or aren't all `foc/enc` `"1"`, and takes the one with the lowest data set id. filecoin-pin and the console don't check the format of `foc/kc`. If the oldest group key records one that isn't `v2.` and 32 lowercase hex, every owner-mode write to it fails when Keysmith checks the key against it.
 
 ### The owner wallet signs, and a session key opens a Grant
