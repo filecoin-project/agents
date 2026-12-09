@@ -12,18 +12,18 @@ This page describes the route's parameters, responses, lookup order, and cache, 
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cid`      | A PieceCID v2 or any IPFS CID, such as a folder root or a file or block inside it                                                                   |
 | `network`  | `mainnet` or `calibration`. Default: `mainnet`. It picks the indexer database, and the registry providers that the route ranks IPNI answers against |
-| `browser`  | `true` sends IPFS content to inbrowser.link, as the next table shows                                                                                |
+| `browser`  | `true` sends IPFS content to filecoin.page, as the next table shows                                                                                 |
 | `provider` | A provider ID to redirect to when the indexer has no copy (see [the hint](#the-hint-comes-after-the-indexer-and-before-cidcontact))                 |
 | Any other  | Forwarded to the target, such as `format=car`                                                                                                       |
 
 The CID's codec and multihash decide where the redirect goes:
 
-| CID                       | `browser`         | Redirect                                                                                                                                                                                         |
-| ------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| PieceCID v2 (`bafkzcib…`) | `false` or absent | `{serviceUrl}/public/{cid}` on a Warm Storage provider, or `{serviceUrl}/piece/{cid}` on a provider found through IPNI                                                                           |
-| PieceCID v2 (`bafkzcib…`) | `true`            | `https://inbrowser.link/ipfs/{root}` when the chosen copy has `ipfsRootCID` metadata in an IPFS-indexed data set, otherwise `{serviceUrl}/public/{cid}` or, for IPNI, `{serviceUrl}/piece/{cid}` |
-| Other CID (IPFS content)  | `false` or absent | `{serviceUrl}/ipfs/{cid}` on a provider whose piece has a matching `ipfsRootCID`, or on a provider that IPNI lists for the CID                                                                   |
-| Other CID (IPFS content)  | `true`            | `https://inbrowser.link/ipfs/{cid}`, without a lookup                                                                                                                                            |
+| CID                       | `browser`         | Redirect                                                                                                                                                                                        |
+| ------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PieceCID v2 (`bafkzcib…`) | `false` or absent | `{serviceUrl}/public/{cid}` on a Warm Storage provider, or `{serviceUrl}/piece/{cid}` on a provider found through IPNI                                                                          |
+| PieceCID v2 (`bafkzcib…`) | `true`            | `https://filecoin.page/ipfs/{root}` when the chosen copy has `ipfsRootCID` metadata in an IPFS-indexed data set, otherwise `{serviceUrl}/public/{cid}` or, for IPNI, `{serviceUrl}/piece/{cid}` |
+| Other CID (IPFS content)  | `false` or absent | `{serviceUrl}/ipfs/{cid}` on a provider whose piece has a matching `ipfsRootCID`, or on a provider that IPNI lists for the CID                                                                  |
+| Other CID (IPFS content)  | `true`            | `https://filecoin.page/ipfs/{cid}`, without a lookup                                                                                                                                            |
 
 The route answers with these statuses:
 
@@ -38,8 +38,8 @@ The route answers with these statuses:
 A redirect has these headers:
 
 - **`X-Source`** reports where the answer came from: `index`, `hint`, or `ipni`.
-- **`X-Cache`** reports `hit`, `stale`, `miss`, or `none`. It is `none` for a redirect to inbrowser.link that needs no lookup.
-- **`Cache-Control`** is `public, max-age=60` for a redirect to a provider, because the route already serves it from [its own cache](#what-the-route-caches). It is `public, max-age=86400` for a redirect to inbrowser.link that the route builds from the request alone.
+- **`X-Cache`** reports `hit`, `stale`, `miss`, or `none`. It is `none` for a redirect to filecoin.page that needs no lookup.
+- **`Cache-Control`** is `public, max-age=60` for a redirect to a provider, because the route already serves it from [its own cache](#what-the-route-caches). It is `public, max-age=86400` for a redirect to filecoin.page that the route builds from the request alone.
 
 The route's trace span gets `filecoin.cid.kind`, `filecoin.cache`, `filecoin.provider_id`, and `filecoin.retrieval.source`. Workers tracing records the IPNI request as a `fetch` span.
 
@@ -51,7 +51,7 @@ The route is in [`routes/retrieval.ts`](../../apps/filecoin-api/src/routes/retri
 flowchart TD
   req[GET /get/cid] --> parse{parseRetrievalCid}
   parse -- not a CID, or a legacy v1 PieceCID --> e400[400]
-  parse -- IPFS CID and browser=true --> inb[302 inbrowser.link/ipfs/cid]
+  parse -- IPFS CID and browser=true --> fp[302 filecoin.page/ipfs/cid]
   parse -- PieceCID, or IPFS CID --> cache{cache}
   cache -- hit or stale --> found
   cache -- miss --> race[indexer query and IPNI lookup]
@@ -68,12 +68,12 @@ flowchart TD
 The route takes these steps:
 
 1. [`parseRetrievalCid`](../../apps/filecoin-api/src/cid.ts) classifies the CID. A CID with the `fr32-sha2-256-trunc254-padded-binary-tree` multihash is a PieceCID v2. Any other CID is IPFS content, normalized to base32 CIDv1. Legacy v1 PieceCIDs (`baga…`) return `400`.
-2. An IPFS CID with `browser=true` goes to `https://inbrowser.link/ipfs/{cid}` with no lookup. inbrowser.link finds the blocks itself, through IPNI, and verifies them in the browser.
+2. An IPFS CID with `browser=true` goes to `https://filecoin.page/ipfs/{cid}` with no lookup. filecoin.page finds the blocks itself, through IPNI, and verifies them in the browser.
 3. The route reads the stale-while-revalidate cache, under `/__cache/v3/{network}/{kind}/{cid}`. A cached answer wins, whether it came from the indexer or from IPNI.
 4. On a miss, the route asks the indexer database of the `network` query parameter. `findPieceProvider` matches `pieces.cid`. `findIpfsRootProvider` matches `pieces.ipfs_root_cid` in data sets with `with_ipfs_indexing`. Both keep only live copies on active providers with an HTTP service URL. They rank endorsed providers first, then approved ones, then the oldest copy.
 5. If the indexer has no copy, a `provider={id}` hint that names an active provider is the answer.
 6. Otherwise the route uses cid.contact's answer, ranked against the registry.
-7. The route redirects a PieceCID to `{serviceUrl}/public/{cid}` for an `index` or `hint` target, or to `{serviceUrl}/piece/{cid}` for an `ipni` target. It redirects any other CID to `{serviceUrl}/ipfs/{cid}`. With `browser=true`, a PieceCID whose indexed copy has an `ipfsRootCID` goes to inbrowser.link instead. The route forwards every query parameter except `network`, `browser`, and `provider`.
+7. The route redirects a PieceCID to `{serviceUrl}/public/{cid}` for an `index` or `hint` target, or to `{serviceUrl}/piece/{cid}` for an `ipni` target. It redirects any other CID to `{serviceUrl}/ipfs/{cid}`. With `browser=true`, a PieceCID whose indexed copy has an `ipfsRootCID` goes to filecoin.page instead. The route forwards every query parameter except `network`, `browser`, and `provider`.
 
 Two clients build `/get` links:
 
@@ -109,7 +109,7 @@ cid.contact answers an unknown CID with `404`. Its CDN caches that `404` for up 
 
 FWSS data sets go through Curio's PDP v0 path, [`task_pdp_v0_ipni.go`](https://github.com/filecoin-project/curio/blob/main/tasks/indexing/task_pdp_v0_ipni.go). For a public piece in a data set with `withIPFSIndexing`, Curio advertises every block multihash in the CAR with `0x0920` metadata. The context ID is one flags byte followed by the PieceCID v2 bytes ([`PdpIpniContext`](https://github.com/filecoin-project/curio/blob/main/market/ipni/types/types.go)). One record from cid.contact decodes to flags `0x01`, the payload flag, and `bafkzcibftt4poaqteiv5gzoutzi4lmy727flqa2dlp6c6vzct2m7cpdhsiqmi4k3vqha`, the same piece the indexer stores for that root.
 
-When `withIPFSIndexing` is enabled, Curio queues indexing before the add-pieces transaction confirms. It sets `needs_indexing` when it receives the add-pieces request ([`handlers_add.go`](https://github.com/filecoin-project/curio/blob/e00c24bdbb347dcec7ea0bf289d06985f0738023/pdp/handlers_add.go#L432-L470)). Its indexing task runs about every 3 seconds, and its IPNI task about every 30 seconds. Curio's `/ipfs` endpoint answers only after indexing. A public folder's blocks therefore resolve through IPNI, and through inbrowser.link, shortly after the client sends the commit.
+When `withIPFSIndexing` is enabled, Curio queues indexing before the add-pieces transaction confirms. It sets `needs_indexing` when it receives the add-pieces request ([`handlers_add.go`](https://github.com/filecoin-project/curio/blob/e00c24bdbb347dcec7ea0bf289d06985f0738023/pdp/handlers_add.go#L432-L470)). Its indexing task runs about every 3 seconds, and its IPNI task about every 30 seconds. Curio's `/ipfs` endpoint answers only after indexing. A public folder's blocks therefore resolve through IPNI, and through filecoin.page, shortly after the client sends the commit.
 
 Curio does not advertise public FWSS PieceCIDs with `0x0930` yet. Its newer pipeline, [`task_pdp_ipni.go`](https://github.com/filecoin-project/curio/blob/main/tasks/indexing/task_pdp_ipni.go), can advertise the PieceCID multihash itself with `0x0930` metadata. Curio will probably enable it for FWSS soon. Until then, a new public FWSS piece resolves only through the indexer or the hint. For a piece stored only in `read=restricted` data sets with `withIPFSIndexing`, `task_pdp_v0_ipni.go` advertises only the PieceCID v2 multihash with `0x0922` metadata and `/download` in the address path. Restricted pieces without `withIPFSIndexing` get no IPNI advertisement, and `/get/{cid}` skips `0x0922` records because `/download` requires `Authorization: FOC-Grant`. Every provider in the sample of roots below had content in cid.contact. The seven mainnet provider hosts we looked up in `GET /providers` had each published an advertisement in the 15 minutes before the check.
 
@@ -222,9 +222,9 @@ IPNI does not know which network a provider is on. For an IPNI answer, `network`
 ### What changed for callers
 
 - A link to any file or block inside a stored folder resolves.
-- `/get/{rootCid}` without `browser=true` resolves once Curio advertises the CAR, which happens before the commit confirms. `put` could then report a folder's early link on `/get` instead of only through inbrowser.link.
+- `/get/{rootCid}` without `browser=true` resolves once Curio advertises the CAR, which happens before the commit confirms. `put` could then report a folder's early link on `/get` instead of only through filecoin.page.
 - A CID stored by any provider with an https trustless gateway or piece endpoint resolves, on Filecoin or not.
-- An unmatched provider is a server nobody vetted. A client that verifies the bytes, such as one that fetches `?format=car` or `?format=raw` and checks the hashes, is safe. A browser that renders `/ipfs/{cid}` from that server trusts it. `browser=true` already sends IPFS CIDs to inbrowser.link, which verifies.
+- An unmatched provider is a server nobody vetted. A client that verifies the bytes, such as one that fetches `?format=car` or `?format=raw` and checks the hashes, is safe. A browser that renders `/ipfs/{cid}` from that server trusts it. `browser=true` already sends IPFS CIDs to filecoin.page, which verifies.
 
 ## What the route caches
 
