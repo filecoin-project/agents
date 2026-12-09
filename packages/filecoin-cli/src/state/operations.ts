@@ -31,9 +31,7 @@ export type OperationInput = {
   kind?: 'file' | 'folder'
   /**
    * How the content is stored: `car` packs it into a UnixFS CAR in an
-   * IPFS-indexed data set, `raw` stores a file's exact bytes. Operations
-   * saved by `filecoin` 0.7.0 and earlier have none: their folders are CARs
-   * and their files are raw.
+   * IPFS-indexed data set, `raw` stores a file's exact bytes.
    */
   format?: StorageFormat
   /**
@@ -46,18 +44,10 @@ export type OperationInput = {
    * delete removes.
    */
   providerId?: string
-  /**
-   * What a delete names: a ref, PieceCID, root CID, or
-   * `<dataSetId>/<pieceId>`. Deletes saved by earlier versions of `filecoin`
-   * have none and name their resource in `resourceRef`.
-   */
+  /** What a delete names: a ref, PieceCID, root CID, or `<dataSetId>/<pieceId>`. */
   target?: string
   // secondary-copy: remove this field to go back to one copy.
-  /**
-   * Copies a put asks for. Puts saved by `filecoin` 0.7.0 and earlier have
-   * none and ask for one, so a resume never adds a copy they did not pay
-   * for.
-   */
+  /** Copies a put asks for. */
   copies?: number
   /**
    * Set for `put --encrypt`. The put uploads the `encrypted.fee` staged in
@@ -79,21 +69,6 @@ export type OperationInput = {
 export type StorageFormat = 'car' | 'raw'
 
 /**
- * A commit saved by `filecoin` 0.7.0 and earlier, before synapse-core
- * 0.11.0 made the signed commit JSON-safe. A resume converts it to a
- * synapse-core {@link Commit}.
- */
-export type LegacyCommit = {
-  /** `true` when the commit also creates the data set. */
-  created: boolean
-  /** Add-pieces nonce; FWSS records it in `clientNonces` when the commit lands. */
-  nonce: string
-  /** Client data set ID of a new data set. */
-  clientDataSetId?: string
-  extraData: `0x${string}`
-}
-
-/**
  * One copy a delete removes, with its removal transaction once the
  * provider accepts it.
  */
@@ -102,11 +77,7 @@ export type Removal = {
   serviceURL: string
   dataSetId: string
   pieceId: string
-  /**
-   * Managed resource with a copy at this piece. Deletes saved by earlier
-   * versions of `filecoin` have none: all their copies belong to the
-   * operation's resource.
-   */
+  /** Managed resource with a copy at this piece. */
   resourceRef?: string
   /** Application that created the data set, from its `source` metadata. */
   source?: string
@@ -141,23 +112,11 @@ export type Checkpoint = {
    * Signed commit, saved before it is sent, so a resume can tell whether it
    * landed and, if not, send the same signature again.
    */
-  commit?: Commit | LegacyCommit
-  /**
-   * Provider status URL saved by `filecoin` 0.7.0 and earlier. synapse-core
-   * 0.11.0 waits on chain instead, so it is no longer read.
-   */
-  statusUrl?: string
-  /**
-   * Commit transaction, saved once the provider accepts it. A delete saved
-   * by `filecoin` 0.7.0 and earlier keeps its removal transaction here.
-   */
+  commit?: Commit
+  /** Commit transaction, saved once the provider accepts it. */
   transactionHash?: string
   pieceId?: string
-  /**
-   * Copies a delete removes. A delete saved by `filecoin` 0.7.0 and earlier
-   * has none: its one copy is in `providerId`, `serviceURL`, `dataSetId`,
-   * and `pieceId`.
-   */
+  /** Copies a delete removes. */
   removals?: Removal[]
   // secondary-copy: remove this field to go back to one copy.
   /** Progress of a put's second copy. */

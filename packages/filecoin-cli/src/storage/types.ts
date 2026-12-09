@@ -15,6 +15,15 @@ export type Placement = {
   clientDataSetId?: bigint
 }
 
+/** A {@link Placement} saved as JSON: IDs are decimal strings. */
+export type SavedPlacement = {
+  providerId: string
+  serviceURL: string
+  payee: string
+  dataSetId?: string
+  clientDataSetId?: string
+}
+
 /** Convert a Warm Storage {@link ResolvedLocation} into a {@link Placement}. */
 export function toPlacement(location: ResolvedLocation): Placement {
   const { provider, dataSetId, clientDataSetId } = location
@@ -25,6 +34,43 @@ export function toPlacement(location: ResolvedLocation): Placement {
     ...(dataSetId == null || clientDataSetId == null
       ? {}
       : { dataSetId, clientDataSetId }),
+  }
+}
+
+/** Serialize a {@link Placement} to JSON-safe decimal strings. */
+export function toSavedPlacement(placement: Placement): SavedPlacement {
+  return {
+    providerId: placement.providerId.toString(),
+    serviceURL: placement.serviceURL,
+    payee: placement.payee,
+    ...(placement.dataSetId == null || placement.clientDataSetId == null
+      ? {}
+      : {
+          dataSetId: placement.dataSetId.toString(),
+          clientDataSetId: placement.clientDataSetId.toString(),
+        }),
+  }
+}
+
+/** Rebuild a {@link Placement} from saved JSON fields, or `undefined` if incomplete. */
+export function fromSavedPlacement(saved: SavedPlacement): Placement
+export function fromSavedPlacement(
+  saved: Partial<SavedPlacement>
+): Placement | undefined
+export function fromSavedPlacement(
+  saved: Partial<SavedPlacement>
+): Placement | undefined {
+  if (!(saved.providerId && saved.serviceURL && saved.payee)) return undefined
+  return {
+    providerId: BigInt(saved.providerId),
+    serviceURL: saved.serviceURL,
+    payee: saved.payee as Address,
+    ...(saved.dataSetId && saved.clientDataSetId
+      ? {
+          dataSetId: BigInt(saved.dataSetId),
+          clientDataSetId: BigInt(saved.clientDataSetId),
+        }
+      : {}),
   }
 }
 

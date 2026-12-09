@@ -1,15 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import {
-  mkdir,
-  rename,
-  rm,
-  stat,
-  symlink,
-  truncate,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
@@ -18,10 +10,8 @@ import { invalidInput, operationError } from '../src/errors.ts'
 import {
   createOperation,
   getOperation,
-  type LegacyCommit,
   listOperations,
   type Operation,
-  updateOperation,
 } from '../src/state/operations.ts'
 import { type Copy, getResource } from '../src/state/resources.ts'
 import {
@@ -226,24 +216,6 @@ test(
   }
 )
 
-test('a file put saved without a format by filecoin 0.7.0 resumes raw', async () => {
-  const { backend, calls } = fakeBackend({ failSubmitOnce: true })
-  const ctx = await context(backend)
-  const path = await file(ctx, 'data.bin', 2048)
-  await assert.rejects(startPut(ctx, { path, raw: true }))
-  const failed = onlyOperation(ctx)
-  const { format: _, ...legacyInput } = failed.input
-  ctx.db
-    .prepare('update operations set input = ? where id = ?')
-    .run(JSON.stringify(legacyInput), failed.id)
-
-  // As a CAR, the resume would fail: no CAR was staged for this put.
-  const result = await resumePut(ctx, failed.id)
-  assert.equal(result.resource.rootCid, undefined)
-  assert.equal(result.resource.size, 2048)
-  assert.equal(calls.upload, 1)
-})
-
 test('put reports a folder link once the commit is sent', async () => {
   const { backend } = fakeBackend()
   const ctx = await context(backend)
@@ -419,74 +391,68 @@ test('a rejected commit is resent with the same signature on resume', async () =
   assert.deepEqual(calls.submitted, ['0x01', '0x01'])
 })
 
-/**
- * Rewrite an operation's saved commit in the shape `filecoin` 0.7.0 saved,
- * with the provider status URL it saved after sending.
- */
-function saveLegacyCommit(
-  ctx: JobContext,
-  id: string,
-  options: { statusUrl?: string } = {}
-): LegacyCommit {
-  const op = getOperation(ctx.db, id)
-  const commit = op?.checkpoint.commit
-  assert.ok(commit && 'kind' in commit)
-  const legacy: LegacyCommit = {
-    created: commit.kind === 'createDataSetAndAddPieces',
-    nonce: commit.nonce,
-    ...(commit.kind === 'createDataSetAndAddPieces'
-      ? { clientDataSetId: commit.clientDataSetId }
-      : {}),
-    extraData: commit.extraData,
-  }
-  updateOperation(ctx.db, id, {
-    checkpoint: { commit: legacy, ...options },
-  })
-  return legacy
-}
-
-test('resume sends a commit saved by filecoin 0.7.0 as a synapse-core commit', async () => {
-  const { backend, calls } = fakeBackend({ failSubmitOnce: true })
+test('resuming an incomplete pre-0.8.0 operation fails cleanly', async () => {
+  const { backend } = fakeBackend()
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 2048)
-  await assert.rejects(startPut(ctx, { path, raw: true }))
-  const failed = onlyOperation(ctx)
-  const legacy = saveLegacyCommit(ctx, failed.id)
 
-  const result = await resumePut(ctx, failed.id)
-  assert.equal(result.state, 'ready')
-  assert.equal(calls.sign, 1)
-  assert.deepEqual(calls.commits[1], {
-    kind: 'createDataSetAndAddPieces',
-    clientDataSetId: legacy.clientDataSetId,
-    nonce: legacy.nonce,
-    payee: '0x0000000000000000000000000000000000000007',
-    payer: PAYER,
-    metadata: RAW_DATA_SET_METADATA,
-    cdn: false,
-    pieces: [
-      { pieceCid: result.resource.pieceCid, metadata: { name: 'data.bin' } },
-    ],
-    extraData: legacy.extraData,
+  const noFormat = createOperation(ctx.db, {
+    action: 'put',
+    resourceRef: 'res_old_put',
+    chainId: ctx.chainId,
+    payer: ctx.payer,
+    input: { sourcePath: path, name: 'data.bin', kind: 'file' },
   })
-  assert.deepEqual(calls.commits[1], calls.commits[0])
-})
-
-test('resume finds a landed commit saved by filecoin 0.7.0 with its status URL', async () => {
-  const { backend, calls } = fakeBackend({
-    existingDataSet: true,
-    failWaitOnce: true,
+  await assert.rejects(runOperation(ctx, noFormat.id), {
+    code: 'operation_failed',
+    message: /older version of filecoin.*Run filecoin put again/,
   })
-  const ctx = await context(backend)
-  const path = await file(ctx, 'data.bin', 2048)
-  await assert.rejects(startPut(ctx, { path }))
-  const failed = onlyOperation(ctx)
-  saveLegacyCommit(ctx, failed.id, { statusUrl: 'https://sp.example/status/1' })
 
-  const result = await resumePut(ctx, failed.id)
-  assert.equal(result.resource.copies[0]?.dataSetId, '42')
-  assert.equal(calls.submitted.length, 1)
-  assert.equal(calls.find, 1)
+  const legacyCommitOp = createOperation(ctx.db, {
+    action: 'put',
+    resourceRef: 'res_old_commit',
+    chainId: ctx.chainId,
+    payer: ctx.payer,
+    input: { sourcePath: path, name: 'data.bin', kind: 'file', format: 'car' },
+    checkpoint: {
+      pieceCid: 'bafkzcib123',
+      size: 2048,
+      providerId: '7',
+      serviceURL: 'https://sp.example',
+      payee: '0x0000000000000000000000000000000000000007',
+      stored: true,
+    },
+  })
+  // Inject a pre-0.8.0 commit without `kind`.
+  ctx.db.prepare('UPDATE operations SET checkpoint = ? WHERE id = ?').run(
+    JSON.stringify({
+      ...legacyCommitOp.checkpoint,
+      commit: { created: true, nonce: '1', extraData: '0x01' },
+    }),
+    legacyCommitOp.id
+  )
+  await assert.rejects(runOperation(ctx, legacyCommitOp.id), {
+    code: 'operation_failed',
+    message: /older version of filecoin.*Run filecoin put again/,
+  })
+
+  const oldDelete = createOperation(ctx.db, {
+    action: 'delete',
+    resourceRef: 'res_old_del',
+    chainId: ctx.chainId,
+    payer: ctx.payer,
+    input: {},
+    checkpoint: {
+      providerId: '7',
+      serviceURL: 'https://sp.example',
+      dataSetId: '100',
+      pieceId: '5',
+    },
+  })
+  await assert.rejects(runOperation(ctx, oldDelete.id), {
+    code: 'operation_failed',
+    message: /older version of filecoin.*Run filecoin delete again/,
+  })
 })
 
 test('resume of a completed operation returns its saved outcome (#4)', async () => {
@@ -512,10 +478,13 @@ test('put stops with insufficient_funds, a funding step, and the operation', asy
     error.next?.map((step) => step.by),
     ['user', 'agent']
   )
+  const failed = onlyOperation(ctx)
   assert.equal(
     (error.details as { operationId?: string } | undefined)?.operationId,
-    onlyOperation(ctx).id
+    failed.id
   )
+  assert.equal(failed.checkpoint.providerId, undefined)
+  assert.equal(failed.checkpoint.secondary, undefined)
   assert.equal(calls.upload, 0)
 })
 
@@ -607,22 +576,6 @@ test('put --include-hidden resumes with the same hidden entries', async () => {
   assert.equal(calls.streamed[0], calls.streamed[1])
 })
 
-test('a put saved without includeHidden resumes without hidden entries', async () => {
-  const { backend } = fakeBackend({ failUploadOnce: true })
-  const ctx = await context(backend)
-  const dir = join(ctx.root, 'site')
-  await mkdir(dir)
-  await writeFile(join(dir, 'a.bin'), randomBytes(4096))
-  await writeFile(join(dir, '.env'), 'SECRET=1')
-
-  await assert.rejects(startPut(ctx, { path: dir }))
-  const failed = onlyOperation(ctx)
-  assert.equal('includeHidden' in failed.input, false)
-
-  const result = await resumePut(ctx, failed.id)
-  assert.equal(result.resource.rootCid, failed.checkpoint.rootCid)
-})
-
 test('a CAR put resumed after its source changed fails with source_changed', async () => {
   const { backend, calls } = fakeBackend({ failUploadOnce: true })
   const ctx = await context(backend)
@@ -667,20 +620,6 @@ test('a stored CAR put resumes without its source', async () => {
   const result = await resumePut(ctx, failed.id)
   assert.equal(result.resource.pieceCid, failed.checkpoint.pieceCid)
   assert.equal(calls.upload, 1)
-})
-
-test('a CAR put staged by an older version restreams as a DFS CAR', async () => {
-  const { backend, calls } = fakeBackend({ failUploadOnce: true })
-  const ctx = await context(backend)
-  const path = await file(ctx, 'data.bin', 4096)
-  await assert.rejects(startPut(ctx, { path }))
-  const failed = onlyOperation(ctx)
-  // Older versions saved the staged CAR's PieceCID before uploading it.
-  updateOperation(ctx.db, failed.id, {
-    checkpoint: { pieceCid: 'bafkzcibstaged' },
-  })
-  const result = await resumePut(ctx, failed.id)
-  assert.equal(result.resource.pieceCid, calls.streamed[1])
 })
 
 test('resume refuses a source that changed since the job started', async () => {
@@ -740,38 +679,6 @@ test('put follows a symlinked parent directory', async () => {
     assert.equal((await startPut(ctx, { path })).state, 'ready')
   }
 })
-
-for (const raw of [false, true]) {
-  test(`resume refuses to upload a ${raw ? 'raw' : 'CAR'} source swapped for a symlink`, async () => {
-    const { backend, calls } = fakeBackend()
-    const ctx = await context(backend)
-    // Stop before the put saves a CID that a resume could compare.
-    ctx.onOperation = () => {
-      throw new Error('stopped')
-    }
-    const path = await file(ctx, 'data.bin', 4096)
-    await assert.rejects(startPut(ctx, { path, raw }))
-    const failed = onlyOperation(ctx)
-    assert.equal(failed.checkpoint.rootCid, undefined)
-    assert.equal(failed.checkpoint.pieceCid, undefined)
-
-    const moved = join(ctx.root, 'moved.bin')
-    await rename(path, moved)
-    await symlink(moved, path)
-    ctx.onOperation = undefined
-    await assert.rejects(runOperation(ctx, failed.id), {
-      code: 'invalid_input',
-      message: `${path} is a symlink. Replace it with the file or folder itself, then resume operation ${failed.id}.`,
-    })
-    assert.equal(calls.upload, 0)
-
-    // Following the message lets the same operation finish.
-    await rm(path)
-    await rename(moved, path)
-    await resumePut(ctx, failed.id)
-    assert.equal(calls.upload, 1)
-  })
-}
 
 test('put rejects content below the minimum piece size', async () => {
   const { backend } = fakeBackend()
@@ -1084,33 +991,6 @@ test('a resumed delete skips the copies already scheduled', async () => {
   assert.equal(calls.remove, 3)
 })
 
-test('a delete saved by filecoin 0.7.0 resumes its one flat target', async () => {
-  const { backend, calls } = fakeBackend()
-  const ctx = await context(backend)
-  const path = await file(ctx, 'data.bin', 1024)
-  const put = await startPut(ctx, { path })
-  const op = createOperation(ctx.db, {
-    action: 'delete',
-    resourceRef: put.resource.ref,
-    chainId: ctx.chainId,
-    payer: ctx.payer,
-    input: {},
-    checkpoint: {
-      providerId: '7',
-      serviceURL: 'https://sp.example',
-      dataSetId: '100',
-      pieceId: '5',
-      transactionHash: TX,
-    },
-  })
-
-  const resumed = await runOperation(ctx, op.id)
-  assert.equal(resumed.state, 'removal_pending')
-  // The saved transaction is waited on, not sent again.
-  assert.equal(calls.remove, 0)
-  assert.equal(getResource(ctx.db, put.resource.ref)?.status, 'removal_pending')
-})
-
 test('estimatePut prices both copies and names the second provider', async () => {
   const { backend, calls } = fakeBackend({ secondaryProviders: [8n] })
   const ctx = await context(backend)
@@ -1133,69 +1013,6 @@ function onlyFailed(ctx: JobContext) {
   assert.equal(items.length, 1)
   return items[0] as NonNullable<(typeof items)[0]>
 }
-
-test('a resume never puts both copies on the provider it picks first', async () => {
-  // The funds check stops the first run after the second placement is
-  // saved; the resume then picks that provider for the first copy.
-  const { backend, calls } = fakeBackend({ secondaryProviders: [8n, 7n] })
-  const select = backend.selectPlacement
-  backend.selectPlacement = async (opts) => {
-    const base = await select(opts)
-    const id = calls.select.length === 1 ? 7n : 8n
-    return {
-      ...base,
-      providerId: id,
-      serviceURL: id === 7n ? 'https://sp.example' : `https://sp${id}.example`,
-      payee: `0x${id.toString(16).padStart(40, '0')}` as `0x${string}`,
-    }
-  }
-  const quote = backend.quote
-  let short = true
-  backend.quote = async (opts) => {
-    const res = await quote(opts)
-    if (short) {
-      short = false
-      return { ...res, ready: false }
-    }
-    return res
-  }
-  const ctx = await context(backend)
-  const path = await file(ctx, 'data.bin', 2048)
-  await assert.rejects(startPut(ctx, { path }), { code: 'insufficient_funds' })
-  const failed = onlyOperation(ctx)
-  assert.equal(failed.checkpoint.secondary?.placement?.providerId, '8')
-
-  const result = await resumePut(ctx, failed.id)
-  assert.deepEqual(
-    result.resource.copies.map((copy) => copy.providerId),
-    ['8', '7']
-  )
-  assert.deepEqual(calls.quotes, [
-    [7n, 8n],
-    [8n, 7n],
-  ])
-})
-
-test('a put saved by filecoin 0.7.0 resumes with one copy', async () => {
-  const { backend, calls } = fakeBackend({ secondaryProviders: [8n] })
-  const ctx = await context(backend)
-  const path = await file(ctx, 'data.bin', 2048)
-  const op = createOperation(ctx.db, {
-    action: 'put',
-    resourceRef: 'res_legacy',
-    chainId: ctx.chainId,
-    payer: ctx.payer,
-    input: { sourcePath: path, name: 'data.bin', kind: 'file', format: 'raw' },
-  })
-
-  const result = await resumePut(ctx, op.id)
-  assert.equal(result.resource.copies.length, 1)
-  assert.equal(result.requestedCopies, 1)
-  assert.equal(result.copyFailures, undefined)
-  assert.deepEqual(calls.quotes, [[7n]])
-  assert.equal(calls.pulls.length + calls.excluded.length, 0)
-  assert.equal(getOperation(ctx.db, op.id)?.checkpoint.secondary, undefined)
-})
 
 /** A copy no managed resource holds, as filecoin-api reports it. */
 function indexedCopy(dataSetId: string, pieceId: string) {

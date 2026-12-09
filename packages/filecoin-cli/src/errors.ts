@@ -174,8 +174,7 @@ export const errors = {
     details: z.strictObject(operation),
   },
   [ErrorCodes.stagingMissing]: {
-    description:
-      'A resumed encrypted put lost its staged encrypted.fee, or a put saved by filecoin 0.7.0 or earlier lost its staged CAR.',
+    description: 'A resumed encrypted put lost its staged encrypted.fee.',
     details: z.strictObject(operation),
   },
   [ErrorCodes.commitRejected]: {
