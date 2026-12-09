@@ -215,7 +215,7 @@ try {
 
 - `pnpm test` runs the tests in Node.js, then in Chromium.
 - `pnpm test:node` runs `node --test` over `test/**/*.test.ts`.
-- `pnpm test:browser` runs the same files in Chromium with [playwright-test](https://github.com/hugomrdias/playwright-test), which downloads the browser on its first run. Add `--browser firefox` or `--browser webkit` for the others. Two tests are skipped in browsers: a page has no heap counter, and no `SharedArrayBuffer` unless it is cross-origin isolated.
+- `pnpm test:browser` runs the same files in Chromium with [playwright-test](https://github.com/hugomrdias/playwright-test), which downloads the browser on its first run. Add `--browser firefox` or `--browser webkit` for the others. Node-only tests (such as `SharedArrayBuffer` without cross-origin isolation and filesystem import checks) are skipped in browsers.
 - `pnpm typecheck` checks `src` and the tests with Node's types.
 - `pnpm build` compiles `src` to `dist` with `tsconfig.build.json`, for publishing. It compiles without Node's types, so it fails if `src` uses a Node API. CI runs it before `pnpm check`. Inside this repository, `exports` points to the TypeScript source.
 - `pnpm lint` runs Biome.

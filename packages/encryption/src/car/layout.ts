@@ -28,27 +28,20 @@
 
 import { encodeCarHeader } from '@filecoin-project/car/header'
 import { carSectionLength } from '@filecoin-project/car/section'
+import {
+  DAG_PB_CODEC,
+  RAW_CODEC,
+  SHA256_CODE,
+} from '@filecoin-project/unixfs/cid'
 import { decodeDagPb, type PBLink } from '@filecoin-project/unixfs/dag-pb'
 import {
   computedFileSize,
   decodeUnixfs,
   type UnixFSData,
 } from '@filecoin-project/unixfs/unixfs'
-import {
-  encodeVarint as encodeUnixfsVarint,
-  varintLength,
-} from '@filecoin-project/unixfs/varint'
+import { varintLength } from '@filecoin-project/unixfs/varint'
 import { CID } from 'multiformats/cid'
 import { InnerCarError } from '../internal/error-classes.ts'
-
-/** Multicodec of a raw leaf. */
-export const RAW_CODEC = 0x55
-
-/** Multicodec of a UnixFS node: a directory, a HAMT shard, or a file node. */
-export const DAG_PB_CODEC = 0x70
-
-/** Multihash code of SHA2-256, the only hash the inner CAR uses. */
-export const SHA256_CODE = 0x12
 
 /** A dag-pb node of the inner CAR, with its bytes. */
 export interface MetadataNode {
@@ -208,35 +201,6 @@ export function limitOption(
   return value
 }
 
-/**
- * The bytes of `n` as an unsigned LEB128 varint, as CAR section prefixes use.
- *
- * @param n - A non-negative integer.
- */
-export function encodeVarint(n: number): Uint8Array {
-  return encodeUnixfsVarint(n)
-}
-
-/**
- * The length of one CAR section: the varint prefix, the CID, and the block.
- *
- * @param cid - The block's CID.
- * @param dataLen - The block's length.
- */
-export function sectionLength(cid: CID, dataLen: number): number {
-  return carSectionLength(cid, dataLen)
-}
-
-/**
- * A CARv1 header for one root, with its varint prefix.
- *
- * @param root - The CAR's root.
- * @see https://ipld.io/specs/transport/car/carv1/#header
- */
-export function carHeader(root: CID): Uint8Array {
-  return encodeCarHeader([root])
-}
-
 /** Characters Windows refuses in a file name: `<>:"|?*` and the control characters. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
 const WINDOWS_FORBIDDEN = /[<>:"|?*\x00-\x1f]/
@@ -392,7 +356,7 @@ export function layout(
   // The root is the anonymous wrapper directory.
   if (root.code !== DAG_PB_CODEC)
     throw new InnerCarError('not-unixfs', 'The inner root is not a directory')
-  const header = carHeader(root)
+  const header = encodeCarHeader([root])
   let pos = header.length
   const metadata: CarLayout['metadata'] = []
   const seen = new Set<string>()
@@ -402,7 +366,7 @@ export function layout(
     const key = cid.toString()
     if (seen.has(key)) continue
     seen.add(key)
-    const len = sectionLength(cid, raw(cid).bytes.length)
+    const len = carSectionLength(cid, raw(cid).bytes.length)
     metadata.push({ cid, offset: pos, len })
     pos += len
     for (const link of node(cid).links) {
@@ -612,7 +576,7 @@ export function layout(
       pos +
       varintLength(placement.cid.bytes.length + placement.len) +
       placement.cid.bytes.length
-    pos += sectionLength(placement.cid, placement.len)
+    pos += carSectionLength(placement.cid, placement.len)
   }
 
   return { header, metadata, leaves, files, dirs, total: pos }

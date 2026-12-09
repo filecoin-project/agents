@@ -19,6 +19,7 @@
  * @module
  */
 
+import { DAG_PB_CODEC, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { CID } from 'multiformats/cid'
 import { type ByteSource, iterate } from '../internal/bytes.ts'
 import {
@@ -31,16 +32,16 @@ import {
 import { InnerCarError } from '../internal/error-classes.ts'
 import {
   type CarLayout,
-  DAG_PB_CODEC,
   DEFAULT_MAX_METADATA_BYTES,
   DEFAULT_MAX_OUTPUT_BYTES,
+  DEFAULT_MAX_TOTAL_PATH_BYTES,
+  DEFAULT_MAX_VISITS,
   type LayoutOptions,
   type LeafPlacement,
   layout,
   limitOption,
   MAX_LEAF_BYTES,
   type MetadataNode,
-  RAW_CODEC,
 } from './layout.ts'
 
 /** The tree inside an inner CAR, known before any data byte. */
@@ -126,25 +127,18 @@ function treeOf(lay: CarLayout): UnpackTree {
   }
 }
 
-/** Chunks under this size are copied into one growing buffer as they arrive. */
-const SMALL_CHUNK = 64 * 1024
+const EMPTY = new Uint8Array(0)
 
 /**
- * Exact reads from a chunk iterator. It holds only the bytes the current
- * section needs, so a section's declared length can be checked before its
- * body is read. A source may reuse a chunk's buffer once it is asked for the
- * next chunk, as Node's readers do: the bytes kept across that pull are
- * copied first.
+ * Single-chunk streaming cursor over a byte source. Each read copies into an
+ * exact-sized owned buffer before pulling the next chunk, so reused scratch
+ * buffers and 1-byte chunks stay O(1) memory and each section's declared
+ * length can be checked before its body is buffered.
  */
 class SectionReader {
   readonly #source: AsyncIterator<Uint8Array>
-  #chunks: Uint8Array[] = []
-  #buffered = 0
-  /** The buffers this reader allocated, which no source can reuse. */
-  readonly #owned = new WeakSet<ArrayBufferLike>()
-  /** The owned buffer small chunks are appended to, and how much of it is written. */
-  #tail: Uint8Array | undefined
-  #tailUsed = 0
+  #chunk: Uint8Array = EMPTY
+  #pos = 0
   /** Whether the source has ended. */
   ended = false
 
@@ -152,122 +146,68 @@ class SectionReader {
     this.#source = source
   }
 
-  /** Buffer at least `n` bytes, or every byte left once the source ends. Returns the bytes buffered. */
-  async fill(n: number): Promise<number> {
-    while (this.#buffered < n && !this.ended) {
-      this.#keep()
+  async #refill(): Promise<boolean> {
+    while (this.#pos >= this.#chunk.length) {
+      if (this.ended) return false
       const { done, value } = await this.#source.next()
-      if (done === true) this.ended = true
-      else if (value.length > 0) {
-        if (value.length < SMALL_CHUNK) this.#append(value)
-        else this.#chunks.push(value)
-        this.#buffered += value.length
+      if (done === true) {
+        this.ended = true
+        return false
+      }
+      if (value.length > 0) {
+        this.#chunk = value
+        this.#pos = 0
+        return true
       }
     }
-    return this.#buffered
+    return true
   }
 
-  /**
-   * The first `n` buffered bytes, without consuming them. Never a view of a
-   * buffer the source may reuse: a CID decoded from these bytes keeps a view
-   * of its digest.
-   */
-  peek(n: number): Uint8Array {
-    const first = this.#chunks[0]
-    if (first != null && first.length >= n)
-      return this.#owned.has(first.buffer)
-        ? first.subarray(0, n)
-        : new Uint8Array(first.subarray(0, n))
-    const out = this.#join(Math.min(n, this.#buffered))
-    this.#owned.add(out.buffer)
-    this.#chunks = out.length === 0 ? [] : [out, ...this.#rest(out.length)]
-    return out
-  }
-
-  /**
-   * Copy the newest buffered chunk if the source may still overwrite it. Only
-   * the newest can be borrowed: every older one was copied before the pull
-   * that followed it, and `peek` and `take` keep views of those copies. So
-   * each pull costs constant work, and each byte is copied once at most.
-   */
-  #keep(): void {
-    const last = this.#chunks.length - 1
-    const chunk = this.#chunks[last]
-    if (chunk == null || this.#owned.has(chunk.buffer)) return
-    // Not `slice`: on a Node Buffer it is a view of the same memory.
-    const copy = new Uint8Array(chunk)
-    this.#owned.add(copy.buffer)
-    this.#chunks[last] = copy
-  }
-
-  /**
-   * Copy a small chunk into the tail buffer, so input cut into tiny pieces
-   * keeps a few buffers, not one per piece. The tail only grows at its end,
-   * so views of its earlier bytes that `peek` and `take` handed out never
-   * change.
-   */
-  #append(chunk: Uint8Array): void {
-    let tail = this.#tail
-    const last = this.#chunks.at(-1)
-    // The newest buffered bytes, when they end where the tail's written bytes do: the chunk extends them.
-    const live =
-      tail != null &&
-      last != null &&
-      last.buffer === tail.buffer &&
-      last.byteOffset + last.length === tail.byteOffset + this.#tailUsed
-        ? last
-        : undefined
-    let start = live == null ? this.#tailUsed : this.#tailUsed - live.length
-    if (tail == null || this.#tailUsed + chunk.length > tail.length) {
-      // A new tail, sized from the bytes it takes over: doubling keeps the copying linear.
-      const kept = live?.length ?? 0
-      tail = new Uint8Array(Math.max(SMALL_CHUNK, 2 * (kept + chunk.length)))
-      if (live != null) tail.set(live)
-      this.#owned.add(tail.buffer)
-      this.#tail = tail
-      this.#tailUsed = kept
-      start = 0
+  /** Read an unsigned CAR varint, or undefined at a clean end of stream. */
+  async readVarint(): Promise<[value: number, bytes: Uint8Array] | undefined> {
+    const buf = new Uint8Array(VARINT_BYTES)
+    let len = 0
+    while (len < VARINT_BYTES) {
+      if (!(await this.#refill())) {
+        if (len === 0) return undefined
+        throw cutShort()
+      }
+      const byte = this.#chunk[this.#pos++] as number
+      buf[len++] = byte
+      if (byte < 0x80) break
     }
-    tail.set(chunk, this.#tailUsed)
-    this.#tailUsed += chunk.length
-    const view = tail.subarray(start, this.#tailUsed)
-    if (live == null) this.#chunks.push(view)
-    else this.#chunks[this.#chunks.length - 1] = view
+    const bytes = buf.subarray(0, len)
+    const parsed = readVarint(bytes, 0)
+    if (parsed == null) throw cutShort()
+    return [parsed[0], bytes]
   }
 
-  /** Consume exactly `n` bytes. */
-  async take(n: number): Promise<Uint8Array> {
-    if ((await this.fill(n)) < n) throw cutShort()
-    const out = this.#join(n)
-    this.#chunks = this.#rest(n)
-    this.#buffered -= n
-    return out
-  }
-
-  /** A copy of the first `n` buffered bytes. */
-  #join(n: number): Uint8Array {
+  /** Read up to `n` bytes into a fresh owned buffer without failing on EOF. */
+  async readUpTo(n: number): Promise<Uint8Array> {
     const out = new Uint8Array(n)
     let filled = 0
-    for (const chunk of this.#chunks) {
-      if (filled === n) break
-      const part = chunk.subarray(0, n - filled)
-      out.set(part, filled)
-      filled += part.length
+    while (filled < n && (await this.#refill())) {
+      const take = Math.min(n - filled, this.#chunk.length - this.#pos)
+      out.set(this.#chunk.subarray(this.#pos, this.#pos + take), filled)
+      this.#pos += take
+      filled += take
     }
-    return out
+    return filled === n ? out : out.subarray(0, filled)
   }
 
-  /** The buffered chunks after the first `n` bytes. */
-  #rest(n: number): Uint8Array[] {
-    const rest: Uint8Array[] = []
-    let skipped = 0
-    for (const chunk of this.#chunks) {
-      if (skipped >= n) rest.push(chunk)
-      else if (skipped + chunk.length > n)
-        rest.push(chunk.subarray(n - skipped))
-      skipped += chunk.length
+  /** Fill `target` from `offset` to its end, throwing if the source ends short. */
+  async readInto(target: Uint8Array, offset = 0): Promise<void> {
+    let filled = offset
+    while (filled < target.length) {
+      if (!(await this.#refill())) throw cutShort()
+      const take = Math.min(
+        target.length - filled,
+        this.#chunk.length - this.#pos
+      )
+      target.set(this.#chunk.subarray(this.#pos, this.#pos + take), filled)
+      this.#pos += take
+      filled += take
     }
-    return rest
   }
 }
 
@@ -279,6 +219,22 @@ const VARINT_BYTES = 8
 
 /** The most bytes a section's CID takes: a CIDv1 with a 64-byte digest fits. */
 const CID_BYTES = 96
+
+/** Normalized limits for {@link unpackInnerCar}. */
+export interface ResolvedUnpackOptions {
+  /** Maximum metadata bytes allowed in memory. */
+  maxMetadataBytes: number
+  /** Maximum total restored file bytes allowed. */
+  maxOutputBytes: number
+  /** Maximum graph visits during layout. */
+  maxVisits: number
+  /** Maximum total entries allowed. */
+  maxEntries: number
+  /** Maximum combined UTF-8 path bytes allowed. */
+  maxTotalPathBytes: number
+  /** Whether to enforce Windows filename rules. */
+  windows?: boolean | undefined
+}
 
 /**
  * Unpack an inner CAR into `sink`, checking every block on the way. Each
@@ -297,11 +253,11 @@ export async function unpackInnerCar(
   sink: UnpackSink,
   options: UnpackOptions = {}
 ): Promise<UnpackResult> {
-  checkUnpackOptions(options)
+  const resolved = checkUnpackOptions(options)
   const input = iterate(source)
   const reader = new SectionReader(input)
   try {
-    return await unpackSections(reader, sink, options)
+    return await unpackSections(reader, sink, resolved)
   } catch (error) {
     // Release the source's reader, so a caller can cancel it. A failure to close never replaces the error that stopped the unpack.
     if (!reader.ended) await input.return(undefined).catch(() => undefined)
@@ -310,19 +266,39 @@ export async function unpackInnerCar(
 }
 
 /**
- * Refuse a limit option that isn't a whole number of at least 0, before any
- * byte is read or any key is asked for. `layout` checks its own limits again
- * when it runs.
+ * Validate and normalize unpack limit options before any byte is read or any
+ * key is asked for.
  *
  * @param options - The unpack options.
  * @throws {RangeError} For the first limit that isn't a whole number of at least 0.
  */
-export function checkUnpackOptions(options: UnpackOptions): void {
-  limitOption('maxMetadataBytes', options.maxMetadataBytes, 0)
-  limitOption('maxOutputBytes', options.maxOutputBytes, 0)
-  limitOption('maxVisits', options.maxVisits, 0)
-  limitOption('maxEntries', options.maxEntries, 0)
-  limitOption('maxTotalPathBytes', options.maxTotalPathBytes, 0)
+export function checkUnpackOptions(
+  options: UnpackOptions
+): ResolvedUnpackOptions {
+  return {
+    maxMetadataBytes: limitOption(
+      'maxMetadataBytes',
+      options.maxMetadataBytes,
+      DEFAULT_MAX_METADATA_BYTES
+    ),
+    maxOutputBytes: limitOption(
+      'maxOutputBytes',
+      options.maxOutputBytes,
+      DEFAULT_MAX_OUTPUT_BYTES
+    ),
+    maxVisits: limitOption('maxVisits', options.maxVisits, DEFAULT_MAX_VISITS),
+    maxEntries: limitOption(
+      'maxEntries',
+      options.maxEntries,
+      Number.POSITIVE_INFINITY
+    ),
+    maxTotalPathBytes: limitOption(
+      'maxTotalPathBytes',
+      options.maxTotalPathBytes,
+      DEFAULT_MAX_TOTAL_PATH_BYTES
+    ),
+    windows: options.windows,
+  }
 }
 
 /** Read the CAR header: a CARv1 with one root, exactly as the profile writes it, within the metadata budget. Returns the root and the header's length. */
@@ -330,13 +306,15 @@ async function readHeader(
   reader: SectionReader,
   maxBytes: number
 ): Promise<{ root: CID; length: number }> {
-  await reader.fill(8)
-  const prefix = readVarint(reader.peek(8), 0)
+  const prefix = await reader.readVarint()
   if (prefix == null) throw cutShort()
-  const length = prefix[1] + prefix[0]
+  const [bodyLength, varintBytes] = prefix
+  const length = varintBytes.length + bodyLength
   checkHeaderLength(length, maxBytes)
-  const root = parseCarHeader(await reader.take(length), prefix[1])
-  return { root, length }
+  const header = new Uint8Array(length)
+  header.set(varintBytes)
+  await reader.readInto(header, varintBytes.length)
+  return { root: parseCarHeader(header, varintBytes.length), length }
 }
 
 const overBudget = (maxBytes: number): InnerCarError =>
@@ -349,18 +327,9 @@ const overBudget = (maxBytes: number): InnerCarError =>
 async function unpackSections(
   reader: SectionReader,
   sink: UnpackSink,
-  options: UnpackOptions
+  options: ResolvedUnpackOptions
 ): Promise<UnpackResult> {
-  const maxMetadataBytes = limitOption(
-    'maxMetadataBytes',
-    options.maxMetadataBytes,
-    DEFAULT_MAX_METADATA_BYTES
-  )
-  const maxOutputBytes = limitOption(
-    'maxOutputBytes',
-    options.maxOutputBytes,
-    DEFAULT_MAX_OUTPUT_BYTES
-  )
+  const { maxMetadataBytes, maxOutputBytes } = options
   const header = await readHeader(reader, maxMetadataBytes)
   const { root } = header
   let metadataBytes = header.length
@@ -415,19 +384,25 @@ async function unpackSections(
 
   // The loop ends only once the source has: FEE verifies the final chunk at the end of its stream.
   // Reads stay inside the section, so nothing past the last one is pulled before the sink has it.
-  while ((await reader.fill(VARINT_BYTES)) > 0) {
-    const prefix = readVarint(reader.peek(VARINT_BYTES), 0)
-    if (prefix == null) throw cutShort()
-    const [length, varintLength] = prefix
-    const headLength = varintLength + Math.min(length, CID_BYTES)
-    await reader.fill(headLength)
+  for (;;) {
+    const prefix = await reader.readVarint()
+    if (prefix == null) break
+    const [length, varintBytes] = prefix
+    const head = await reader.readUpTo(Math.min(length, CID_BYTES))
     let cid: CID
     try {
-      ;[cid] = CID.decodeFirst(reader.peek(headLength).subarray(varintLength))
+      ;[cid] = CID.decodeFirst(head)
     } catch {
       throw cutShort()
     }
     const blockLength = length - cid.bytes.length
+    const extra = head.subarray(cid.bytes.length)
+    const readBody = async (): Promise<Uint8Array> => {
+      const bytes = new Uint8Array(blockLength)
+      bytes.set(extra)
+      await reader.readInto(bytes, extra.length)
+      return bytes
+    }
     if (cid.code === DAG_PB_CODEC) {
       if (lay != null) {
         throw new InnerCarError(
@@ -435,7 +410,7 @@ async function unpackSections(
           'A dag-pb block follows the first leaf: the CAR is not metadata-first'
         )
       }
-      metadataBytes += varintLength + length
+      metadataBytes += varintBytes.length + length
       if (metadataBytes > maxMetadataBytes) throw overBudget(maxMetadataBytes)
       const key = cid.toString()
       if (nodes.has(key)) {
@@ -444,8 +419,7 @@ async function unpackSections(
           'The inner CAR holds a dag-pb node twice'
         )
       }
-      const section = await reader.take(varintLength + length)
-      const bytes = section.subarray(varintLength + cid.bytes.length)
+      const bytes = await readBody()
       await verifyBlock(cid, bytes)
       nodes.set(key, { cid, bytes })
       arrived.push(key)
@@ -471,8 +445,7 @@ async function unpackSections(
         'bad-tree',
         'A leaf has another size than its file node says'
       )
-    const section = await reader.take(varintLength + length)
-    const bytes = section.subarray(varintLength + cid.bytes.length)
+    const bytes = await readBody()
     await verifyBlock(cid, bytes)
     for (const target of leaf.targets) {
       await sink.write(target.path, target.fileOffset, bytes)

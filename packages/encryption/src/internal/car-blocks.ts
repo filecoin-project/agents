@@ -7,16 +7,19 @@
  */
 
 import { CarError } from '@filecoin-project/car/errors'
-import { decodeCarHeaderBody } from '@filecoin-project/car/header'
+import {
+  decodeCarHeaderBody,
+  encodeCarHeader,
+} from '@filecoin-project/car/header'
 import { readCarVarint } from '@filecoin-project/car/section'
 import {
+  equalBytes,
   SHA256_CODE,
   verifyBlock as verifyUnixfsBlock,
 } from '@filecoin-project/unixfs/cid'
 import { UnixFSError } from '@filecoin-project/unixfs/errors'
 import { CID } from 'multiformats/cid'
-import { type CarLayout, carHeader } from '../car/layout.ts'
-import { equalBytes } from './bytes.ts'
+import type { CarLayout } from '../car/layout.ts'
 import { InnerCarError } from './error-classes.ts'
 
 /**
@@ -59,7 +62,7 @@ export function parseCarHeader(bytes: Uint8Array, varintLength: number): CID {
   }
   const root = CID.decode(first.bytes)
   // The header the profile writes, byte for byte, as `@ipld/car` writes it: no other key, canonical CBOR, so the offsets that follow are right.
-  if (!equalBytes(bytes, carHeader(root))) throw notTheProfiles()
+  if (!equalBytes(bytes, encodeCarHeader([root]))) throw notTheProfiles()
   return root
 }
 

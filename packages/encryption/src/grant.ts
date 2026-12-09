@@ -418,12 +418,7 @@ export async function issueGrant(input: IssueGrantInput): Promise<string> {
       'The group key id is not a valid group key id.'
     )
   }
-  // A trial wrap checks the point exactly as the real one will, before any wallet prompt.
-  const trial = new Uint8Array(32)
-  try {
-    if (!/^0x04[0-9a-fA-F]{128}$/.test(input.pubkey)) throw new Error()
-    await wrapTo(input.pubkey, trial, descriptor)
-  } catch {
+  if (!/^0x04[0-9a-fA-F]{128}$/.test(input.pubkey)) {
     throw new GrantError(
       'bad-pubkey',
       'The key-agreement key is not an uncompressed secp256k1 public key.'

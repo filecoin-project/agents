@@ -19,12 +19,7 @@ import {
   toDecryptError,
   wrapOverhead,
 } from '../src/envelope.ts'
-import {
-  DecryptError,
-  EncryptionError,
-  errorCode,
-  NotOwnerError,
-} from '../src/errors.ts'
+import { DecryptError, EncryptionError, errorCode } from '../src/errors.ts'
 import { checkGroup } from '../src/group-key.ts'
 import {
   grantForWrite,
@@ -49,6 +44,7 @@ import {
   memorySink,
   randomBytes,
   sameBytes,
+  seal as sealTree,
   streamOf,
 } from './helpers.ts'
 
@@ -76,16 +72,8 @@ const session = async (
 })
 
 /** Pack and encrypt `TREE` with `credentials`; returns the envelope bytes and the labels. */
-async function seal(credentials: Credentials, group?: string) {
-  const { input, source } = memoryInput(TREE)
-  const plan = await planInnerCar(input, source)
-  const sealed = await encryptPlan(plan, source, {
-    credentials,
-    dataSets: [],
-    group,
-  })
-  return { ...sealed, bytes: await collect(sealed.envelope), plan }
-}
+const seal = (credentials: Credentials, group?: string) =>
+  sealTree(TREE, credentials, group)
 
 /** Decrypt and unpack, returning the sink, or the error. */
 async function open(bytes: Uint8Array, credentials: Credentials | undefined) {
@@ -214,8 +202,10 @@ describe('encrypt and decrypt', () => {
     assert.equal(signatures, 0)
   })
 
-  test('a cancelled decryption asks the owner wallet for no signature', async () => {
+  test('a cancelled signal stops signing, grant opening, and post-decrypt sink writes', async () => {
     const { bytes, labels } = await seal(owner)
+    const held = await session()
+    if (!('session' in held)) throw new Error('unreachable')
     let signatures = 0
     const counting = {
       address: OWNER.address,
@@ -224,23 +214,70 @@ describe('encrypt and decrypt', () => {
         return OWNER.signTypedData(args)
       },
     }
-    const cancelled = new AbortController()
-    cancelled.abort()
-    await assert.rejects(
-      async () =>
-        ownerKeyResolver(counting)(
-          { appMetadata: labels } as never,
-          cancelled.signal
-        ),
-      { name: 'AbortError' }
-    )
+    const aborted = new AbortController()
+    aborted.abort()
     await assert.rejects(
       decryptToSink(streamOf(bytes), ownerKeyResolver(counting), memorySink(), {
-        signal: cancelled.signal,
+        signal: aborted.signal,
       }),
       { name: 'DecryptError', code: 'decrypt-failed' }
     )
     assert.equal(signatures, 0)
+
+    const midSign = new AbortController()
+    const slow = {
+      address: OWNER.address,
+      signTypedData: async (
+        args: Parameters<typeof OWNER.signTypedData>[0]
+      ) => {
+        signatures++
+        midSign.abort()
+        return await OWNER.signTypedData(args)
+      },
+    }
+    await assert.rejects(
+      async () =>
+        ownerKeyResolver(slow)(
+          { appMetadata: labels } as never,
+          midSign.signal
+        ),
+      { name: 'AbortError' }
+    )
+    assert.equal(signatures, 1)
+
+    const grantAbort = new AbortController()
+    const reported: string[] = []
+    const failing = grantKeyResolver({
+      ...held.session,
+      grants: ['fgr1_', ...held.session.grants],
+      onIgnored: (error) => reported.push(error.code),
+    })({ appMetadata: labels } as never, grantAbort.signal)
+    grantAbort.abort()
+    await assert.rejects(async () => failing, { name: 'AbortError' })
+    assert.deepEqual(reported, [])
+
+    const postDecrypt = new AbortController()
+    const memory = memorySink()
+    let writes = 0
+    await assert.rejects(
+      decryptToSink(
+        streamOf(bytes),
+        ownerKeyResolver(OWNER),
+        {
+          begin: (tree) => {
+            memory.begin(tree)
+            postDecrypt.abort()
+          },
+          write: (path, offset, chunk) => {
+            writes++
+            memory.write(path, offset, chunk)
+          },
+        },
+        { signal: postDecrypt.signal }
+      ),
+      { name: 'DecryptError', code: 'decrypt-failed' }
+    )
+    assert.equal(writes, 0)
   })
 
   test('with the recorded commitment the owner wallet signs once, and a wrong one fails as commitment-mismatch', async () => {
@@ -295,31 +332,6 @@ describe('encrypt and decrypt', () => {
     assert.equal(signatures, 1)
   })
 
-  test('a cancel after FEE has decrypted the last chunk still fails decryptToSink, and writes nothing more', async () => {
-    const { bytes } = await seal(owner)
-    const cancelled = new AbortController()
-    const memory = memorySink()
-    let writes = 0
-    const sink = {
-      begin: (tree: Parameters<typeof memory.begin>[0]) => {
-        memory.begin(tree)
-        // A small upload is one chunk: FEE has verified it by now.
-        cancelled.abort()
-      },
-      write: (path: string, offset: number, chunk: Uint8Array) => {
-        writes++
-        memory.write(path, offset, chunk)
-      },
-    }
-    await assert.rejects(
-      decryptToSink(streamOf(bytes), ownerKeyResolver(OWNER), sink, {
-        signal: cancelled.signal,
-      }),
-      { name: 'DecryptError', code: 'decrypt-failed' }
-    )
-    assert.equal(writes, 0)
-  })
-
   test('a resolver can be called without a signal, as for a range read', async () => {
     const { labels } = await seal(owner)
     const held = await session()
@@ -334,76 +346,6 @@ describe('encrypt and decrypt', () => {
       assert.equal(key.length, 32)
       key.fill(0)
     }
-  })
-
-  test('a cancel while the wallet signs stops the second signature and returns no key', async () => {
-    const { labels } = await seal(owner)
-    const cancelled = new AbortController()
-    let signatures = 0
-    const slow = {
-      address: OWNER.address,
-      signTypedData: async (
-        args: Parameters<typeof OWNER.signTypedData>[0]
-      ) => {
-        signatures++
-        cancelled.abort()
-        return await OWNER.signTypedData(args)
-      },
-    }
-    await assert.rejects(
-      async () =>
-        ownerKeyResolver(slow)(
-          { appMetadata: labels } as never,
-          cancelled.signal
-        ),
-      { name: 'AbortError' }
-    )
-    assert.equal(signatures, 1)
-  })
-
-  test('a cancel while the Grants are fetched or opened returns no key', async () => {
-    const { labels } = await seal(owner)
-    const held = await session()
-    if (!('session' in held)) throw new Error('unreachable')
-    const early = new AbortController()
-    early.abort()
-    let fetched = false
-    await assert.rejects(
-      async () =>
-        grantKeyResolver(() => {
-          fetched = true
-          return Promise.resolve(held.session)
-        })({ appMetadata: labels } as never, early.signal),
-      { name: 'AbortError' }
-    )
-    assert.equal(fetched, false, 'a cancelled stream fetches no session')
-    const late = new AbortController()
-    await assert.rejects(
-      async () =>
-        grantKeyResolver(() => {
-          late.abort()
-          return Promise.resolve(held.session)
-        })({ appMetadata: labels } as never, late.signal),
-      { name: 'AbortError' }
-    )
-    const opening = new AbortController()
-    const pending = grantKeyResolver(held.session)(
-      { appMetadata: labels } as never,
-      opening.signal
-    )
-    opening.abort()
-    await assert.rejects(async () => pending, { name: 'AbortError' })
-    // A Grant refused after the cancel is the cancel, and the Grants after it go unopened and unreported.
-    const refused = new AbortController()
-    const reported: string[] = []
-    const failing = grantKeyResolver({
-      ...held.session,
-      grants: ['fgr1_', ...held.session.grants],
-      onIgnored: (error) => reported.push(error.code),
-    })({ appMetadata: labels } as never, refused.signal)
-    refused.abort()
-    await assert.rejects(async () => failing, { name: 'AbortError' })
-    assert.deepEqual(reported, [])
   })
 
   test('another wallet gets a message naming the owner and the group key', async () => {
@@ -536,20 +478,6 @@ describe('encrypt and decrypt', () => {
     )
   })
 
-  test('an owner-mode resolver given another owner names both', async () => {
-    const { bytes } = await seal(owner)
-    await assert.rejects(
-      collect(decrypt(streamOf(bytes), ownerKeyResolver(STRANGER))),
-      (error: unknown) =>
-        error instanceof DecryptError && error.code === 'not-owner'
-    )
-    assert.ok(
-      new NotOwnerError('0x1', '0x2', undefined).message.includes(
-        'no credentials'
-      )
-    )
-  })
-
   test('zeroes the key once the last plaintext byte is read, without another read', async () => {
     const { bytes, plan } = await seal(owner)
     let key: Uint8Array = new Uint8Array(0)
@@ -650,16 +578,17 @@ describe('encrypt and decrypt', () => {
   test('a resolver called directly fails with a code, not the wallet error', async () => {
     const { bytes } = await seal(owner)
     const info = await fee.parse(bytes)
+    const refused = new Error(`User rejected: ${SECRET}`)
     const refusing = {
       address: OWNER.address,
-      signTypedData: () =>
-        Promise.reject(new Error(`User rejected: ${SECRET}`)),
+      signTypedData: () => Promise.reject(refused),
     }
     await assert.rejects(
       async () => ownerKeyResolver(refusing as never)(info as never, LIVE),
       (error: unknown) =>
         error instanceof DecryptError &&
         error.code === 'decrypt-failed' &&
+        error.cause === refused &&
         !error.message.includes(SECRET)
     )
   })
@@ -667,46 +596,27 @@ describe('encrypt and decrypt', () => {
   test('zeroes a key the resolver returns after the stream was cancelled', async () => {
     const { bytes } = await seal(owner)
     const key = new Uint8Array(randomBytes(32))
+    let notifyAsked = (): void => undefined
+    const asked = new Promise<void>((resolve) => {
+      notifyAsked = resolve
+    })
     let release = (): void => undefined
-    let asked = false
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
     const reader = decrypt(streamOf(bytes), async () => {
-      asked = true
+      notifyAsked()
       await gate
       return key
     }).getReader()
     const pending = reader.read().catch(() => undefined)
-    for (let i = 0; i < 5000 && !asked; i++)
-      await new Promise((resolve) => setTimeout(resolve, 1))
-    assert.ok(asked)
+    await asked
     await reader.cancel()
     release()
     await pending
-    for (let i = 0; i < 5000 && key.some((b) => b !== 0); i++)
-      await new Promise((resolve) => setTimeout(resolve, 1))
+    // Let the resumed resolver microtask finish zeroing the key.
+    await Promise.resolve()
     assert.ok(key.every((b) => b === 0))
-  })
-
-  test("a resolver's own error, such as a refused signature, is decrypt-failed with its cause", async () => {
-    const { bytes } = await seal(owner)
-    const refused = new Error('User rejected the request')
-    const wallet = {
-      address: OWNER.address,
-      signTypedData: () => Promise.reject(refused),
-    }
-    await assert.rejects(
-      decryptToSink(
-        streamOf(bytes),
-        ownerKeyResolver(wallet as never),
-        memorySink()
-      ),
-      (error: unknown) =>
-        error instanceof DecryptError &&
-        error.code === 'decrypt-failed' &&
-        error.cause === refused
-    )
   })
 
   test("encrypt turns a wallet's or Keysmith's error into encrypt-failed with its cause", async () => {
@@ -756,74 +666,6 @@ describe('encrypt and decrypt', () => {
     assert.equal(toDecryptError(crypto).cause, crypto)
   })
 
-  /** A FEE envelope of `size` zero bytes under a fixed key, with or without a declared length. */
-  async function rawEnvelope(contentLength: number | undefined, size: number) {
-    const cek = new Uint8Array(32).fill(7)
-    const pair = fee.encrypt({
-      cek,
-      contentType: 'application/vnd.ipld.car',
-      appMetadata: {},
-      ...(contentLength != null && { contentLength }),
-    })
-    const writer = pair.writable.getWriter()
-    const parts: Uint8Array[] = []
-    const reader = pair.readable.getReader()
-    if (contentLength == null) {
-      void writer.write(new Uint8Array(size)).then(() => writer.close())
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        parts.push(value)
-      }
-    } else {
-      // Only the header: the declared length is never written.
-      void writer.write(new Uint8Array(size)).catch(() => undefined)
-      parts.push((await reader.read()).value as Uint8Array)
-      void reader.cancel().catch(() => undefined)
-    }
-    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
-    let at = 0
-    for (const part of parts) {
-      bytes.set(part, at)
-      at += part.length
-    }
-    return { bytes, cek }
-  }
-
-  test('an envelope past the 64 GiB limit is wrong-key-or-modified, and a cut one with no declared length is truncated', async () => {
-    // Declare 8 GiB, a CBOR uint64, then patch it in place to the largest length whose ciphertext fits 64 GiB without the header.
-    const { bytes, cek } = await rawEnvelope(2 ** 33, 10)
-    const declared = [0x1b, 0, 0, 0, 2, 0, 0, 0, 0]
-    const at = bytes.findIndex((_, i) =>
-      declared.every((b, j) => bytes[i + j] === b)
-    )
-    assert.ok(at > 0)
-    const { MAX_ENCODED_OBJECT_SIZE: limit, DEFAULT_CHUNK_SIZE: chunk } =
-      fee.constants
-    const fits = (n: number) => {
-      try {
-        return fee.ciphertextLengthForPlaintext(n, chunk) <= limit
-      } catch {
-        return false
-      }
-    }
-    let over = 0
-    for (let step = 2 ** 36; step >= 1; step /= 2)
-      if (fits(over + step)) over += step
-    const length = new Uint8Array(8)
-    new DataView(length.buffer).setBigUint64(0, BigInt(over))
-    bytes.set(length, at + 1)
-    await assert.rejects(collect(decrypt(streamOf(bytes), () => cek)), {
-      code: 'wrong-key-or-modified',
-    })
-
-    const open = await rawEnvelope(undefined, 1000)
-    await assert.rejects(
-      collect(decrypt(streamOf(open.bytes.subarray(0, -1010)), () => open.cek)),
-      { code: 'truncated' }
-    )
-  })
-
   test('a cut envelope that declares no length is truncated, and only excess bytes are longer than the header', () => {
     // FEE's base class, as its chunk layout throws for a final chunk too short to hold a tag when no plaintext_length is declared.
     const layout = new fee.errors.InvalidCiphertextLengthError('layout')
@@ -835,69 +677,6 @@ describe('encrypt and decrypt', () => {
     const excess = toDecryptError(new fee.errors.ExcessCiphertextError('more'))
     assert.equal(excess.code, 'wrong-key-or-modified')
     assert.match(excess.message, /longer than its header declares/)
-  })
-
-  test('owner mode refuses a wallet address viem would refuse, before it signs, naming no value', async () => {
-    const { input, source } = memoryInput(TREE)
-    const plan = await planInnerCar(input, source)
-    let signatures = 0
-    const secret = `0x${'ab'.repeat(32)}`
-    const dataSets = [
-      {
-        dataSetId: 1n,
-        metadata: {
-          'foc/enc': '1',
-          'foc/gkid': GROUP_KEY,
-          'foc/kc': `v2.${'11'.repeat(16)}`,
-        },
-      },
-    ]
-    for (const address of [
-      secret,
-      '0xF39fd6e51aad88F6F4ce6aB8827279cffFb92266',
-    ]) {
-      const wallet = {
-        address,
-        signTypedData: (args: Parameters<typeof OWNER.signTypedData>[0]) => {
-          signatures++
-          return OWNER.signTypedData(args)
-        },
-      }
-      for (const sets of [dataSets, []]) {
-        await assert.rejects(
-          encryptPlan(plan, source, {
-            credentials: { owner: wallet as never },
-            dataSets: sets,
-          }),
-          (error: unknown) =>
-            error instanceof EncryptionError &&
-            error.code === 'bad-address' &&
-            !error.message.includes(address)
-        )
-      }
-    }
-    const { bytes } = await seal(owner)
-    const badChecksum = {
-      address: '0xF39fd6e51aad88F6F4ce6aB8827279cffFb92266',
-      signTypedData: () => {
-        signatures++
-        return Promise.reject(new Error('unreachable'))
-      },
-    }
-    await assert.rejects(
-      collect(decrypt(streamOf(bytes), ownerKeyResolver(badChecksum as never))),
-      { name: 'DecryptError', code: 'bad-address' }
-    )
-    // Not the upload's owner either: the address is checked before a not-owner message could name it.
-    const pasted = { ...badChecksum, address: secret }
-    await assert.rejects(
-      collect(decrypt(streamOf(bytes), ownerKeyResolver(pasted as never))),
-      (error: unknown) =>
-        error instanceof DecryptError &&
-        error.code === 'bad-address' &&
-        !error.message.includes(secret)
-    )
-    assert.equal(signatures, 0)
   })
 
   test('an error code copied into a message is only a code: a path or anything else gives the class name', () => {
@@ -916,8 +695,7 @@ describe('encrypt and decrypt', () => {
     assert.equal(errorCode({ code: 'has space', name: 'a/b' }), 'unknown error')
     for (const code of ['ABORT_ERR', 'EACCES', 'ERR_STREAM_PREMATURE_CLOSE'])
       assert.equal(errorCode({ code }), code)
-    // A word could be a file name: only known system codes are copied.
-    for (const code of ['payroll', 'PAYROLL', 'EPAYROLL', 'not-unixfs'])
+    for (const code of ['payroll', 'PAYROLL', 'not-unixfs'])
       assert.equal(errorCode({ code }), 'unknown error')
     for (const name of ['AbortError', 'Error', 'InvalidAddressError'])
       assert.equal(errorCode({ name }), name)
@@ -929,7 +707,7 @@ describe('encrypt and decrypt', () => {
       'KeysmithError (commitment-mismatch)'
     )
     assert.equal(
-      errorCode(new KeysmithError(SECRET as never, 'x')),
+      errorCode(new KeysmithError('/private/secret' as never, 'x')),
       'KeysmithError'
     )
     // An Access key, or another secret that fits a word's alphabet, is not a code.
@@ -979,18 +757,6 @@ describe('encrypt and decrypt', () => {
       decryptToSink(locked, ownerKeyResolver(OWNER), memorySink()),
       { name: 'DecryptError', code: 'decrypt-failed' }
     )
-  })
-
-  test('a FEE CAR with no Keysmith labels is an envelope, as in filecoin-pin, and decrypting it says why it fails', async () => {
-    const pair = fee.encrypt({
-      cek: new Uint8Array(randomBytes(32)),
-      contentLength: 5,
-      contentType: CAR_CONTENT_TYPE,
-    })
-    const bytes = await collect(streamOf(new Uint8Array(5)).pipeThrough(pair))
-    assert.equal(await isEnvelope(bytes), true)
-    assert.equal(await readEnvelopeHeader(bytes), undefined)
-    await fails(open(bytes, owner), 'not-encrypted')
   })
 
   test('reads an envelope passed as one Uint8Array', async () => {

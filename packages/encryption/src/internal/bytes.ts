@@ -278,36 +278,3 @@ export function guarded(
     { highWaterMark: 0 }
   )
 }
-
-/**
- * `bytes` as WebCrypto takes them: the view itself, or a copy when it is over
- * a `SharedArrayBuffer`, which WebCrypto refuses.
- *
- * @param bytes - The bytes to hash.
- */
-export function hashable(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  return bytes.buffer instanceof ArrayBuffer
-    ? (bytes as Uint8Array<ArrayBuffer>)
-    : new Uint8Array(bytes)
-}
-
-/**
- * The SHA-256 digest of `bytes`, with WebCrypto.
- *
- * @param bytes - The bytes to hash.
- */
-export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', hashable(bytes)))
-}
-
-/**
- * Whether two byte arrays hold the same bytes.
- *
- * @param a - Bytes.
- * @param b - Other bytes.
- */
-export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}

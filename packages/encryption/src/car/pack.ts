@@ -23,14 +23,20 @@
  */
 
 import {
+  DAG_PB_CODEC,
+  equalBytes,
+  SHA256_CODE,
+  sha256,
+} from '@filecoin-project/unixfs/cid'
+import {
   type ImportCandidate,
   type ImportOptions,
   importUnixfs,
   type WritableBlockstore,
 } from '@filecoin-project/unixfs/importer'
+import { encodeVarint } from '@filecoin-project/unixfs/varint'
 import { CID } from 'multiformats/cid'
 import { errorCode } from '../errors.ts'
-import { equalBytes, sha256 } from '../internal/bytes.ts'
 import {
   CHUNK_SIZE,
   ENVELOPE_PROBE_BYTES,
@@ -41,16 +47,13 @@ import {
 import { InnerCarError, InputError } from '../internal/error-classes.ts'
 import {
   type CarLayout,
-  DAG_PB_CODEC,
   DEFAULT_MAX_METADATA_BYTES,
   DEFAULT_MAX_OUTPUT_BYTES,
-  encodeVarint,
   isUnsafeName,
   layout,
   limitOption,
   type MetadataNode,
   type NameOptions,
-  SHA256_CODE,
 } from './layout.ts'
 
 /**
@@ -360,61 +363,33 @@ export async function planInnerCar(
       }
     },
   }
-  // Abort the shared signal and close caller-supplied iterators immediately on limit or read failure.
-  const reading = new Set<AsyncIterator<Uint8Array>>()
-  // For a read that return() can't end while it is pending, as an async generator's.
   const abort = new AbortController()
-  let stopped = false
-  const stop = (reason?: unknown): void => {
-    if (stopped) return
-    stopped = true
-    try {
-      abort.abort(reason ?? new InputError('unreadable', 'Packing stopped'))
-    } catch {
-      // A listener that throws stops nothing else, and hides no error.
-    }
-    for (const iterator of reading) {
-      try {
-        Promise.resolve(iterator.return?.()).catch(() => undefined)
-      } catch {
-        // A cleanup that throws stops nothing else, and hides no error.
-      }
-    }
-    // Each read is ended once: the readers' own cleanup skips them.
-    reading.clear()
-  }
   async function* read(file: PlannedFile): AsyncGenerator<Uint8Array> {
-    if (stopped) return
+    if (abort.signal.aborted) return
     let bytes = 0
-    let iterator: AsyncIterator<Uint8Array> | undefined
-    // Whether the source ended on its own, so it needs no return().
-    let finished = false
     try {
-      const opened = source
-        .stream(file.source, { signal: abort.signal })
-        [Symbol.asyncIterator]()
-      iterator = opened
-      reading.add(opened)
-      // Not `for await`: on a throw it awaits the source's return() before the catch could abort the others.
-      for (;;) {
-        const step = await opened.next()
-        if (step.done === true) {
-          finished = true
-          break
-        }
-        if (stopped) return
-        const chunk = step.value
+      for await (const chunk of source.stream(file.source, {
+        signal: abort.signal,
+      })) {
+        if (abort.signal.aborted) return
         bytes += chunk.length
         // A file that grew is refused at the first extra chunk, not hashed to its end.
-        if (bytes > file.size) throw changedError(file.position)
+        if (bytes > file.size) {
+          const failure = changedError(file.position)
+          abort.abort(failure)
+          throw failure
+        }
         yield chunk
       }
-      if (stopped) return
+      if (abort.signal.aborted) return
       // A file that changed size since the walk would pack bytes the caller never listed.
-      if (bytes !== file.size) throw changedError(file.position)
+      if (bytes !== file.size) {
+        const failure = changedError(file.position)
+        abort.abort(failure)
+        throw failure
+      }
     } catch (error) {
-      // After a stop, nothing awaits this file: its own failure would go unhandled.
-      if (stopped) return
+      if (abort.signal.aborted && error !== abort.signal.reason) return
       const failure =
         error instanceof InputError
           ? error
@@ -423,18 +398,8 @@ export async function planInnerCar(
               file.position,
               `Cannot read an input entry: ${errorCode(error)}`
             )
-      // The importer waits for files in order, so every read, this one included, is stopped here, not when the failure reaches it.
-      stop(failure)
+      if (!abort.signal.aborted) abort.abort(failure)
       throw failure
-    } finally {
-      if (iterator != null && reading.delete(iterator) && !finished) {
-        // The importer stopped early, or this file is done with: end the read, as `for await` would.
-        try {
-          await iterator.return?.()
-        } catch {
-          // A cleanup that throws hides no error.
-        }
-      }
     }
   }
   function* candidates(): Generator<ImportCandidate> {
@@ -460,7 +425,7 @@ export async function planInnerCar(
       root = cid
     }
   } catch (error) {
-    stop()
+    if (!abort.signal.aborted) abort.abort(error)
     if (error instanceof InputError) throw error
     throw new InputError(
       'unreadable',
