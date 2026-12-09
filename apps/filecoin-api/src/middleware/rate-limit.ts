@@ -2,13 +2,13 @@ import { createMiddleware } from 'hono/factory'
 import { ApiError } from '../errors.ts'
 import type { AppEnv } from '../types.ts'
 
-/** Rate limiter binding names declared in `wrangler.jsonc`. */
+/** Rate limiter binding names declared in `cloudflare.config.ts`. */
 type RateLimitBinding = 'RATE_LIMIT_API' | 'RATE_LIMIT_MCP'
 
 /**
  * `RateLimit-Policy` value for each binding, in the IETF RateLimit header
  * fields format: `q` requests per `w` seconds. Keep these in sync with the
- * `simple` limits in `wrangler.jsonc`, which the binding can't report.
+ * `simple` limits in `cloudflare.config.ts`, which the binding can't report.
  *
  * @see https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/
  */

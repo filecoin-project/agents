@@ -1,0 +1,12 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "outputs": [".cloudflare/output/**"]
+    },
+    "deploy": {
+      "dependsOn": ["^build", "build", "typecheck", "test", "lint"]
+    }
+  }
+}
