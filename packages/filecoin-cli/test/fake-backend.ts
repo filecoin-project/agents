@@ -120,6 +120,7 @@ export function fakeBackend(options: FakeOptions = {}) {
           rateIncreasePerMonth: isNew ? 120n : 1n,
           dataSetRatePerMonth: 121n,
           lockup: isNew ? 620n : 1n,
+          reserveLockup: isNew ? 500n : 0n,
         }
       })
       return Promise.resolve({

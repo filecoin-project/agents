@@ -597,7 +597,7 @@ function putResult(
   op: Operation,
   resource: Resource
 ): PutResult {
-  const warnings = putWarnings(op, resource)
+  const warnings = putWarnings(op)
   return {
     operationId: op.id,
     state: 'ready',
@@ -906,7 +906,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       () => undefined
     )
   }
-  const warnings = putWarnings(op, resource)
+  const warnings = putWarnings(getOperation(ctx.db, op.id) as Operation)
   for (const warning of warnings) ctx.warn?.(warning.message)
   return {
     operationId: op.id,
@@ -918,13 +918,13 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
   }
 }
 
-/** The warnings of a finished put: data sets it created and copies it lacks. */
-function putWarnings(op: Operation, resource: Resource): PutWarning[] {
-  const missing = missingCopyWarning(op, resource.copies.length)
-  return [
-    ...createdDataSetWarnings(op, resource),
-    ...(missing ? [missing] : []),
-  ]
+/**
+ * The warnings of a completed put: data sets it created and copies it lacks,
+ * from its checkpoint.
+ */
+function putWarnings(op: Operation): PutWarning[] {
+  const missing = missingCopyWarning(op)
+  return [...createdDataSetWarnings(op), ...(missing ? [missing] : [])]
 }
 
 /**

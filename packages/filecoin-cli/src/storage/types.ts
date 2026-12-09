@@ -93,18 +93,24 @@ export type CopyQuote = {
   /** Existing data set to add to; `undefined` when the upload creates one. */
   dataSetId?: bigint
   /**
-   * What the copy adds to the burn rate. A new data set adds the flat
-   * per-data-set fee; an existing one adds only the storage rate of the new
-   * bytes.
+   * What the copy adds to the burn rate. A data set that holds pieces adds
+   * only the storage rate of the new bytes. A new or emptied data set also
+   * adds the flat per-data-set fee.
    */
   rateIncreasePerMonth: bigint
   /** Rate of the copy's data set after the upload, flat fee included. */
   dataSetRatePerMonth: bigint
   /**
-   * Funds the copy locks: the new rate for the lockup period, plus a new
-   * data set's lifecycle reserve, which stays locked until it is terminated.
+   * Funds the copy locks: the rate increase for the 30-day lockup period,
+   * plus the {@link CopyQuote.reserveLockup}.
    */
   lockup: bigint
+  /**
+   * The part of `lockup` that goes into the data set's lifecycle reserve: a
+   * new data set's initial reserve, or a top-up of an existing one. It stays
+   * locked until the data set is terminated.
+   */
+  reserveLockup: bigint
 }
 
 /**
