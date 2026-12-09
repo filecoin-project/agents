@@ -41,11 +41,15 @@ export function blockTime(network: Network, block: string | number): string {
 
 /**
  * ISO 8601 time of a SessionKeyRegistry expiry, a Unix time stored as a
- * decimal string. `null` when the expiry is 0, which means revoked, or past
- * the range of {@link isoTime}.
+ * decimal string. `null` only when the expiry is 0, which means revoked. An
+ * expiry past the range of {@link isoTime}, such as `type(uint256).max`, is
+ * capped at the latest time a JavaScript `Date` can hold,
+ * `+275760-09-13T00:00:00.000Z`.
  */
 export function expiryTime(expiry: string): string | null {
-  return expiry === '0' ? null : isoTime(BigInt(expiry))
+  if (expiry === '0') return null
+  const seconds = BigInt(expiry)
+  return isoTime(seconds > MAX_DATE_SECONDS ? MAX_DATE_SECONDS : seconds)
 }
 
 /**

@@ -309,6 +309,23 @@ describe('session keys', () => {
     expect(mapSessionKey(rows.sessionKey, 1_800_000_000).active).toBe(false)
   })
 
+  it('returns null only for a revoked expiry and caps an oversized one', () => {
+    const expiry = (value: string) =>
+      mapSessionKey(
+        {
+          ...rows.sessionKey,
+          expiry: value,
+          permissions: [{ ...rows.sessionKey.permissions[0], expiry: value }],
+        },
+        0
+      )
+    expect(expiry('0').expiresAt).toBeNull()
+    const max = expiry((2n ** 256n - 1n).toString())
+    expect(max.expiresAt).toBe('+275760-09-13T00:00:00.000Z')
+    expect(max.permissions[0]?.expiresAt).toBe('+275760-09-13T00:00:00.000Z')
+    expect(max.active).toBe(true)
+  })
+
   it('names synapse-core permissions including renamed typehashes', () => {
     const names = (permission: string) =>
       mapSessionKey(
