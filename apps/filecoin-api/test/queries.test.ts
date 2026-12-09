@@ -124,20 +124,20 @@ describe('pagination', () => {
 describe('parseCheckpoint', () => {
   it('decodes timestamp and block number', () => {
     expect(parseCheckpoint(rows.checkpoint.latest_checkpoint)).toEqual({
-      timestamp: 1790983380,
-      blockNumber: 4121900,
+      timestamp: new Date(1790983380 * 1000).toISOString(),
+      blockNumber: '4121900',
     })
     expect(parseCheckpoint(null)).toBeNull()
     expect(parseCheckpoint('123')).toBeNull()
   })
 })
 
-describe('owner filters', () => {
-  it('filters data sets by owner (payer)', async () => {
+describe('payer filters', () => {
+  it('filters data sets by payer', async () => {
     const { db, queries } = fakeDb()
     await listDataSets(db, network, {
-      owner: '0x480c51fe9fc90e01fa742c51300cc29e151a71cd',
-      provider_id: '2',
+      payer: '0x480c51fe9fc90e01fa742c51300cc29e151a71cd',
+      providerId: '2',
       limit: 10,
     })
     const [q] = queries
@@ -151,10 +151,10 @@ describe('owner filters', () => {
     ])
   })
 
-  it('scans pieces of the owner data sets with a keyset cursor', async () => {
+  it('scans pieces of the payer data sets with a keyset cursor', async () => {
     const { db, queries } = fakeDb()
     await listPieces(db, network, {
-      owner: '0x305025d07c1dee47f25a4990179eff2becddca0b',
+      payer: '0x305025d07c1dee47f25a4990179eff2becddca0b',
       cursor: encodeCursor(['40938', '0']),
       limit: 5,
     })
@@ -179,7 +179,11 @@ describe('owner filters', () => {
 
   it('filters pieces by CID without a data set lookup', async () => {
     const { db, queries } = fakeDb()
-    await listPieces(db, network, { cid: 'bafk', removed: false, limit: 5 })
+    await listPieces(db, network, {
+      pieceCid: 'bafk',
+      removed: false,
+      limit: 5,
+    })
     const [q] = queries
     expect(q?.text).toContain('where p.cid = $1 and p.removed = $2')
     expect(q?.text).not.toContain('any(array(')
@@ -188,7 +192,7 @@ describe('owner filters', () => {
 
   it('filters pieces by IPFS root CID without a data set lookup', async () => {
     const { db, queries } = fakeDb()
-    await listPieces(db, network, { ipfs_cid: 'bafy', limit: 5 })
+    await listPieces(db, network, { rootCid: 'bafy', limit: 5 })
     const [q] = queries
     expect(q?.text).toContain('where p.ipfs_root_cid = $1')
     expect(q?.text).not.toContain('any(array(')
@@ -196,11 +200,11 @@ describe('owner filters', () => {
     expect(q?.params).toEqual(['bafy', 6])
   })
 
-  it('combines an IPFS root CID with the owner data set lookup', async () => {
+  it('combines an IPFS root CID with the payer data set lookup', async () => {
     const { db, queries } = fakeDb()
     await listPieces(db, network, {
-      owner: '0x305025d07c1dee47f25a4990179eff2becddca0b',
-      ipfs_cid: 'bafy',
+      payer: '0x305025d07c1dee47f25a4990179eff2becddca0b',
+      rootCid: 'bafy',
       limit: 5,
     })
     const [q] = queries
@@ -240,7 +244,9 @@ describe('rails', () => {
   it('computes the creation time from the block', async () => {
     const { db } = fakeDb(() => [rows.rail])
     const rail = await getRail(db, network, '12818')
-    expect(rail.createdAt).toBe(1667326380 + 3435668 * 30)
+    expect(rail.createdAt).toBe(
+      new Date((1667326380 + 3435668 * 30) * 1000).toISOString()
+    )
     expect(rail.dataSetId).toBe('14015')
     expect(rail.settledUpTo).toBe('4121831')
   })
@@ -263,9 +269,12 @@ describe('rails', () => {
       limit: 1,
       cursor: page.nextCursor ?? '',
     })
-    expect(queries[1]?.text).toContain('from "ozone".rail_settlements')
+    expect(queries[1]?.text).toContain('from "ozone".rail_settlements s')
     expect(queries[1]?.text).toContain(
-      '(block_number, log_index) < ($2::bigint, $3::int)'
+      'join "ozone".rails r on r.rail_id = s.rail_id'
+    )
+    expect(queries[1]?.text).toContain(
+      '(s.block_number, s.log_index) < ($2::bigint, $3::int)'
     )
     expect(queries[1]?.params).toEqual(['12818', '4121949', '12', 2])
   })
@@ -294,7 +303,7 @@ describe('session keys', () => {
     const key = mapSessionKey(rows.sessionKey, 1_700_000_000)
     expect(key.active).toBe(true)
     expect(key.permissions.map((p) => [p.name, p.active, p.origin])).toEqual([
-      ['AddPieces', true, 'synapse'],
+      ['addPieces', true, 'synapse'],
       [null, false, null],
     ])
     expect(mapSessionKey(rows.sessionKey, 1_800_000_000).active).toBe(false)
@@ -313,18 +322,18 @@ describe('session keys', () => {
       names(
         '0x522bd88a11de1cdc6574394dde7a21ae488ff13e16e7408d0ea721dd8479dffc'
       )
-    ).toBe('TerminateService')
+    ).toBe('terminateService')
     expect(
       names(
         '0xb0988e9a1e5723860e0f59e0469113fb8a0ce9e83f8a1dd9109527eaad225b37'
       )
-    ).toBe('DeleteDataSet')
+    ).toBe('deleteDataSet')
   })
 
   it('applies the active filter in HAVING', async () => {
     const { db, queries } = fakeDb()
     await listSessionKeys(db, network, {
-      identity: '0x44f08d1befe61255b3c3a349c392c560fa333759',
+      rootAddress: '0x44f08d1befe61255b3c3a349c392c560fa333759',
       active: true,
       now: 100,
       limit: 2,
@@ -350,7 +359,7 @@ describe('status', () => {
     expect(status.indexers[0]).toMatchObject({
       schema: 'ozone',
       chainId: 314159,
-      latest: { blockNumber: 4121900 },
+      latest: { blockNumber: '4121900' },
       finalized: null,
     })
   })
@@ -375,7 +384,7 @@ describe('session key events', () => {
       permissions: [
         '0x25ebf20299107c91b4624d5bac3a16d32cabf0db23b450ee09ab7732983b1dc9',
       ],
-      timestamp: 1667326380 + 3187939 * 30,
+      timestamp: new Date((1667326380 + 3187939 * 30) * 1000).toISOString(),
     })
   })
 })

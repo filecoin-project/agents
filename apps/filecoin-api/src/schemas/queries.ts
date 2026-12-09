@@ -23,21 +23,25 @@ export const filters = {
     endorsed: bool.optional().describe('Endorsed provider'),
   }),
   dataSets: <B extends Bool>(bool: B) => ({
-    owner: Address.optional().describe('Client address that owns the data set'),
-    provider_id: UintInput.optional().describe('Storage provider id'),
+    payer: Address.optional().describe(
+      'Client address that pays for the data set'
+    ),
+    providerId: UintInput.optional().describe('Storage provider id'),
     deleted: bool.optional().describe('Deleted data sets'),
-    with_cdn: bool.optional().describe('Data sets with CDN enabled'),
+    withCdn: bool.optional().describe('Data sets with CDN enabled'),
   }),
   dataSetPieces: <B extends Bool>(bool: B) => ({
     removed: bool.optional().describe('Removed pieces'),
   }),
   pieces: <B extends Bool>(bool: B) => ({
-    owner: Address.optional().describe('Client address that owns the data set'),
-    cid: PieceCidInput.optional().describe('PieceCID v2'),
-    ipfs_cid: IpfsRootCidInput.optional().describe(
+    payer: Address.optional().describe(
+      'Client address that pays for the data set'
+    ),
+    pieceCid: PieceCidInput.optional().describe('PieceCID v2'),
+    rootCid: IpfsRootCidInput.optional().describe(
       'IPFS root CID in the ipfsRootCID piece metadata, any CID version or base'
     ),
-    provider_id: UintInput.optional().describe('Storage provider id'),
+    providerId: UintInput.optional().describe('Storage provider id'),
     removed: bool.optional().describe('Removed pieces'),
   }),
   rails: {
@@ -48,34 +52,38 @@ export const filters = {
     state: RailStateSchema.optional(),
   },
   sessionKeys: <B extends Bool>(bool: B) => ({
-    identity: Address.optional().describe('Identity that authorized the key'),
-    signer: Address.optional().describe('Session key signer address'),
+    rootAddress: Address.optional().describe(
+      'Wallet that authorized the session key'
+    ),
+    sessionAddress: Address.optional().describe('Address of the session key'),
     active: bool.optional().describe('Keys with any unexpired permission'),
   }),
   sessionKeyEvents: {
-    identity: Address.optional().describe('Identity that authorized the key'),
-    signer: Address.optional().describe('Session key signer address'),
+    rootAddress: Address.optional().describe(
+      'Wallet that authorized the session key'
+    ),
+    sessionAddress: Address.optional().describe('Address of the session key'),
   },
 }
 
 /** Require at least one selector for a cross-data-set piece lookup. */
 export function hasPieceSelector(q: {
-  owner?: string
-  cid?: string
-  ipfs_cid?: string
-  provider_id?: string
+  payer?: string
+  pieceCid?: string
+  rootCid?: string
+  providerId?: string
 }) {
   return (
-    q.owner !== undefined ||
-    q.cid !== undefined ||
-    q.ipfs_cid !== undefined ||
-    q.provider_id !== undefined
+    q.payer !== undefined ||
+    q.pieceCid !== undefined ||
+    q.rootCid !== undefined ||
+    q.providerId !== undefined
   )
 }
 
 /** Message for {@link hasPieceSelector} failures. */
 export const PIECE_SELECTOR_MESSAGE =
-  'Provide at least one of owner, cid, ipfs_cid or provider_id'
+  'Provide at least one of payer, pieceCid, rootCid or providerId'
 
 /** `GET /{network}/providers` query. */
 export const ListProvidersQuery = PageQuery.extend(

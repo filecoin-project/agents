@@ -14,8 +14,10 @@ interface CheckpointRow {
 
 /** Block position decoded from a Ponder checkpoint. */
 export interface Checkpoint {
-  blockNumber: number
-  timestamp: number
+  /** Block number as a decimal string. */
+  blockNumber: string
+  /** Block time as an ISO 8601 string. */
+  timestamp: string
 }
 
 /**
@@ -26,12 +28,13 @@ export interface Checkpoint {
  */
 export function parseCheckpoint(value: unknown): Checkpoint | null {
   if (typeof value !== 'string' || value.length < 42) return null
-  const timestamp = Number(value.slice(0, 10))
-  const blockNumber = Number(value.slice(26, 42))
-  if (!Number.isSafeInteger(timestamp) || !Number.isSafeInteger(blockNumber)) {
-    return null
+  const timestamp = value.slice(0, 10)
+  const blockNumber = value.slice(26, 42)
+  if (!/^\d+$/.test(timestamp) || !/^\d+$/.test(blockNumber)) return null
+  return {
+    blockNumber: BigInt(blockNumber).toString(),
+    timestamp: new Date(Number(timestamp) * 1000).toISOString(),
   }
-  return { blockNumber, timestamp }
 }
 
 /** Indexer progress of a network. */

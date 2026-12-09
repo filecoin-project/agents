@@ -39,9 +39,10 @@ describe('openapi', () => {
     expect(params).toEqual(
       expect.arrayContaining([
         'network',
-        'owner',
-        'cid',
-        'provider_id',
+        'payer',
+        'pieceCid',
+        'rootCid',
+        'providerId',
         'limit',
       ])
     )

@@ -91,10 +91,27 @@ export const IpfsRootCidInput = z
     example: 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
   })
 
-/** Unsigned integer encoded as a decimal string (ids, uint256 amounts). */
+/** Unsigned integer encoded as a decimal string (ids, block numbers). */
 export const Uint = z.string().openapi({
   description: 'Unsigned integer as a decimal string',
   example: '1',
+})
+
+/**
+ * Token amount as an exact decimal string in token units, such as `0.312`
+ * USDFC. An amount in a token the API doesn't know stays in base units, and
+ * the response says so with `decimals: null`.
+ */
+export const TokenAmount = z.string().openapi({
+  description:
+    'Exact decimal string in token units; base units when `decimals` is null',
+  example: '0.312',
+})
+
+/** Time as an ISO 8601 string in UTC. */
+export const IsoTime = z.string().openapi({
+  description: 'ISO 8601 time in UTC',
+  example: '2026-12-01T20:31:00.000Z',
 })
 
 /**

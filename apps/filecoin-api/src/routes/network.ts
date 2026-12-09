@@ -161,14 +161,14 @@ const routes = {
     method: 'get',
     path: '/{network}/pieces',
     tags: ['Pieces'],
-    summary: 'Find pieces by owner, PieceCID, IPFS root CID or provider',
+    summary: 'Find pieces by payer, PieceCID, IPFS root CID or provider',
     description:
-      'Requires at least one of owner, cid, ipfs_cid or provider_id.',
+      'Requires at least one of payer, pieceCid, rootCid or providerId.',
     request: { params: NetworkParams, query: ListPiecesQuery },
     responses: {
       ...ok(
         pageOf(PieceWithDataSetSchema, 'PieceWithDataSetPage'),
-        'Pieces with data set owner and provider'
+        'Pieces with data set payer and provider'
       ),
       ...errorResponses,
     },
@@ -217,7 +217,7 @@ const routes = {
     tags: ['Session keys'],
     summary: 'List session keys',
     description:
-      'Latest expiry per permission for each (identity, signer) pair.',
+      'Latest expiry per permission for each (rootAddress, sessionAddress) pair.',
     request: { params: NetworkParams, query: ListSessionKeysQuery },
     responses: {
       ...ok(pageOf(SessionKeySchema, 'SessionKeyPage'), 'Session keys'),

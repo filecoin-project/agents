@@ -4,7 +4,7 @@ import type { Network } from '../networks.ts'
 import { decodeCursor, type Page, toPage } from '../pagination.ts'
 import type { Rail, Settlement } from '../schemas/resources.ts'
 import { raw, type Sql, sql, where } from '../sql.ts'
-import { addr, blockTime, reqAddr } from './map.ts'
+import { addr, amount, blockTime, reqAddr, tokenDecimals } from './map.ts'
 
 /** Rail lifecycle state filter. */
 export type RailState = Rail['state']
@@ -52,9 +52,10 @@ interface RailRow {
   data_set_id: string | null
 }
 
-/** A `rail_settlements` row. */
+/** A `rail_settlements` row with its rail's token. */
 interface SettlementRow {
   rail_id: string
+  token: string
   block_number: string
   log_index: number
   total_settled_amount: string
@@ -109,28 +110,33 @@ export function railState(
   return 'active'
 }
 
-/** Map a rail row to the API shape. */
+/** Map a rail row to the API shape, with amounts in token units. */
 function mapRail(network: Network, row: RailRow): Rail {
+  const decimals = tokenDecimals(network, row.token)
   return {
     railId: row.rail_id,
     state: railState(row),
     payer: reqAddr(row.payer),
     payee: reqAddr(row.payee),
     token: reqAddr(row.token),
+    decimals,
     operator: reqAddr(row.operator),
     validator: reqAddr(row.validator),
     serviceFeeRecipient: reqAddr(row.service_fee_recipient),
     commissionRateBps: row.commission_rate_bps,
-    paymentRate: row.payment_rate,
+    paymentRate: amount(row.payment_rate, decimals),
     lockupPeriod: row.lockup_period,
-    lockupFixed: row.lockup_fixed,
+    fixedLockup: amount(row.lockup_fixed, decimals),
     endEpoch: row.end_epoch,
     terminatedBy: addr(row.terminated_by),
     settledUpTo: row.settled_up_to,
-    totalSettledAmount: row.total_settled_amount,
-    totalNetPayeeAmount: row.total_net_payee_amount,
-    totalOneTimeAmount: row.total_one_time_amount,
-    totalOneTimeNetPayeeAmount: row.total_one_time_net_payee_amount,
+    totalSettledAmount: amount(row.total_settled_amount, decimals),
+    totalNetPayeeAmount: amount(row.total_net_payee_amount, decimals),
+    totalOneTimeAmount: amount(row.total_one_time_amount, decimals),
+    totalOneTimeNetPayeeAmount: amount(
+      row.total_one_time_net_payee_amount,
+      decimals
+    ),
     dataSetId: row.data_set_id,
     createdAtBlock: row.created_at_block,
     createdAt: blockTime(network, row.created_at_block),
@@ -176,14 +182,16 @@ export async function getRail(
   return mapRail(network, rows[0])
 }
 
-/** Map a `rail_settlements` row to the API shape. */
+/** Map a `rail_settlements` row to the API shape, in its token's units. */
 function mapSettlement(network: Network, row: SettlementRow): Settlement {
+  const decimals = tokenDecimals(network, row.token)
   return {
     railId: row.rail_id,
-    totalSettledAmount: row.total_settled_amount,
-    totalNetPayeeAmount: row.total_net_payee_amount,
-    operatorCommission: row.operator_commission,
-    networkFee: row.network_fee,
+    decimals,
+    totalSettledAmount: amount(row.total_settled_amount, decimals),
+    totalNetPayeeAmount: amount(row.total_net_payee_amount, decimals),
+    operatorCommission: amount(row.operator_commission, decimals),
+    networkFee: amount(row.network_fee, decimals),
     settledUpTo: row.settled_up_to,
     blockNumber: row.block_number,
     timestamp: blockTime(network, row.block_number),
@@ -201,15 +209,17 @@ export async function listRailSettlements(
     ? decodeCursor(params.cursor, ['int8', 'int8'])
     : []
   const rows = await db.query<SettlementRow>(
-    sql`select rail_id, block_number, log_index, total_settled_amount,
-       total_net_payee_amount, operator_commission, network_fee,
-       settled_up_to, tx_hash
-     from ${table(network, 'rail_settlements')} ${where([
-       sql`rail_id = ${params.railId}::bigint`,
+    sql`select s.rail_id, r.token, s.block_number, s.log_index,
+       s.total_settled_amount, s.total_net_payee_amount, s.operator_commission,
+       s.network_fee, s.settled_up_to, s.tx_hash
+     from ${table(network, 'rail_settlements')} s
+     join ${table(network, 'rails')} r on r.rail_id = s.rail_id
+     ${where([
+       sql`s.rail_id = ${params.railId}::bigint`,
        block !== undefined &&
-         sql`(block_number, log_index) < (${block}::bigint, ${index}::int)`,
+         sql`(s.block_number, s.log_index) < (${block}::bigint, ${index}::int)`,
      ])}
-     order by block_number desc, log_index desc limit ${params.limit + 1}`
+     order by s.block_number desc, s.log_index desc limit ${params.limit + 1}`
   )
   return toPage(
     rows,

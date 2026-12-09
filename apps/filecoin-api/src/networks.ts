@@ -9,9 +9,27 @@ import { calibration, mainnet } from '@filoz/synapse-core/chains'
 const SCHEMA = 'ozone'
 
 /**
+ * Filecoin Pay token address of native FIL. Filecoin Pay treats the zero
+ * address as FIL rather than as an ERC-20.
+ *
+ * @see https://github.com/FilOzone/filecoin-pay/blob/main/src/FilecoinPayV1.sol
+ */
+const NATIVE_FIL = '0x0000000000000000000000000000000000000000'
+
+/**
+ * Decimals of the payment tokens the API formats, by lowercase token address:
+ * the network's USDFC and native FIL. Amounts in any other token stay in base
+ * units.
+ */
+function knownTokens(usdfc: string): Readonly<Record<string, number>> {
+  return { [usdfc.toLowerCase()]: 18, [NATIVE_FIL]: 18 }
+}
+
+/**
  * Filecoin networks served by the API and the indexer schema behind each.
- * `genesisTimestamp` turns a block number into a Unix time: Filecoin epochs
- * are exactly 30 seconds, so the indexer stores no timestamps.
+ * `genesisTimestamp` turns a block number into a time: Filecoin epochs are
+ * exactly 30 seconds, so the indexer stores no timestamps. `tokens` maps a
+ * payment token address to its decimals.
  *
  * @see https://docs.filecoin.io/networks
  */
@@ -22,6 +40,7 @@ export const NETWORKS = {
     binding: 'HYPERDRIVE_CALIBRATION',
     schema: SCHEMA,
     genesisTimestamp: calibration.genesisTimestamp,
+    tokens: knownTokens(calibration.contracts.usdfc.address),
   },
   mainnet: {
     name: 'mainnet',
@@ -29,6 +48,7 @@ export const NETWORKS = {
     binding: 'HYPERDRIVE_MAINNET',
     schema: SCHEMA,
     genesisTimestamp: mainnet.genesisTimestamp,
+    tokens: knownTokens(mainnet.contracts.usdfc.address),
   },
 } as const
 

@@ -106,10 +106,14 @@
         ],
         "properties": {
           "blockNumber": {
-            "type": "integer"
+            "type": "string",
+            "description": "Unsigned integer as a decimal string",
+            "example": "1"
           },
           "timestamp": {
-            "type": "integer"
+            "type": "string",
+            "description": "ISO 8601 time in UTC",
+            "example": "2026-12-01T20:31:00.000Z"
           }
         },
         "required": [
@@ -294,7 +298,7 @@
             "description": "Unsigned integer as a decimal string",
             "example": "1"
           },
-          "owner": {
+          "payer": {
             "type": [
               "string",
               "null"
@@ -385,7 +389,7 @@
         "required": [
           "dataSetId",
           "providerId",
-          "owner",
+          "payer",
           "source",
           "metadata",
           "withCdn",
@@ -445,20 +449,26 @@
             "description": "Unsigned integer as a decimal string",
             "example": "1"
           },
-          "cid": {
+          "pieceCid": {
             "type": [
               "string",
               "null"
             ],
             "description": "PieceCID (v2)"
           },
-          "rawSize": {
+          "rootCid": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "IPFS root CID from the `ipfsRootCID` piece metadata, as a base32 CIDv1; null when the metadata is missing or not a CID"
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Bytes before padding"
           },
           "metadata": {
             "type": [
@@ -504,8 +514,9 @@
         "required": [
           "dataSetId",
           "pieceId",
-          "cid",
-          "rawSize",
+          "pieceCid",
+          "rootCid",
+          "size",
           "metadata",
           "removed",
           "addedAtBlock",
@@ -554,12 +565,13 @@
           {
             "type": "object",
             "properties": {
-              "owner": {
+              "payer": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
+                "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+                "description": "Client address that pays for the data set"
               },
               "providerId": {
                 "type": [
@@ -571,7 +583,7 @@
               }
             },
             "required": [
-              "owner",
+              "payer",
               "providerId"
             ]
           }
@@ -628,6 +640,14 @@
             "type": "string",
             "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
           },
+          "decimals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Decimals of the payment token; null for a token the API does not know, whose amounts stay in base units",
+            "example": 18
+          },
           "operator": {
             "type": "string",
             "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
@@ -647,18 +667,18 @@
           },
           "paymentRate": {
             "type": "string",
-            "description": "Current payment rate in token base units per epoch",
-            "example": "1"
+            "description": "Current payment rate per epoch (30 seconds, 2,880 a day) in token units",
+            "example": "0.312"
           },
           "lockupPeriod": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
+            "description": "Lockup period in epochs",
             "example": "1"
           },
-          "lockupFixed": {
+          "fixedLockup": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "endEpoch": {
             "type": [
@@ -677,28 +697,28 @@
           },
           "settledUpTo": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
+            "description": "Epoch the rail is settled up to",
             "example": "1"
           },
           "totalSettledAmount": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "totalNetPayeeAmount": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "totalOneTimeAmount": {
             "type": "string",
             "description": "Sum of one-time payments, such as Warm Storage CDN usage",
-            "example": "1"
+            "example": "0.312"
           },
           "totalOneTimeNetPayeeAmount": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "dataSetId": {
             "type": [
@@ -714,8 +734,9 @@
             "example": "1"
           },
           "createdAt": {
-            "type": "integer",
-            "description": "Unix timestamp"
+            "type": "string",
+            "description": "ISO 8601 time in UTC",
+            "example": "2026-12-01T20:31:00.000Z"
           }
         },
         "required": [
@@ -724,13 +745,14 @@
           "payer",
           "payee",
           "token",
+          "decimals",
           "operator",
           "validator",
           "serviceFeeRecipient",
           "commissionRateBps",
           "paymentRate",
           "lockupPeriod",
-          "lockupFixed",
+          "fixedLockup",
           "endEpoch",
           "terminatedBy",
           "settledUpTo",
@@ -784,25 +806,33 @@
             "description": "Unsigned integer as a decimal string",
             "example": "1"
           },
+          "decimals": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Decimals of the payment token; null for a token the API does not know, whose amounts stay in base units",
+            "example": 18
+          },
           "totalSettledAmount": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "totalNetPayeeAmount": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "operatorCommission": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "networkFee": {
             "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+            "description": "Exact decimal string in token units; base units when `decimals` is null",
+            "example": "0.312"
           },
           "settledUpTo": {
             "type": "string",
@@ -815,7 +845,9 @@
             "example": "1"
           },
           "timestamp": {
-            "type": "integer"
+            "type": "string",
+            "description": "ISO 8601 time in UTC",
+            "example": "2026-12-01T20:31:00.000Z"
           },
           "txHash": {
             "type": "string"
@@ -823,6 +855,7 @@
         },
         "required": [
           "railId",
+          "decimals",
           "totalSettledAmount",
           "totalNetPayeeAmount",
           "operatorCommission",
@@ -858,22 +891,27 @@
       "SessionKey": {
         "type": "object",
         "properties": {
-          "identity": {
+          "rootAddress": {
             "type": "string",
-            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
+            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+            "description": "Wallet that authorized the session key (`identity` in the SessionKeyRegistry)"
           },
-          "signer": {
+          "sessionAddress": {
             "type": "string",
-            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
+            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+            "description": "Address of the session key (`signer` in the SessionKeyRegistry)"
           },
           "active": {
             "type": "boolean",
             "description": "Whether any permission is unexpired"
           },
-          "expiry": {
-            "type": "string",
-            "description": "Latest permission expiry",
-            "example": "1"
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Latest permission expiry; null when every permission is revoked",
+            "example": "2026-12-01T20:31:00.000Z"
           },
           "updatedAtBlock": {
             "type": "string",
@@ -888,10 +926,10 @@
           }
         },
         "required": [
-          "identity",
-          "signer",
+          "rootAddress",
+          "sessionAddress",
           "active",
-          "expiry",
+          "expiresAt",
           "updatedAtBlock",
           "permissions"
         ]
@@ -901,20 +939,23 @@
         "properties": {
           "permission": {
             "type": "string",
-            "description": "EIP-712 typehash the signer may sign for"
+            "description": "EIP-712 typehash the session key may sign for"
           },
           "name": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Known Warm Storage operation for the typehash",
-            "example": "CreateDataSet"
+            "description": "Permission id for a known typehash, as `filecoin login --scopes` and the Filecoin Pay console take it; null for an unknown typehash",
+            "example": "createDataSet"
           },
-          "expiry": {
-            "type": "string",
-            "description": "Unix timestamp; 0 when revoked",
-            "example": "1"
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 8601 expiry; null when revoked or later than the year 275760",
+            "example": "2026-12-01T20:31:00.000Z"
           },
           "active": {
             "type": "boolean"
@@ -934,7 +975,7 @@
         "required": [
           "permission",
           "name",
-          "expiry",
+          "expiresAt",
           "active",
           "origin",
           "blockNumber"
@@ -965,24 +1006,30 @@
       "SessionKeyEvent": {
         "type": "object",
         "properties": {
-          "identity": {
+          "rootAddress": {
             "type": "string",
-            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
+            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+            "description": "Wallet that authorized the session key (`identity` in the SessionKeyRegistry)"
           },
-          "signer": {
+          "sessionAddress": {
             "type": "string",
-            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd"
+            "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
+            "description": "Address of the session key (`signer` in the SessionKeyRegistry)"
           },
-          "expiry": {
-            "type": "string",
-            "description": "Unsigned integer as a decimal string",
-            "example": "1"
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 8601 expiry; null when revoked or later than the year 275760",
+            "example": "2026-12-01T20:31:00.000Z"
           },
           "permissions": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "EIP-712 typehashes the event sets"
           },
           "origin": {
             "type": [
@@ -996,16 +1043,18 @@
             "example": "1"
           },
           "timestamp": {
-            "type": "integer"
+            "type": "string",
+            "description": "ISO 8601 time in UTC",
+            "example": "2026-12-01T20:31:00.000Z"
           },
           "txHash": {
             "type": "string"
           }
         },
         "required": [
-          "identity",
-          "signer",
-          "expiry",
+          "rootAddress",
+          "sessionAddress",
+          "expiresAt",
           "permissions",
           "origin",
           "blockNumber",
@@ -1496,11 +1545,11 @@
             "schema": {
               "type": "string",
               "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
-              "description": "Client address that owns the data set"
+              "description": "Client address that pays for the data set"
             },
             "required": false,
-            "description": "Client address that owns the data set",
-            "name": "owner",
+            "description": "Client address that pays for the data set",
+            "name": "payer",
             "in": "query"
           },
           {
@@ -1511,7 +1560,7 @@
             },
             "required": false,
             "description": "Storage provider id",
-            "name": "provider_id",
+            "name": "providerId",
             "in": "query"
           },
           {
@@ -1539,7 +1588,7 @@
             },
             "required": false,
             "description": "Data sets with CDN enabled",
-            "name": "with_cdn",
+            "name": "withCdn",
             "in": "query"
           }
         ],
@@ -2081,8 +2130,8 @@
         "tags": [
           "Pieces"
         ],
-        "summary": "Find pieces by owner, PieceCID, IPFS root CID or provider",
-        "description": "Requires at least one of owner, cid, ipfs_cid or provider_id.",
+        "summary": "Find pieces by payer, PieceCID, IPFS root CID or provider",
+        "description": "Requires at least one of payer, pieceCid, rootCid or providerId.",
         "parameters": [
           {
             "schema": {
@@ -2127,11 +2176,11 @@
             "schema": {
               "type": "string",
               "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
-              "description": "Client address that owns the data set"
+              "description": "Client address that pays for the data set"
             },
             "required": false,
-            "description": "Client address that owns the data set",
-            "name": "owner",
+            "description": "Client address that pays for the data set",
+            "name": "payer",
             "in": "query"
           },
           {
@@ -2142,7 +2191,7 @@
             },
             "required": false,
             "description": "PieceCID v2",
-            "name": "cid",
+            "name": "pieceCid",
             "in": "query"
           },
           {
@@ -2153,7 +2202,7 @@
             },
             "required": false,
             "description": "IPFS root CID in the ipfsRootCID piece metadata, any CID version or base",
-            "name": "ipfs_cid",
+            "name": "rootCid",
             "in": "query"
           },
           {
@@ -2164,7 +2213,7 @@
             },
             "required": false,
             "description": "Storage provider id",
-            "name": "provider_id",
+            "name": "providerId",
             "in": "query"
           },
           {
@@ -2184,7 +2233,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Pieces with data set owner and provider",
+            "description": "Pieces with data set payer and provider",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2753,7 +2802,7 @@
           "Session keys"
         ],
         "summary": "List session keys",
-        "description": "Latest expiry per permission for each (identity, signer) pair.",
+        "description": "Latest expiry per permission for each (rootAddress, sessionAddress) pair.",
         "parameters": [
           {
             "schema": {
@@ -2798,22 +2847,22 @@
             "schema": {
               "type": "string",
               "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
-              "description": "Identity that authorized the key"
+              "description": "Wallet that authorized the session key"
             },
             "required": false,
-            "description": "Identity that authorized the key",
-            "name": "identity",
+            "description": "Wallet that authorized the session key",
+            "name": "rootAddress",
             "in": "query"
           },
           {
             "schema": {
               "type": "string",
               "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
-              "description": "Session key signer address"
+              "description": "Address of the session key"
             },
             "required": false,
-            "description": "Session key signer address",
-            "name": "signer",
+            "description": "Address of the session key",
+            "name": "sessionAddress",
             "in": "query"
           },
           {
@@ -2969,22 +3018,22 @@
             "schema": {
               "type": "string",
               "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
-              "description": "Identity that authorized the key"
+              "description": "Wallet that authorized the session key"
             },
             "required": false,
-            "description": "Identity that authorized the key",
-            "name": "identity",
+            "description": "Wallet that authorized the session key",
+            "name": "rootAddress",
             "in": "query"
           },
           {
             "schema": {
               "type": "string",
               "example": "0x480c51fe9fc90e01fa742c51300cc29e151a71cd",
-              "description": "Session key signer address"
+              "description": "Address of the session key"
             },
             "required": false,
-            "description": "Session key signer address",
-            "name": "signer",
+            "description": "Address of the session key",
+            "name": "sessionAddress",
             "in": "query"
           }
         ],

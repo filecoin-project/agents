@@ -1,3 +1,4 @@
+import { formatUnits } from 'viem'
 import type { Network } from '../networks.ts'
 
 /**
@@ -13,11 +14,55 @@ export function reqAddr(value: string | null): string {
   return (value ?? '').toLowerCase()
 }
 
+/** Latest Unix time in seconds that a JavaScript `Date` can hold. */
+const MAX_DATE_SECONDS = 8_640_000_000_000n
+
 /**
- * Unix time of a block. Filecoin epochs are exactly 30 seconds from genesis.
+ * ISO 8601 time of a Unix time in seconds, or `null` past the range of a
+ * JavaScript `Date` (the year 275760).
+ *
+ * @see https://tc39.es/ecma262/#sec-time-values-and-time-range
+ */
+export function isoTime(seconds: bigint): string | null {
+  if (seconds > MAX_DATE_SECONDS) return null
+  return new Date(Number(seconds) * 1000).toISOString()
+}
+
+/**
+ * ISO 8601 time of a block. Filecoin epochs are exactly 30 seconds from
+ * genesis.
  *
  * @see https://spec.filecoin.io/#section-glossary.epoch
  */
-export function blockTime(network: Network, block: string): number {
-  return network.genesisTimestamp + Number(block) * 30
+export function blockTime(network: Network, block: string | number): string {
+  const seconds = network.genesisTimestamp + Number(block) * 30
+  return new Date(seconds * 1000).toISOString()
+}
+
+/**
+ * ISO 8601 time of a SessionKeyRegistry expiry, a Unix time stored as a
+ * decimal string. `null` when the expiry is 0, which means revoked, or past
+ * the range of {@link isoTime}.
+ */
+export function expiryTime(expiry: string): string | null {
+  return expiry === '0' ? null : isoTime(BigInt(expiry))
+}
+
+/**
+ * Decimals of a payment token from the network's `tokens`, or `null` when
+ * the API doesn't know the token.
+ */
+export function tokenDecimals(network: Network, token: string): number | null {
+  return network.tokens[token.toLowerCase()] ?? null
+}
+
+/**
+ * Format a base-unit amount as an exact decimal string in token units, such
+ * as `0.312` for 312000000000000000 USDFC base units. With `decimals` null,
+ * return the base units unchanged.
+ *
+ * @see https://viem.sh/docs/utilities/formatUnits
+ */
+export function amount(value: string, decimals: number | null): string {
+  return decimals === null ? value : formatUnits(BigInt(value), decimals)
 }
