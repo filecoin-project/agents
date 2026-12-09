@@ -23,7 +23,7 @@
     "@scalar/hono-api-reference": "0.12.30",
     "hono": "4.13.23",
     "multiformats": "14.0.8",
-    "postgres": "4.2.0",
+    "postgres": "4.3.0",
     "viem": "2.58.10",
     "zod": "catalog:"
   },
