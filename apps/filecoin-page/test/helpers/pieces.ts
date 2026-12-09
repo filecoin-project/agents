@@ -206,9 +206,9 @@ export function fakePieceWeb(
         })
       }
       if (url.pathname.endsWith('/data-sets')) {
-        const owner = url.searchParams.get('owner') ?? ''
+        const payer = url.searchParams.get('payer') ?? ''
         const metadata =
-          network === 'mainnet' ? options.dataSets?.[owner] : undefined
+          network === 'mainnet' ? options.dataSets?.[payer] : undefined
         return json({
           data:
             metadata == null
