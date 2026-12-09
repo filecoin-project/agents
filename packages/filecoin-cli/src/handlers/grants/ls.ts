@@ -1,7 +1,7 @@
 import { defineHandler } from 'clipact'
 import { privateKeyToAccount } from 'viem/accounts'
 import { describeGrants, groupOf } from '../../auth/grants.ts'
-import { authorizeUrl, resolveCredentials } from '../../auth/session.ts'
+import { grantUrl, resolveCredentials } from '../../auth/session.ts'
 import { noKeyForGrant } from '../../auth/session-flow.ts'
 import { ls } from '../../commands/grants/ls.ts'
 import { appFor } from '../context.ts'
@@ -25,7 +25,7 @@ export default defineHandler(ls, async (ctx) => {
         const group = groupOf(saved.grantRequest.node)
         return {
           ...(group == null ? {} : { group }),
-          url: authorizeUrl(app, saved),
+          url: grantUrl(app, saved),
         }
       })()
     : undefined

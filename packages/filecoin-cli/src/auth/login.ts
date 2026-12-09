@@ -80,13 +80,14 @@ function setupUrl(consoleUrl: string, network: Network): URL {
 /** Options for {@link buildAuthorizeUrl}. */
 export type AuthorizeUrlOptions = {
   consoleUrl: string
-  /** Session key address to authorize. */
+  /** Session key address to authorize or issue a Grant to. */
   address: Address
-  scopes: readonly ScopeId[]
+  /** Scopes to authorize; omit on a Grant-only link to skip the session-key step. */
+  scopes?: readonly ScopeId[] | undefined
   network: Network
   /** Session-key name, recorded on chain as the authorization's origin. */
   name?: string | undefined
-  /** Days until the authorization expires; the console defaults to 30. */
+  /** Days until the authorization (or Grant) expires; the console defaults to 30. */
   days?: number | undefined
   /**
    * The Grant parameters (`pubkey`, `pubkeysig`, `node`, `maxdepth`) of a
@@ -99,18 +100,20 @@ export type AuthorizeUrlOptions = {
 
 /**
  * Build the Filecoin Pay console setup link that asks the wallet owner to
- * authorize a session key. With `grant`, the console then asks the owner to
- * issue a group key Grant to the key and shows it as `fgr1_…` text. The owner reviews the prefilled key, then the Warm
- * Storage approval and funding steps, and signs each with their wallet. The
- * address is lowercased because the console rejects an invalid mixed-case
- * checksum and accepts all-lowercase input.
+ * authorize a session key, issue a group key Grant, or both. When `scopes` is
+ * omitted alongside `grant`, `/console/setup` skips the session-key step and
+ * goes straight to Grant issuance. The address is lowercased because the
+ * console rejects an invalid mixed-case checksum and accepts all-lowercase
+ * input.
  *
  * @see https://github.com/FilOzone/filecoin-pay-explorer/blob/staging/apps/explorer/src/utils/setupLink.ts
  */
 export function buildAuthorizeUrl(options: AuthorizeUrlOptions): string {
   const url = setupUrl(options.consoleUrl, options.network)
   url.searchParams.set('authorize', options.address.toLowerCase())
-  url.searchParams.set('scopes', options.scopes.join(','))
+  if (options.scopes?.length) {
+    url.searchParams.set('scopes', options.scopes.join(','))
+  }
   if (options.name) url.searchParams.set('name', options.name)
   if (options.days != null) url.searchParams.set('days', String(options.days))
   for (const [name, value] of Object.entries(options.grant ?? {})) {
@@ -305,7 +308,12 @@ export async function readScopes(
 /** Result of one {@link checkAuthorization} pass. */
 export type AuthorizationState =
   | { status: 'pending' }
-  | ({ status: 'granted' | 'partial' | 'none'; root: Address } & ScopeGrants)
+  | ({
+      status: 'granted' | 'partial' | 'none'
+      root: Address
+      /** Full on-chain scope expirations read during this check. */
+      expirations?: Partial<Expirations>
+    } & ScopeGrants)
 
 /** Options for {@link checkAuthorization}. */
 export type CheckAuthorizationOptions = {
@@ -331,18 +339,31 @@ export async function checkAuthorization(
   })
   if (!latest) return { status: 'pending' }
   const root = latest.identity
-  const grants = await readScopes({ ...options, root })
+  const expirations = await readExpirations({
+    client: options.client,
+    root,
+    signer: options.signer,
+  })
+  const grants = classifyScopes(options.scopes, expirations)
   const status =
     grants.missing.length === 0
       ? 'granted'
       : grants.granted.length > 0
         ? 'partial'
         : 'none'
-  return { status, root, ...grants }
+  return { status, root, expirations, ...grants }
 }
 
 /** Options for {@link waitForAuthorization}. */
 export type WaitForAuthorizationOptions = CheckAuthorizationOptions & {
+  /** Known owner wallet when re-authorizing an already-approved key. */
+  root?: Address | undefined
+  /**
+   * Baseline on-chain expirations before an in-place update (`--days` or
+   * `--name`). When set, waiting completes only once all `scopes` are live and
+   * at least one scope's expiry differs from this baseline.
+   */
+  afterExpirations?: Partial<Expirations> | undefined
   timeoutMs: number
   /** Stops waiting; a client bound to it also cancels the pending check. */
   signal?: AbortSignal
@@ -352,9 +373,10 @@ export type WaitForAuthorizationOptions = CheckAuthorizationOptions & {
 const POLL_INTERVAL = 3000
 
 /**
- * Poll {@link checkAuthorization} until the owner acts or `timeoutMs`
- * passes. RPC errors are retried. Rejects with the signal's reason when
- * `signal` aborts.
+ * Poll until the owner authorizes the session key or `timeoutMs` passes. When
+ * `root` is set, polls on-chain expiries directly without log scanning (and
+ * waits for an expiry change when `afterExpirations` is set). RPC errors are
+ * retried. Rejects with the signal's reason when `signal` aborts.
  */
 export async function waitForAuthorization(
   options: WaitForAuthorizationOptions
@@ -362,7 +384,28 @@ export async function waitForAuthorization(
   const started = Date.now()
   for (;;) {
     try {
-      const state = await checkAuthorization(options)
+      let state: AuthorizationState
+      if (options.root) {
+        const expirations = await readExpirations({
+          client: options.client,
+          root: options.root,
+          signer: options.signer,
+        })
+        const grants = classifyScopes(options.scopes, expirations)
+        const changed =
+          !options.afterExpirations ||
+          options.scopes.some(
+            (scope) =>
+              expirations[FwssPermissions[scope]] !==
+              options.afterExpirations?.[FwssPermissions[scope]]
+          )
+        state =
+          grants.missing.length === 0 && changed
+            ? { status: 'granted', root: options.root, expirations, ...grants }
+            : { status: 'pending' }
+      } else {
+        state = await checkAuthorization(options)
+      }
       if (state.status !== 'pending') return state
     } catch (error) {
       if (options.signal?.aborted) throw error

@@ -79,14 +79,15 @@ export const errors = {
     }),
   },
   [ErrorCodes.permissionDenied]: {
-    description: 'The wallet owner approved fewer scopes than requested.',
+    description:
+      'The session key lacks one or more requested scopes (not granted or not yet approved).',
     details: z.strictObject({
       missing: z.array(z.string()).describe('Scopes not granted'),
     }),
   },
   [ErrorCodes.sessionConflict]: {
     description:
-      'filecoin login would replace a saved key that is pending or still valid, or was asked for a Grant on an already-approved key.',
+      'The saved session key changed while a command ran, or filecoin login was asked for a new Grant on an already-authorized key (use filecoin grants request).',
     details: z.strictObject({
       address: z.string().describe('Saved session key address'),
       state: z

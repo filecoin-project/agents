@@ -1,6 +1,6 @@
 import { defineCommand } from 'clipact'
 import * as z from 'zod'
-import { LOGIN_ERRORS } from '../../errors.ts'
+import { ErrorCodes, READ_ERRORS } from '../../errors.ts'
 import {
   account,
   accountEnv,
@@ -45,7 +45,12 @@ export const request = defineCommand({
   env: { network: accountEnv.network, sessionKey: accountEnv.sessionKey },
   secrets: ['sessionKey'],
   output: grantsResult,
-  errors: LOGIN_ERRORS,
+  errors: [
+    ...READ_ERRORS,
+    ErrorCodes.grantPending,
+    ErrorCodes.grantRefused,
+    ErrorCodes.sessionConflict,
+  ],
   idempotent: true,
   human: (data) => formatSavedGrants(data.grants).join('\n'),
   handler: () => import('../../handlers/grants/request.ts'),

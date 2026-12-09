@@ -21,7 +21,6 @@ import {
   grantImportCommand,
   loginCommand,
   notLoggedIn,
-  replaceSteps,
   savedScopes,
 } from './session.ts'
 
@@ -87,8 +86,8 @@ export function grantsResultOf(
 
 /**
  * Error returned when the saved session changed while a command ran, such as
- * when another terminal ran `filecoin login --fresh`. A Grant opens only
- * with the key it was made for, so nothing is saved over the new key.
+ * when another terminal ran `filecoin logout` and `filecoin login`. A Grant
+ * opens only with the key it was made for, so nothing is saved over the new key.
  */
 function sessionChanged(
   app: App,
@@ -145,55 +144,40 @@ export function updateSession(
   return saved as StoredSession
 }
 
-/** Save the owner and expiry of an approved session and return it. */
+/** Save the owner, expiry, and optional updated scopes of an approved session. */
 export function saveApproval(
   app: App,
   address: string,
-  grants: ScopeGrants & { root: Address }
+  grants: ScopeGrants & { root: Address },
+  scopes?: readonly ScopeId[]
 ): ApprovedSession {
   const expiresAt = grants.expiresAt?.toString()
   return updateSession(app, address, (latest) => ({
     ...latest,
+    ...(scopes ? { scopes: [...scopes] } : {}),
     rootAddress: grants.root,
     ...(expiresAt ? { expiresAt } : {}),
   })) as ApprovedSession
 }
 
-/** Options for {@link sessionExpired}. */
-export type SessionExpiredOptions = {
-  /** Step to `--fresh`, for a key that may still be pending on disk. */
-  fresh?: boolean
-  /** Explicit scopes to pass to `filecoin login` when they differ from saved ones. */
-  scopes?: readonly ScopeId[] | undefined
-  /** The Grant node the new key asks for. */
-  node?: string | undefined
-}
-
 /**
  * Error returned when the saved key has expired for every scope it
- * requested. `filecoin login` then replaces it, so the user decides first
- * when the key still holds a scope it didn't request.
+ * requested. `filecoin login` re-authorizes the same key if live scopes remain,
+ * or creates a new key when every scope on chain has expired.
  */
-export function sessionExpired(
-  app: App,
-  scopes: readonly ScopeId[],
-  held: readonly ScopeId[],
-  options: SessionExpiredOptions = {}
-): CliError {
+export function sessionExpired(app: App, scopes: readonly ScopeId[]): CliError {
   return new CliError({
     code: ErrorCodes.sessionExpired,
     message: `The saved session key expired for: ${scopes.join(', ')}.`,
     details: { missing: scopes },
-    next: replaceSteps(
-      held,
-      loginCommand({
-        network: app.network,
-        fresh: options.fresh,
-        scopes: options.scopes,
-        node: options.node,
-      }),
-      'Authorize a new session key with the same scopes'
-    ),
+    next: [
+      {
+        by: 'agent',
+        command: loginCommand({ network: app.network }),
+        description:
+          'Start a login with the same scopes, then relay the approval link it returns to the user',
+      },
+    ],
   })
 }
 

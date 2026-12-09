@@ -1,4 +1,5 @@
-import { CliError, defineHandler } from 'clipact'
+import type { Expirations } from '@filoz/synapse-core/session-key'
+import { CliError, defineHandler, type Next } from 'clipact'
 import { type Address, getAddress, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { getBlockNumber } from 'viem/actions'
@@ -16,7 +17,6 @@ import {
   checkAuthorization,
   classifyScopes,
   readExpirations,
-  readScopes,
   type ScopeGrants,
   waitForAuthorization,
 } from '../auth/login.ts'
@@ -24,12 +24,12 @@ import { openBrowser } from '../auth/open-browser.ts'
 import { DEFAULT_KEY_NAME, SCOPE_IDS } from '../auth/scope-ids.ts'
 import { DEFAULT_SCOPES, type ScopeId } from '../auth/scopes.ts'
 import {
-  afterUserAgrees,
   authorizeUrl,
+  grantImportCommand,
+  grantUrl,
   loginCommand,
   loginPending,
   notLoggedIn,
-  replaceSteps,
   savedScopes,
 } from '../auth/session.ts'
 import {
@@ -56,80 +56,86 @@ type LoginResult = {
   encryption?: EncryptionResult
 }
 
-/** Options for {@link loginResult}. */
-type ResultOptions = {
-  /** The Grant node the login asked for, kept in a `--fresh` step. */
-  node?: string | undefined
-  /** Every scope the key holds, when already read. */
-  held?: readonly ScopeId[] | undefined
+/** Combine `existing` scopes with any additional `requested` scopes in order. */
+function mergeScopes(
+  existing: readonly ScopeId[],
+  requested: readonly ScopeId[] | undefined
+): ScopeId[] {
+  if (!requested) return [...existing]
+  return [
+    ...existing,
+    ...requested.filter((scope) => !existing.includes(scope)),
+  ]
+}
+
+/** Whether two scope lists hold the same scopes in the same order. */
+function sameScopes(a: readonly ScopeId[], b: readonly ScopeId[]): boolean {
+  return a.length === b.length && a.every((scope, i) => scope === b[i])
 }
 
 /**
- * The Grant node a `--fresh` step asks for: `node` when the scopes include
- * `addPieces`, since `--encrypt` refuses scopes without it.
+ * Error returned when the session key lacks one or more requested scopes.
+ * Points back to the console link for the same key so the owner can finish
+ * approving without replacing it; when some scopes are live, also offers a
+ * step to drop the unapproved scopes.
  */
-function freshNode(
-  scopes: readonly ScopeId[],
-  node: string | undefined
-): string | undefined {
-  return scopes.includes('addPieces') ? node : undefined
-}
-
-/**
- * Save an approved session. Returns the result when every requested scope
- * was granted; throws `permission_denied` with the missing scopes when some
- * were not.
- */
-function finishLogin(
+function permissionDenied(
   app: App,
   session: StoredSession,
-  grants: ScopeGrants & { root: Address },
-  options: ResultOptions = {}
-): Promise<LoginResult> {
-  return loginResult(
-    app,
-    saveApproval(app, session.address, grants),
-    grants,
-    options
-  )
-}
-
-/**
- * The result of an approved session that is already saved. Throws
- * `permission_denied` with the missing scopes when some were not granted;
- * its `--fresh` step asks again for the Grant the login asked for.
- */
-async function loginResult(
-  app: App,
-  session: StoredSession,
-  grants: ScopeGrants & { root: Address },
-  options: ResultOptions = {}
-): Promise<LoginResult> {
-  if (grants.missing.length > 0) {
-    const held =
-      options.held ??
-      (
-        await readScopes({
-          client: app.client,
-          root: grants.root,
-          signer: getAddress(session.address),
-          scopes: SCOPE_IDS,
-        })
-      ).granted
-    const node = freshNode(
-      savedScopes(session),
-      options.node ?? session.grantRequest?.node
-    )
-    throw new CliError({
-      code: ErrorCodes.permissionDenied,
-      message: `The wallet owner did not grant: ${grants.missing.join(', ')}.`,
-      details: { missing: grants.missing },
-      next: replaceSteps(
-        held,
-        loginCommand({ network: app.network, fresh: true, node }),
-        'Start a new login and approve every requested scope'
-      ),
+  missing: readonly ScopeId[],
+  keepLiveScopes?: readonly ScopeId[]
+): CliError {
+  const url = authorizeUrl(app, session)
+  const wallet = session.rootAddress
+    ? `wallet ${session.rootAddress}`
+    : 'your wallet'
+  const next: Next[] = [
+    {
+      by: 'user',
+      description: session.grantRequest
+        ? `Open ${url}, approve the missing scopes (${missing.join(', ')}) with ${wallet}, and copy the Grant (fgr1_…) the console shows`
+        : `Open ${url} and approve the missing scopes (${missing.join(', ')}) with ${wallet}`,
+    },
+    {
+      by: 'agent',
+      command: loginCommand({ network: app.network, check: true }),
+      description: 'Confirm the saved key after the user approves',
+    },
+  ]
+  if (session.grantRequest) {
+    next.push({
+      by: 'agent',
+      command: grantImportCommand(app.network),
+      description: 'Import the Grant the user copied',
     })
+  }
+  if (keepLiveScopes?.length) {
+    next.push({
+      by: 'agent',
+      command: loginCommand({ network: app.network, scopes: keepLiveScopes }),
+      description:
+        'Drop the unapproved scopes and keep the currently live scopes',
+    })
+  }
+  return new CliError({
+    code: ErrorCodes.permissionDenied,
+    message: session.rootAddress
+      ? `The session key is missing required scopes: ${missing.join(', ')}.`
+      : `The wallet owner did not grant: ${missing.join(', ')}.`,
+    details: { missing: [...missing] },
+    next,
+  })
+}
+
+/** Build a login result, or throw `permission_denied` when scopes are missing. */
+function loginResult(
+  app: App,
+  session: StoredSession,
+  grants: ScopeGrants & { root: Address },
+  keepLiveScopes?: readonly ScopeId[]
+): LoginResult {
+  if (grants.missing.length > 0) {
+    throw permissionDenied(app, session, grants.missing, keepLiveScopes)
   }
   const encryption = encryptionOf(session)
   return {
@@ -146,7 +152,7 @@ async function loginResult(
 
 /**
  * Confirm the saved session key as it is (`filecoin login --check`), without
- * generating a new key, changing its request, or prompting for a Grant.
+ * generating a new key, changing its request, opening a browser, or waiting.
  */
 async function handleCheck(
   app: App,
@@ -161,12 +167,18 @@ async function handleCheck(
       root,
       signer: getAddress(saved.address),
     })
-    const grants = { root, ...classifyScopes(keyScopes, expirations) }
     const held = classifyScopes(SCOPE_IDS, expirations).granted
-    if (grants.granted.length === 0) {
-      throw sessionExpired(app, keyScopes, held)
+    const grants = { root, ...classifyScopes(keyScopes, expirations) }
+    if (held.length === 0 || grants.granted.length === 0) {
+      throw sessionExpired(app, keyScopes)
     }
-    return finishLogin(app, saved, grants, { held })
+    const updated = saveApproval(app, saved.address, grants)
+    return loginResult(
+      app,
+      updated,
+      grants,
+      grants.missing.length > 0 ? grants.granted : undefined
+    )
   }
   const state = await checkAuthorization({
     client: app.client,
@@ -179,178 +191,30 @@ async function handleCheck(
       grant: saved.grantRequest != null,
     })
   }
-  return finishLogin(app, saved, state)
-}
-
-/** What a login asks of an already-approved key, for {@link reuseApproved}. */
-type LoginRequest = {
-  /** The scopes asked for: `--scopes`, else the saved ones. */
-  scopes: readonly ScopeId[]
-  /** Whether `--scopes` was given. */
-  explicitScopes: boolean
-  /** Whether the saved key's request covers `--scopes`. */
-  covered: boolean
-  /** The Grant node explicitly asked for by `--encrypt` or `--group`. */
-  wanted: string | undefined
-  /** Whether an interactive human should be prompted to paste a pending Grant. */
-  promptGrant: boolean
-  /** Whether to open the console URL in a browser when prompting a human. */
-  open: boolean
-  /** Log a line before prompting a human. */
-  log: (message: string) => void
-  signal: AbortSignal
-}
-
-/**
- * Reuse an approved key that has the requested scopes, reading every scope
- * it holds in one call. A key the owner approved with fewer scopes is
- * `permission_denied`, and `--scopes` the key's request doesn't cover is
- * `session_conflict` while it holds a scope. When `--encrypt` or `--group`
- * asks for a Grant the approved key doesn't hold yet, prompts a human (or
- * returns `grant_pending` for agents) if the same `grantRequest` is already
- * pending, and otherwise returns `session_conflict` pointing to
- * `filecoin grants request`. Plain `filecoin login` ignores any saved
- * `grantRequest`. Returns undefined when the key has expired, with every
- * scope gone, so the login replaces it.
- */
-async function reuseApproved(
-  app: App,
-  current: ApprovedSession,
-  request: LoginRequest
-): Promise<LoginResult | undefined> {
-  const { scopes, wanted, covered } = request
-  const root = getAddress(current.rootAddress)
-  const expirations = await readExpirations({
-    client: app.client,
-    root,
-    signer: getAddress(current.address),
-  })
-  const grants = { root, ...classifyScopes(scopes, expirations) }
-  const held = classifyScopes(SCOPE_IDS, expirations).granted
-  const keyScopes = savedScopes(current)
-  const keyGrants = { root, ...classifyScopes(keyScopes, expirations) }
-
-  if (wanted !== undefined && !holdsGrant(current, wanted)) {
-    if (!covered) {
-      if (held.length > 0) throw sessionConflict(app, current, scopes, wanted)
-    } else if (keyGrants.missing.length > 0) {
-      if (keyGrants.granted.length > 0) {
-        return finishLogin(app, current, keyGrants, { node: wanted, held })
-      }
-    } else if (current.grantRequest?.node === wanted) {
-      const url = authorizeUrl(app, current)
-      if (request.promptGrant) {
-        request.log(`Issue the Grant in your browser:\n  ${url}`)
-        if (request.open) openBrowser(url)
-      }
-      const updated = await awaitGrant({
-        app,
-        session: current,
-        url,
-        asked: wanted,
-        prompt: request.promptGrant,
-        signal: request.signal,
-      })
-      return loginResult(app, updated, keyGrants, { node: wanted, held })
-    } else {
-      throw new CliError({
-        code: ErrorCodes.sessionConflict,
-        message: `A session key is already approved for ${app.network}. Use filecoin grants request to request a Grant for it.`,
-        details: {
-          address: current.address,
-          state: 'approved',
-          scopes: keyScopes,
-        },
-        next: [
-          {
-            by: 'agent',
-            command: grantRequestCommand(app.network, groupOf(wanted)),
-            description: 'Request a group key Grant for the saved session key',
-          },
-        ],
-      })
-    }
-  }
-
-  if (
-    grants.missing.length === 0 ||
-    (!request.explicitScopes && grants.granted.length > 0)
-  ) {
-    return finishLogin(app, current, grants, { node: wanted, held })
-  }
-  if (request.explicitScopes && keyGrants.granted.length > 0) {
-    throw sessionConflict(app, current, scopes, freshNode(scopes, wanted))
-  }
-  return undefined
-}
-
-/**
- * Error returned when `--scopes` asks for more than a saved key that is
- * pending or still valid. Replacing it would discard an approval the owner
- * may have signed, so that takes `--fresh`, and the user decides. The
- * `--fresh` step keeps the Grant node the login asked for.
- */
-function sessionConflict(
-  app: App,
-  session: StoredSession,
-  requested: readonly ScopeId[],
-  node: string | undefined
-): CliError {
-  const scopes = savedScopes(session)
-  const state = session.rootAddress ? 'approved' : 'pending'
-  const url = state === 'pending' ? authorizeUrl(app, session) : undefined
-  return new CliError({
-    code: ErrorCodes.sessionConflict,
-    message: `A ${state} session key for ${scopes.join(', ')} is saved for ${app.network}. Replacing it takes --fresh.`,
-    details: {
-      address: session.address,
-      state,
-      scopes,
-      ...(url ? { url } : {}),
-    },
-    next: [
-      ...(url
-        ? [
-            {
-              by: 'user' as const,
-              description: `Open ${url} and approve the saved key with your wallet`,
-            },
-          ]
-        : []),
-      {
-        by: 'agent',
-        command: loginCommand({ network: app.network, check: true }),
-        description: 'Keep the saved key and its scopes',
-      },
-      ...afterUserAgrees(
-        `Decide whether to replace the saved ${state} key with a new one the wallet owner approves`,
-        loginCommand({
-          network: app.network,
-          fresh: true,
-          scopes: requested,
-          node: freshNode(requested, node),
-        })
-      ),
-    ],
-  })
+  const updated = saveApproval(app, saved.address, state)
+  return loginResult(
+    app,
+    updated,
+    state,
+    state.missing.length > 0 && state.granted.length > 0
+      ? state.granted
+      : undefined
+  )
 }
 
 /**
  * Authorize a session key through the Filecoin Pay console.
  *
  * The key is generated and saved locally before anything is opened, so an
- * interrupted login resumes with the same key. Only its address leaves this
- * machine: the owner reviews a prefilled console page and signs the approval
- * with their wallet. The CLI finds the approval on chain, so nothing is
- * copied back. Agents and pipes never wait or open a browser: they get the
- * approval link as a `login_pending` error and run `filecoin login --check` to
- * confirm.
+ * interrupted login resumes with the same key. Flags left out keep the saved
+ * key's scopes, name, and expiry. Passing additional `--scopes`, a different
+ * `--name` or `--days`, or re-running when a scope is missing updates the same
+ * key on `/console/setup` so existing Grants stay valid. A new key replaces
+ * the saved one only when every scope on chain has expired; run `filecoin
+ * logout` first to replace a live key.
  *
- * With `--encrypt` or `--group`, a new or pending login also asks the console
- * for a group key Grant in the same visit. Flags left out keep the saved key's
- * scopes, name, and expiry, so running `filecoin login` again never changes the
- * request. A new key replaces the saved one only with `--fresh`, or when the
- * saved key has expired.
+ * With `--encrypt` or `--group`, a new, pending, or re-authorized login also
+ * asks the console for a group key Grant in the same visit.
  *
  * @see https://github.com/FilOzone/filecoin-pay-explorer/blob/staging/apps/explorer/src/app/console/(console)/session-keys/page.tsx
  */
@@ -370,197 +234,301 @@ export default defineHandler(login, async (ctx) => {
 
   const human = ctx.mode.interactive && ctx.mode.agent === false
   const wait = input.wait ?? human
-  const scopes = input.scopes ?? (saved ? savedScopes(saved) : DEFAULT_SCOPES)
-  const encrypt = input.encrypt || group !== undefined
-  const explicitNode = encrypt ? nodeOf(group) : undefined
-  if (encrypt && !scopes.includes('addPieces')) {
-    throw invalidInput(
-      '--encrypt needs addPieces in --scopes: the console issues a Grant only to a key that can add pieces.',
-      'scopes'
-    )
+  const promptGrant = wait && human
+  const explicitNode =
+    input.encrypt || group !== undefined ? nodeOf(group) : undefined
+
+  /** Collect a Grant for an already-approved session (prompt or `grant_pending`). */
+  const collectGrant = async (
+    approved: ApprovedSession,
+    asked: string,
+    requireFresh: boolean,
+    logLink: boolean
+  ) => {
+    const url = grantUrl(app, approved)
+    if (logLink && promptGrant) {
+      ctx.log(`Issue the Grant in your browser:\n  ${url}`)
+      if (input.open) openBrowser(url)
+    }
+    return await awaitGrant({
+      app,
+      session: approved,
+      url,
+      asked,
+      prompt: promptGrant,
+      requireFresh,
+      signal: ctx.signal,
+    })
   }
+
   let session: StoredSession | undefined
+  let reauthScopes: ScopeId[] | undefined
+  let afterExpirations: Partial<Expirations> | undefined
 
-  if (saved && !input.fresh) {
+  if (saved) {
     let current = saved
-    const covered =
-      input.scopes == null ||
-      input.scopes.every((scope) => savedScopes(saved).includes(scope))
+    let prefetched: Partial<Expirations> | undefined
+    const addsScopes =
+      mergeScopes(savedScopes(saved), input.scopes).length >
+      savedScopes(saved).length
+    const changesMeta =
+      (input.name !== undefined &&
+        input.name !== (saved.name ?? DEFAULT_KEY_NAME)) ||
+      (input.days !== undefined && input.days !== (saved.days ?? 30))
 
-    // Resume a pending login that covers the request. Before replacing one
-    // that doesn't, check whether the owner approved it in the meantime.
+    // Check a pending key once on chain so we never overwrite an approval or
+    // scan logs twice.
     if (!current.rootAddress) {
-      if (covered) {
+      const state = await checkAuthorization({
+        client: app.client,
+        signer: getAddress(current.address),
+        scopes: savedScopes(current),
+        fromBlock: BigInt(current.fromBlock),
+      })
+      if (state.status === 'pending') {
         session = current
       } else {
-        const state = await checkAuthorization({
-          client: app.client,
-          signer: getAddress(current.address),
-          scopes: savedScopes(current),
-          fromBlock: BigInt(current.fromBlock),
-        })
-        if (state.status === 'pending') {
-          throw sessionConflict(
-            app,
-            current,
-            scopes,
-            explicitNode ?? saved.grantRequest?.node
-          )
-        }
+        prefetched = state.expirations
         current = saveApproval(app, current.address, state)
+        if (!(addsScopes || changesMeta)) {
+          if (state.missing.length > 0) {
+            return ctx.ok(loginResult(app, current, state))
+          }
+          const asked = current.grantRequest?.node
+          if (
+            asked !== undefined &&
+            (promptGrant || explicitNode !== undefined) &&
+            (explicitNode === undefined || explicitNode === asked) &&
+            !holdsGrant(current, asked)
+          ) {
+            const updated = await collectGrant(
+              current as ApprovedSession,
+              asked,
+              false,
+              true
+            )
+            return ctx.ok(loginResult(app, updated, state))
+          }
+          if (explicitNode === undefined || holdsGrant(current, explicitNode)) {
+            return ctx.ok(loginResult(app, current, state))
+          }
+        }
       }
     }
 
     if (current.rootAddress) {
-      const result = await reuseApproved(
-        app,
-        { ...current, rootAddress: current.rootAddress },
-        {
-          scopes,
-          explicitScopes: input.scopes != null,
-          covered,
-          wanted: explicitNode,
-          promptGrant: wait && human,
-          open: input.open && human,
-          log: (message) => ctx.log(message),
-          signal: ctx.signal,
+      const approved = current as ApprovedSession
+      const root = getAddress(approved.rootAddress)
+      const expirations =
+        prefetched ??
+        (await readExpirations({
+          client: app.client,
+          root,
+          signer: getAddress(approved.address),
+        }))
+      const read = (list: readonly ScopeId[]) => ({
+        root,
+        ...classifyScopes(list, expirations),
+      })
+      const activeScopes = savedScopes(approved)
+      const keyGrants = read(activeScopes)
+
+      if (read(SCOPE_IDS).granted.length > 0) {
+        const targetScopes = input.scopes
+          ? mergeScopes(
+              read(input.scopes).missing.length > 0
+                ? activeScopes
+                : keyGrants.granted,
+              input.scopes
+            )
+          : activeScopes
+        const targetGrants = read(targetScopes)
+        const nowSec = BigInt(Math.floor(Date.now() / 1000))
+        const updateMeta =
+          changesMeta ||
+          (input.days !== undefined &&
+            targetGrants.expiresAt !== undefined &&
+            nowSec + BigInt(input.days) * 86_400n >
+              targetGrants.expiresAt + 3600n)
+
+        if (updateMeta || targetGrants.missing.length > 0) {
+          session = approved
+          reauthScopes = targetScopes
+          afterExpirations = updateMeta ? expirations : undefined
+        } else {
+          const scopesChanged = !sameScopes(targetScopes, activeScopes)
+          const updated = saveApproval(
+            app,
+            approved.address,
+            targetGrants,
+            scopesChanged ? targetScopes : undefined
+          )
+          if (explicitNode !== undefined) {
+            if (updated.grantRequest?.node === explicitNode) {
+              const withGrant = await collectGrant(
+                updated,
+                explicitNode,
+                holdsGrant(updated, explicitNode),
+                true
+              )
+              return ctx.ok(loginResult(app, withGrant, targetGrants))
+            }
+            if (!holdsGrant(updated, explicitNode)) {
+              throw new CliError({
+                code: ErrorCodes.sessionConflict,
+                message: `A session key is already approved for ${app.network}. Use filecoin grants request to request a Grant for it.`,
+                details: {
+                  address: updated.address,
+                  state: 'approved',
+                  scopes: activeScopes,
+                },
+                next: [
+                  {
+                    by: 'agent',
+                    command: grantRequestCommand(
+                      app.network,
+                      groupOf(explicitNode)
+                    ),
+                    description:
+                      'Request a group key Grant for the saved session key',
+                  },
+                ],
+              })
+            }
+          }
+          return ctx.ok(
+            loginResult(
+              app,
+              updated,
+              input.scopes ? read(input.scopes) : targetGrants
+            )
+          )
         }
-      )
-      if (result) return ctx.ok(result)
+      }
     }
   }
 
-  // A new key keeps asking for the Grant the saved key asked for, or for the
-  // widest one it held. A resumed pending login keeps its saved request.
-  const inherited = saved?.grantRequest?.node ?? widestNode(saved?.grants)
+  const targetScopes =
+    reauthScopes ??
+    (session
+      ? mergeScopes(savedScopes(session), input.scopes)
+      : (input.scopes ?? (saved ? savedScopes(saved) : DEFAULT_SCOPES)))
+  const existing = session !== undefined
   if (!session) {
     const privateKey = generatePrivateKey()
     const fromBlock = await getBlockNumber(app.client, { cacheTime: 0 })
     session = {
       privateKey,
       address: privateKeyToAccount(privateKey).address,
-      scopes,
+      scopes: targetScopes,
       ...(saved?.name ? { name: saved.name } : {}),
       ...(saved?.days == null ? {} : { days: saved.days }),
       fromBlock: fromBlock.toString(),
       createdAt: new Date().toISOString(),
     }
   }
-  const resumed = session === saved
-  let node = explicitNode ?? (resumed ? saved.grantRequest?.node : inherited)
 
-  // Flags given now change the name and expiry; the rest stay as saved.
-  let pending: StoredSession = {
-    ...session,
-    name: input.name ?? session.name ?? DEFAULT_KEY_NAME,
+  const reauthorizing = session.rootAddress !== undefined
+  const alreadyHeldGrant =
+    reauthorizing &&
+    explicitNode !== undefined &&
+    holdsGrant(session, explicitNode)
+  const inherited = saved?.grantRequest?.node ?? widestNode(saved?.grants)
+  const node =
+    explicitNode ?? (existing ? session.grantRequest?.node : inherited)
+  const nextGrantRequest =
+    node !== undefined && session.grantRequest?.node !== node
+      ? await requestGrant(session.privateKey as Hex, groupOf(node))
+      : session.grantRequest
+  const setsRequest = nextGrantRequest !== session.grantRequest
+
+  const applyChanges = (base: StoredSession): StoredSession => {
+    const { grantRequest, ...rest } = base
+    const kept = setsRequest ? nextGrantRequest : grantRequest
+    return {
+      ...rest,
+      scopes: reauthorizing
+        ? targetScopes
+        : mergeScopes(savedScopes(base), input.scopes),
+      ...(reauthorizing
+        ? {}
+        : {
+            name: input.name ?? base.name ?? DEFAULT_KEY_NAME,
+            ...(input.days == null ? {} : { days: input.days }),
+          }),
+      ...(kept ? { grantRequest: kept } : {}),
+    }
+  }
+
+  const pending = existing
+    ? updateSession(app, session.address, applyChanges)
+    : applyChanges(session)
+  if (!existing) saveSession(app.config, app.network, pending)
+
+  const url = authorizeUrl(app, {
+    ...pending,
+    ...(input.name ? { name: input.name } : {}),
     ...(input.days == null ? {} : { days: input.days }),
-  }
-  // The console issues a Grant only to a key that can add pieces. --encrypt
-  // checked that above; a request kept from the saved key is dropped.
-  if (!savedScopes(pending).includes('addPieces')) {
-    node = undefined
-    delete pending.grantRequest
-  }
-  if (node !== undefined && pending.grantRequest?.node !== node) {
-    pending.grantRequest = await requestGrant(
-      pending.privateKey as Hex,
-      groupOf(node)
-    )
-  }
-  if (resumed) {
-    // Change only the fields this login sets on the saved key: the flags
-    // given, and a request this run made or dropped.
-    const request = pending.grantRequest
-    const setsRequest = request !== session.grantRequest
-    pending = updateSession(app, pending.address, (latest) => {
-      const { grantRequest, ...rest } = latest
-      const kept = setsRequest ? request : grantRequest
-      return {
-        ...rest,
-        name: input.name ?? latest.name ?? DEFAULT_KEY_NAME,
-        ...(input.days == null ? {} : { days: input.days }),
-        ...(kept ? { grantRequest: kept } : {}),
-      }
-    })
-  } else {
-    saveSession(app.config, app.network, pending)
-  }
-  const url = authorizeUrl(app, pending)
+  })
   const asksGrant = pending.grantRequest !== undefined
-  // Non-interactive bare `filecoin login` matches reuseApproved by confirming
-  // the key without failing on a saved grantRequest unless --encrypt/--group
-  // was passed; interactive humans resuming a pending --encrypt login still
-  // get the paste prompt.
-  const promptsGrant =
-    asksGrant && ((wait && human) || explicitNode !== undefined)
-  const check = {
-    client: app.client,
-    signer: getAddress(pending.address),
-    scopes: savedScopes(pending),
-    fromBlock: BigInt(pending.fromBlock),
-  }
-
-  /** Finish once the owner approved: get the Grant first if one was asked for. */
-  const approvedWith = async (
-    state: Exclude<
-      Awaited<ReturnType<typeof checkAuthorization>>,
-      {
-        status: 'pending'
-      }
-    >
-  ): Promise<LoginResult> => {
-    // A partial approval is permission_denied before any Grant: the console
-    // issues one only once every requested scope is live.
-    const asked = pending.grantRequest?.node
-    if (!promptsGrant || asked === undefined || state.missing.length > 0) {
-      return finishLogin(app, pending, state)
-    }
-    // Check the session as saved now: another process may have imported the
-    // Grant during the wait. The prompt answers the request `url` showed.
-    const approved = saveApproval(app, pending.address, state)
-    if (holdsGrant(approved, asked)) return loginResult(app, approved, state)
-    const updated = await awaitGrant({
-      app,
-      session: approved,
-      url,
-      asked,
-      prompt: wait && human,
-      signal: ctx.signal,
-    })
-    return loginResult(app, updated, state, { node: asked })
-  }
-
   if (!wait) {
-    const state = await checkAuthorization(check)
-    if (state.status === 'pending') {
-      throw loginPending(app.network, url, { grant: asksGrant })
-    }
-    return ctx.ok(await approvedWith(state))
+    throw loginPending(app.network, url, {
+      grant: asksGrant,
+      rootAddress: pending.rootAddress,
+    })
   }
 
+  const walletHint = pending.rootAddress
+    ? ` with wallet ${pending.rootAddress}`
+    : ''
   ctx.log(
     asksGrant
-      ? `Approve the session key and issue the Grant in your browser:\n  ${url}`
-      : `Approve the session key in your browser:\n  ${url}`
+      ? `Approve the session key and issue the Grant in your browser${walletHint}:\n  ${url}`
+      : `Approve the session key in your browser${walletHint}:\n  ${url}`
   )
   if (input.open && human) openBrowser(url)
-  if (promptsGrant && human) {
-    // A progress event would stay on the status line, with its heartbeat,
-    // under the paste prompt that follows. clipact can't end one, so a human
-    // who will paste a Grant gets a plain line.
+  if (asksGrant && human) {
+    // A progress event would stay on the status line under the paste prompt.
     ctx.log('Waiting for approval on chain…')
   } else {
     ctx.progress({ phase: 'login', message: 'Waiting for approval on chain' })
   }
   const state = await waitForAuthorization({
-    ...check,
+    client: app.client,
+    root: pending.rootAddress ? getAddress(pending.rootAddress) : undefined,
+    signer: getAddress(pending.address),
+    scopes: savedScopes(pending),
+    fromBlock: BigInt(pending.fromBlock),
+    afterExpirations,
     timeoutMs: input.timeout * 1000,
     signal: ctx.signal,
   })
   if (state.status === 'pending') {
-    throw loginPending(app.network, url, { grant: asksGrant })
+    throw loginPending(app.network, url, {
+      grant: asksGrant,
+      rootAddress: pending.rootAddress,
+    })
   }
-  return ctx.ok(await approvedWith(state))
+  let approved = saveApproval(app, pending.address, state)
+  if (reauthorizing && (input.name !== undefined || input.days != null)) {
+    approved = updateSession(app, pending.address, (latest) => ({
+      ...latest,
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.days == null ? {} : { days: input.days }),
+    })) as ApprovedSession
+  }
+  const asked = pending.grantRequest?.node
+  if (
+    asksGrant &&
+    asked !== undefined &&
+    (promptGrant || explicitNode !== undefined) &&
+    state.missing.length === 0 &&
+    (alreadyHeldGrant || !holdsGrant(approved, asked))
+  ) {
+    const updated = await collectGrant(approved, asked, alreadyHeldGrant, false)
+    return ctx.ok(loginResult(app, updated, state))
+  }
+  return ctx.ok(loginResult(app, approved, state))
 })
 
 /**
@@ -572,12 +540,11 @@ function refuseConflictingFlags(input: {
   scopes?: readonly ScopeId[] | undefined
   name?: string | undefined
   days?: number | undefined
-  fresh: boolean
   encrypt: boolean
   group?: string | undefined
 }): void {
   if (!input.check) return
-  const flags = ['scopes', 'name', 'days', 'fresh', 'encrypt', 'group'] as const
+  const flags = ['scopes', 'name', 'days', 'encrypt', 'group'] as const
   for (const field of flags) {
     if (input[field] !== undefined && input[field] !== false) {
       throw invalidInput(
