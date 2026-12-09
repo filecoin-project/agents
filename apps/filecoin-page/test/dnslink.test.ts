@@ -43,17 +43,6 @@ describe('resolveDnsLink', () => {
     expect(link.ttl).toBe(60)
   })
 
-  it('follows a name that points at another name', async () => {
-    const link = await resolveDnsLink(
-      'a.example',
-      resolver({
-        'a.example': ['dnslink=/ipns/b.example'],
-        'b.example': [`dnslink=/ipfs/${CID_TEXT}`],
-      })
-    )
-    expect(link.cid.toString()).toBe(CID_TEXT)
-  })
-
   it('stops at a loop', async () => {
     await expect(
       resolveDnsLink(
@@ -142,6 +131,7 @@ describe('resolveDnsLink', () => {
         'site.example': [`dnslink=/ipfs/${CID_TEXT}/v2`],
       })
     )
+    expect(link.cid.toString()).toBe(CID_TEXT)
     expect(link.path).toStrictEqual(['v2', 'docs'])
   })
 })

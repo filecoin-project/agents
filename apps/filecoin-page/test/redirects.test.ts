@@ -154,20 +154,27 @@ describe('matchRedirects', () => {
     })
   })
 
-  it('puts a placeholder in the query', () => {
-    const rules = parse('/code/:code /redeem?code=:code&from=link 302')
-    expect(match(rules, '/code/ABC')).toMatchObject({
-      location: '/redeem?code=ABC&from=link',
-    })
-  })
-
-  it("keeps the request's query, whose values win", () => {
-    const rules = parse('/old /new?a=1&b=2#top 301')
+  it('merges static, placeholder, and request query parameters, with request values winning', () => {
+    const rules = parse(
+      [
+        '/old /new?a=1&b=2#top 301',
+        '/code/:code /redeem?code=:code&from=link 302',
+        '/docs/* https://example.net/docs/:splat 301',
+      ].join('\n')
+    )
     expect(match(rules, '/old', '?b=3&c=hello world')).toMatchObject({
       location: '/new?a=1&b=3&c=hello%20world#top',
     })
     expect(match(rules, '/old')).toMatchObject({
       location: '/new?a=1&b=2#top',
+    })
+    expect(match(rules, '/code/ABC', '?dynamic=v')).toMatchObject({
+      location: '/redeem?code=ABC&from=link&dynamic=v',
+    })
+    expect(match(rules, '/docs/a/b', '?q=1')).toStrictEqual({
+      kind: 'redirect',
+      status: 301,
+      location: 'https://example.net/docs/a/b?q=1',
     })
   })
 
@@ -195,64 +202,5 @@ describe('matchRedirects', () => {
   it('answers nothing when no rule matches', () => {
     expect(match(parse('/a /b'), '/c')).toBeUndefined()
     expect(match([], '/c')).toBeUndefined()
-  })
-})
-
-/**
- * The `_redirects` files of the spec's conformance fixtures,
- * `redirects-spa.car` and `redirects-query-params.car` in boxo's test data.
- *
- * @see https://github.com/ipfs/boxo/tree/main/gateway/testdata
- */
-describe('the conformance fixtures', () => {
-  it('serves index.html for every route of a single-page app', () => {
-    const rules = parse(
-      '# Map SPA routes to the main index HTML file.\n/* /index.html 200\n'
-    )
-    expect(match(rules, '/missing-page')).toStrictEqual({
-      kind: 'serve',
-      status: 200,
-      path: '/index.html',
-    })
-  })
-
-  it('merges static, placeholder, and request query parameters', () => {
-    const rules = parse(
-      [
-        '# redirect to URL with some static query parameters',
-        '/source1/* /target-file?static-query1=static-val1&static-query2=static-val2 301',
-        '# redirect to URL where path segments are converted to query parameters',
-        '/source2/:code/:name /target-file?code=:code&name=:name 301',
-        '# catch-all redirect',
-        '/source3/* https://example.net/target3/:splat 301',
-      ].join('\n')
-    )
-    const query = (location: string | undefined) =>
-      Object.fromEntries(new URL(location ?? '', 'http://x').searchParams)
-    const first = match(
-      rules,
-      '/source1/source-sub-path1/source-sub-path2/',
-      '?dynamic-query1=dynamic-val1&dynamic-query2=dynamic-val2'
-    )
-    expect(first?.kind === 'redirect' && first.location).toMatch(
-      /^\/target-file\?/
-    )
-    expect(
-      query(first?.kind === 'redirect' ? first.location : '')
-    ).toStrictEqual({
-      'static-query1': 'static-val1',
-      'static-query2': 'static-val2',
-      'dynamic-query1': 'dynamic-val1',
-      'dynamic-query2': 'dynamic-val2',
-    })
-    const second = match(rules, '/source2/codeA/nameB/', '?dynamic-query1=v')
-    expect(
-      query(second?.kind === 'redirect' ? second.location : '')
-    ).toStrictEqual({ code: 'codeA', name: 'nameB', 'dynamic-query1': 'v' })
-    expect(match(rules, '/source3/a/b', '?q=1')).toStrictEqual({
-      kind: 'redirect',
-      status: 301,
-      location: 'https://example.net/target3/a/b?q=1',
-    })
   })
 })

@@ -11,7 +11,7 @@ import { digest } from '@hugomrdias/commp-wasm'
 import { CarWriter } from '@ipld/car'
 import { CID } from 'multiformats/cid'
 import type { PieceStore } from '../../src/piece/piece.ts'
-import type { Dag } from './fixture.ts'
+import { type Dag, multiaddr } from './fixture.ts'
 
 /** A piece in memory. */
 export interface StoredPiece {
@@ -94,8 +94,6 @@ export interface PieceProviderBehavior {
   down?: boolean
   /** Answer `/public/` with 404, as a Curio from before that route does. */
   old?: boolean
-  /** The PieceCIDs this provider has. Without it, every piece. */
-  only?: string[]
 }
 
 /** What {@link fakePieceWeb} serves. */
@@ -109,22 +107,26 @@ export interface PieceWebOptions {
   index?: Partial<Record<string, Record<string, string[]>>>
   /** The provider origins IPNI lists for each PieceCID. */
   ipni?: Record<string, string[]>
-  /** The CIDs for which the router lists a trustless gateway. */
-  gateways?: string[]
+  /** PieceCIDs sent with one bit flipped, even on an otherwise good provider. */
+  tampered?: readonly string[]
+  /** Mainnet data set metadata by lowercase owner address, for `/v1/mainnet/data-sets`. */
+  dataSets?: Record<string, Record<string, string>>
+  /** Base URL of the fake Filecoin API. Defaults to {@link API}. */
+  api?: string
+  /** Base URL of the fake IPNI router. Defaults to {@link ROUTER}. */
+  router?: string
+  /**
+   * How `/get/` and `/piece/` redirects are handled. `'follow'` (default)
+   * resolves them in process for unit tests; `'manual'` returns HTTP 302/301
+   * responses for serving over a real HTTP server.
+   */
+  redirects?: 'follow' | 'manual'
 }
 
 /** The fake API's base URL. */
 export const API = 'https://api.test'
 /** The fake router's base URL. */
 export const ROUTER = 'https://router.test'
-
-/** A multiaddr for an origin. */
-function multiaddr(origin: string): string {
-  const { hostname, port, protocol } = new URL(origin)
-  const scheme = protocol === 'https:' ? 'https' : 'http'
-  const host = /^\d+\.\d+\.\d+\.\d+$/.test(hostname) ? 'ip4' : 'dns'
-  return `/${host}/${hostname}/tcp/${port || (scheme === 'https' ? 443 : 80)}/${scheme}`
-}
 
 /**
  * A fake web for pieces: the API at {@link API}, a router at {@link ROUTER},
@@ -141,6 +143,10 @@ export function fakePieceWeb(
   const log: string[] = []
   const byCid = new Map(pieces.map((piece) => [piece.cid.toString(), piece]))
   const ids = Object.keys(options.providers)
+  const api = options.api ?? API
+  const router = options.router ?? ROUTER
+  const manual = options.redirects === 'manual'
+  const tampered = new Set(options.tampered ?? [])
   const at = (response: Response, url: string): Response => {
     Object.defineProperty(response, 'url', { value: url })
     return response
@@ -157,30 +163,22 @@ export function fakePieceWeb(
   ): Promise<Response> => {
     const head = init?.method === 'HEAD'
     log.push(`${head ? 'HEAD ' : ''}${url.href}`)
-    if (url.origin === ROUTER) {
+    if (url.origin === router && url.pathname.startsWith('/routing/')) {
       const cid = url.pathname.split('/').at(-1) ?? ''
-      const piece = url.searchParams
-        .get('filter-protocols')
-        ?.includes('piece-http')
-      const origins = piece
-        ? (options.ipni?.[cid] ?? [])
-        : options.gateways?.includes(cid) === true
-          ? ['https://gateway.test']
-          : []
+      const origins = options.ipni?.[cid] ?? []
       const Providers = origins.map((origin) => ({
         Schema: 'peer',
         ID: `12D3Koo${new URL(origin).hostname}`,
         Addrs: [multiaddr(origin)],
-        Protocols: [
-          piece
-            ? 'transport-filecoin-piece-http'
-            : 'transport-ipfs-gateway-http',
-        ],
+        Protocols: ['transport-filecoin-piece-http'],
       }))
       if (Providers.length === 0) return json({ Providers: null }, 404)
       return json({ Providers })
     }
-    if (url.origin === API) {
+    if (
+      url.origin === api &&
+      (url.pathname.startsWith('/get/') || url.pathname.startsWith('/v1/'))
+    ) {
       const get = /^\/get\/([^/]+)$/.exec(url.pathname)
       const network = get
         ? (url.searchParams.get('network') ?? 'mainnet')
@@ -189,7 +187,13 @@ export function fakePieceWeb(
       if (get != null) {
         const [best] = index[get[1] ?? ''] ?? []
         if (best == null) return json({ error: { code: 'not_found' } }, 404)
-        return await handle(new URL(`${best}/piece/${get[1]}`), init)
+        const target = `${best}/piece/${get[1]}`
+        if (manual)
+          return new Response(null, {
+            status: 302,
+            headers: { location: target },
+          })
+        return await handle(new URL(target), init)
       }
       if (url.pathname.endsWith('/pieces')) {
         const cid = url.searchParams.get('cid') ?? ''
@@ -199,6 +203,18 @@ export function fakePieceWeb(
             removed: false,
             providerId: String(ids.indexOf(origin) + 1),
           })),
+        })
+      }
+      if (url.pathname.endsWith('/data-sets')) {
+        const owner = url.searchParams.get('owner') ?? ''
+        const metadata =
+          network === 'mainnet' ? options.dataSets?.[owner] : undefined
+        return json({
+          data:
+            metadata == null
+              ? []
+              : [{ dataSetId: '7', metadata, deleted: false }],
+          nextCursor: null,
         })
       }
       const provider = /\/providers\/(\d+)$/.exec(url.pathname)
@@ -211,19 +227,35 @@ export function fakePieceWeb(
       throw new TypeError('fetch failed')
     const [, route, cid = ''] = url.pathname.split('/')
     // Curio answers the old route with a redirect to the new one.
-    if (route === 'piece' && behavior.old !== true)
+    if (route === 'piece' && behavior.old !== true) {
+      if (manual)
+        return new Response(null, {
+          status: 301,
+          headers: { location: `/public/${cid}` },
+        })
       return await handle(new URL(`${url.origin}/public/${cid}`), init)
+    }
     const piece = byCid.get(cid)
     if (
       (route !== 'public' && route !== 'piece') ||
       (route === 'public' && behavior.old === true) ||
-      piece == null ||
-      behavior.only?.includes(cid) === false
+      piece == null
     )
       return at(new Response('not found', { status: 404 }), url.href)
-    if (head) return at(new Response(null, { status: 200 }), url.href)
+    if (head)
+      return at(
+        new Response(null, {
+          status: 200,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'content-length': String(piece.bytes.length),
+            etag: `"${cid}"`,
+          },
+        }),
+        url.href
+      )
     let bytes = piece.bytes
-    if (behavior.corrupt === true) {
+    if (behavior.corrupt === true || tampered.has(cid)) {
       bytes = bytes.slice()
       const middle = bytes.length >> 1
       bytes[middle] = (bytes[middle] as number) ^ 1
@@ -263,7 +295,15 @@ export function fakePieceWeb(
             sent = end
           },
         }),
-        { headers: { 'content-type': 'application/octet-stream' } }
+        {
+          headers: {
+            'content-type': 'application/octet-stream',
+            ...(behavior.stall !== true && {
+              'content-length': String(bytes.length),
+            }),
+            etag: `"${cid}"`,
+          },
+        }
       ),
       url.href
     )

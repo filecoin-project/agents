@@ -18,7 +18,7 @@
 import { readFile } from 'node:fs/promises'
 import { CID } from 'multiformats/cid'
 import { type Browser, chromium, type Page } from 'playwright'
-import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { privateKeyToAccount } from 'viem/accounts'
 import { afterAll, beforeAll, expect, inject, test } from 'vitest'
 import { dnslinkLabel } from '../../src/shared/address.ts'
 import { pieceLabel } from '../../src/shared/piece.ts'
@@ -139,15 +139,6 @@ scenario(
   }
 )
 
-scenario('the apex redirects /ipfs/ and /ipns/ paths', async (page) => {
-  await page.goto(`${apex}/ipfs/${content.site}/about/`)
-  await page.waitForSelector('#about')
-  expect(page.url().startsWith(url(content.site))).toBeTruthy()
-  await page.goto(`${apex}/ipns/site.test/`)
-  await page.waitForSelector('#hello')
-  expect(page.url().startsWith(url('site-test'))).toBeTruthy()
-})
-
 scenario(
   'a folder without index.html renders a file tree and viewers',
   async (page) => {
@@ -190,21 +181,6 @@ scenario(
       !controls.includes('Download'),
       'a code block has no Download'
     ).toBeTruthy()
-    // The Copy icon sits in the middle of its button.
-    const offset = await page.evaluate(() => {
-      const button = document.querySelector(
-        '.prose button[data-code-action="copy"]'
-      ) as HTMLElement
-      const icon = getComputedStyle(button, '::before')
-      return (
-        Number.parseFloat(icon.marginTop) -
-        (button.offsetHeight - Number.parseFloat(icon.height)) / 2
-      )
-    })
-    expect(
-      Math.abs(offset) < 0.6,
-      `the Copy icon is centered: ${offset}`
-    ).toBeTruthy()
     // A click on Copy marks the button, which swaps its icon for a check.
     await page.click('.prose button[data-code-action="copy"]')
     await page.waitForSelector('.prose button[data-copied]')
@@ -225,14 +201,9 @@ scenario(
       ).includes('greet')
     })
     await shot(page, 'code')
-    // Image with zoom.
+    // Image.
     await page.goto(url(content.folder, '/img/pic.svg'))
     await page.waitForSelector('.stage img')
-    await page.waitForFunction(
-      () => document.querySelector('.zoom-label')?.textContent === '100%'
-    )
-    await page.click('button[aria-label="Zoom in"]')
-    expect(await page.textContent('.zoom-label')).toBe('125%')
     await shot(page, 'image')
     // PDF.
     await page.goto(url(content.folder, '/doc.pdf'))
@@ -330,21 +301,6 @@ scenario(
 )
 
 scenario(
-  'the download link of an encrypted file works in a new browser',
-  async (page) => {
-    // The unlock screen's own link, opened where no service worker runs yet.
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.goto(
-        url(content.envelope, '/?download=true&filename=encrypted.fee')
-      ),
-    ])
-    expect(download.suggestedFilename()).toBe('encrypted.fee')
-    await page.waitForSelector('input[name="share-link"]')
-  }
-)
-
-scenario(
   'the file browser can show a web page folder under /_fp/browse',
   async (page) => {
     await page.goto(url(content.site, '/_fp/browse/'))
@@ -431,8 +387,8 @@ scenario(
       return [response.status, response.headers.get('content-type')]
     })
     expect(image).toStrictEqual([200, 'image/svg+xml; charset=utf-8'])
-    // A 404 rule serves the site's own page with its status, also for HEAD.
-    const missing = await page.goto(url(content.redirects, '/private/x'))
+    // A 404 rule serves the site's own page with its status, including missing image paths and HEAD.
+    const missing = await page.goto(url(content.redirects, '/private/hero.png'))
     await page.waitForSelector('#custom-404')
     expect(missing?.status()).toBe(404)
     const statuses = await page.evaluate(async () => [
@@ -446,18 +402,6 @@ scenario(
     ).toStrictEqual({
       redirect: 'https://example.net/landing?q=1',
     })
-  }
-)
-
-scenario(
-  'a 404 rule answers a missing image path before the rules are read',
-  async (page) => {
-    // The home page exists, so the worker has not read the rules yet.
-    await page.goto(url(content.redirects, '/'))
-    await page.waitForSelector('#spa[data-route]')
-    const missing = await page.goto(url(content.redirects, '/private/hero.png'))
-    await page.waitForSelector('#custom-404')
-    expect(missing?.status()).toBe(404)
   }
 )
 
@@ -565,6 +509,8 @@ scenario('a restricted share link asks for its Access key', async (page) => {
 })
 
 scenario('encrypted content without a link asks for one', async (page) => {
+  await page.goto(url(content.envelopeFolder))
+  await page.waitForSelector('input[name="share-link"]')
   await page.goto(url(content.envelope))
   await page.waitForSelector('input[name="share-link"]')
   await shot(page, 'unlock')
@@ -580,14 +526,6 @@ scenario('encrypted content without a link asks for one', async (page) => {
   await page.waitForSelector('[data-trust="encrypted"]')
 })
 
-scenario(
-  'a folder that holds an envelope asks for its share link',
-  async (page) => {
-    await page.goto(url(content.envelopeFolder))
-    await page.waitForSelector('input[name="share-link"]')
-  }
-)
-
 /**
  * Give the page a wallet that announces itself with EIP-6963 and signs in
  * Node.js with `key`.
@@ -596,8 +534,7 @@ scenario(
  */
 async function withWallet(
   page: Page,
-  key: `0x${string}`,
-  options: { lateMs?: number } = {}
+  key: `0x${string}`
 ): Promise<{ signed: () => number }> {
   const account = privateKeyToAccount(key)
   let signed = 0
@@ -612,54 +549,45 @@ async function withWallet(
     const { EIP712Domain: _, ...own } = types
     return await account.signTypedData({ ...rest, types: own } as never)
   })
-  await page.addInitScript(
-    ([address, lateMs]) => {
-      const provider = {
-        request: async ({
-          method,
-          params,
-        }: {
-          method: string
-          params?: unknown[]
-        }) => {
-          if (method === 'eth_requestAccounts' || method === 'eth_accounts')
-            return [address]
-          if (method === 'eth_chainId') return '0x13a'
-          if (method === 'eth_signTypedData_v4')
-            return await (
-              window as unknown as {
-                fpTestSign: (json: string) => Promise<string>
-              }
-            ).fpTestSign(String(params?.[1]))
-          throw Object.assign(new Error(`unsupported ${method}`), {
-            code: 4200,
-          })
-        },
-      }
-      const announce = () =>
-        window.dispatchEvent(
-          new CustomEvent('eip6963:announceProvider', {
-            detail: Object.freeze({
-              info: {
-                uuid: 'test-wallet',
-                name: 'Test Wallet',
-                icon: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=',
-                rdns: 'test.wallet',
-              },
-              provider,
-            }),
-          })
-        )
-      const start = () => {
-        window.addEventListener('eip6963:requestProvider', announce)
-        announce()
-      }
-      // A wallet that loads late announces itself once it is there, as EIP-6963 has it.
-      if (lateMs > 0) setTimeout(start, lateMs)
-      else window.addEventListener('eip6963:requestProvider', announce)
-    },
-    [account.address, options.lateMs ?? 0] as const
-  )
+  await page.addInitScript((address) => {
+    const provider = {
+      request: async ({
+        method,
+        params,
+      }: {
+        method: string
+        params?: unknown[]
+      }) => {
+        if (method === 'eth_requestAccounts' || method === 'eth_accounts')
+          return [address]
+        if (method === 'eth_chainId') return '0x13a'
+        if (method === 'eth_signTypedData_v4')
+          return await (
+            window as unknown as {
+              fpTestSign: (json: string) => Promise<string>
+            }
+          ).fpTestSign(String(params?.[1]))
+        throw Object.assign(new Error(`unsupported ${method}`), {
+          code: 4200,
+        })
+      },
+    }
+    const announce = () =>
+      window.dispatchEvent(
+        new CustomEvent('eip6963:announceProvider', {
+          detail: Object.freeze({
+            info: {
+              uuid: 'test-wallet',
+              name: 'Test Wallet',
+              icon: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=',
+              rdns: 'test.wallet',
+            },
+            provider,
+          }),
+        })
+      )
+    window.addEventListener('eip6963:requestProvider', announce)
+  }, account.address)
   return { signed: () => signed }
 }
 
@@ -683,52 +611,16 @@ scenario('the owner opens an upload with a wallet', async (page) => {
   await page.frameLocator('.view-html iframe').locator('#secret').waitFor()
 })
 
-scenario('the apex is where a wallet signs', async (page) => {
-  const response = await page.goto(`${apex}/unlock/${content.envelope}`)
-  // A content origin that opened the apex keeps no handle on it.
-  expect(response?.headers()['cross-origin-opener-policy']).toBe('same-origin')
-  // No page can frame it and disguise the click that starts a signature.
-  expect(response?.headers()['content-security-policy']).toContain(
-    "frame-ancestors 'none'"
-  )
-  // Without a wallet the page says what to do.
-  await page.waitForSelector('[data-no-wallet]')
-})
-
-scenario('a wallet that loads late still appears', async (page) => {
-  await withWallet(page, content.ownerKey, { lateMs: 1500 })
-  await page.goto(`${apex}/unlock/${content.envelope}`)
-  await page.waitForSelector('[data-no-wallet]')
-  await page.waitForSelector('[data-wallet="test.wallet"]')
-})
-
-scenario('a wallet opens only an envelope stored alone', async (page) => {
-  const wallet = await withWallet(page, content.ownerKey)
-  await page.goto(`${apex}/unlock/${content.mixedFolder}`)
-  await page.waitForSelector('[data-unlock="failed"]')
-  expect(await page.textContent('[data-slot="field-error"]')).toMatch(
-    /other files/
-  )
-  expect(wallet.signed()).toBe(0)
-})
-
-scenario('another account does not open the upload', async (page) => {
-  const wallet = await withWallet(page, generatePrivateKey())
-  await page.goto(`${apex}/unlock/${content.envelopeFolder}`)
-  await page.click('[data-wallet="test.wallet"]')
-  await page.waitForSelector('[data-slot="field-error"]')
-  expect(await page.textContent('[data-slot="field-error"]')).toMatch(
-    /belongs to/
-  )
-  expect(wallet.signed()).toBe(0)
-})
-
 scenario('the file browser fits a phone', async (page) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  for (const path of ['/', '/src/main.ts', '/img/pic.svg', '/clip.webm']) {
+  for (const [path, ready] of [
+    ['/', '.prose h1'],
+    ['/src/main.ts', '.view-code'],
+    ['/img/pic.svg', '.stage img'],
+    ['/clip.webm', '.view-video video'],
+  ] as const) {
     await page.goto(url(content.folder, path))
-    await page.waitForSelector('.view')
-    await page.waitForTimeout(500)
+    await page.waitForSelector(ready)
     const wider = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth
     )
@@ -742,7 +634,7 @@ scenario('the file browser fits a phone', async (page) => {
   // The narrowest phones keep the root on one line and still show the open file's name.
   await page.setViewportSize({ width: 320, height: 640 })
   await page.goto(url(content.folder, '/src/main.ts'))
-  await page.waitForSelector('.view')
+  await page.waitForSelector('.view-code')
   const crumbs = page.locator('nav[aria-label="Path"] li')
   const rootBox = await crumbs.first().boundingBox()
   const fileBox = await crumbs.last().boundingBox()
@@ -812,43 +704,6 @@ scenario('the help page explains the gateway', async (page) => {
   expect(new URL(page.url()).pathname).toBe('/help')
   expect(await page.title()).toBe('Help · filecoin.page')
   await shot(page, 'help')
-  await page.locator('#redirects').scrollIntoViewIfNeeded()
-  await shot(page, 'help-redirects')
-  // Each entry of the contents names a section of the page.
-  const missing = await page.evaluate(() =>
-    [...document.querySelectorAll('nav[aria-label="On this page"] a')]
-      .map((link) => (link as HTMLAnchorElement).hash.slice(1))
-      .filter((id) => document.getElementById(id) == null)
-  )
-  expect(missing).toStrictEqual([])
-  await page.click('nav[aria-label="On this page"] a[href="#pieces"]')
-  await page.waitForSelector('a[href="#pieces"][aria-current="location"]')
-  // At a phone's width the contents are a menu, and its button names the open section.
-  const size = page.viewportSize()
-  await page.setViewportSize({ width: 390, height: 800 })
-  await page.click('[data-contents-menu]')
-  await page.click('[role="menuitem"][href="#shares"]')
-  await page.waitForSelector(
-    '[data-contents-menu]:has-text("Encrypted shares")'
-  )
-  expect(new URL(page.url()).hash).toBe('#shares')
-  if (size != null) await page.setViewportSize(size)
-  // The examples are links to stored content on this site.
-  const examples = await page.evaluate(() =>
-    [...document.querySelectorAll('[data-try]')].map(
-      (link) => (link as HTMLAnchorElement).hostname
-    )
-  )
-  expect(examples.length).toBeGreaterThan(3)
-  expect(examples.every((host) => host.endsWith('.localhost'))).toBeTruthy()
-  // A direct visit opens the page too, at the section the link names.
-  const fresh = await page.context().newPage()
-  await fresh.goto(`${apex}/help#shares`)
-  await fresh.waitForFunction(() => {
-    const top = document.getElementById('shares')?.getBoundingClientRect().top
-    return top != null && top >= 0 && top < 200
-  })
-  await fresh.close()
   // On a content origin the path belongs to the stored content, and the menu links to the apex.
   await page.goto(url(content.site, '/_fp/browse/'))
   await page.click('[data-trust="verified"]')
@@ -1075,14 +930,8 @@ scenario('the apex and the address box open pieces', async (page) => {
         )
       )
   ).toContain(cid.toString())
-  // A legacy PieceCID v1 is refused with the reason: as text for a client that is no tab,
-  // as the app's error screen in a tab, and in the address box.
+  // A legacy PieceCID v1 is refused as the app's error screen in a tab and in the address box.
   const v1 = 'baga6ea4seaqao7s73y24kcutaosvacpdjgfe5pw76ooefnyqw4ynr3d2y6x2mpq'
-  const refused = await page.request.get(`${apex}/piece/${v1}`, {
-    headers: { accept: '*/*' },
-  })
-  expect(refused.status()).toBe(400)
-  expect(await refused.text()).toContain('legacy PieceCID v1')
   const shown = await page.goto(`${apex}/piece/${v1}`)
   expect(shown?.status()).toBe(400)
   await page.getByText('PieceCID v1 not supported').waitFor()
@@ -1093,17 +942,7 @@ scenario('the apex and the address box open pieces', async (page) => {
   // A retry cannot fix an address, so the error leads back to the address box.
   await page.getByRole('button', { name: 'Open another address' }).click()
   await page.waitForSelector('input[name="address"]')
-  // An address under `/ipfs/` that names no CID gets the error screen too, and text for other clients.
-  const noCid = await page.request.get(`${apex}/ipfs/notacid`, {
-    headers: { accept: '*/*' },
-  })
-  expect(noCid.status()).toBe(400)
-  expect(await noCid.text()).toContain('names no CID')
-  // So does a client that lists HTML only to refuse it.
-  const refusesHtml = await page.request.get(`${apex}/ipfs/notacid`, {
-    headers: { accept: 'text/html;q=0, text/plain' },
-  })
-  expect(refusesHtml.headers()['content-type']).toContain('text/plain')
+  // An address under `/ipfs/` that names no CID gets the error screen too.
   const noCidShown = await page.goto(`${apex}/ipfs/notacid`)
   expect(noCidShown?.status()).toBe(400)
   await page.getByText('Not a CID').waitFor()

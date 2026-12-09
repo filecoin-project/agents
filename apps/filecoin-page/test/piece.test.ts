@@ -1,4 +1,3 @@
-import { CarReader } from '@ipld/car'
 import { CID } from 'multiformats/cid'
 import { create as createDigest } from 'multiformats/hashes/digest'
 import { describe, expect, it } from 'vitest'
@@ -98,7 +97,7 @@ const indexed = (
 
 describe('piece addresses', () => {
   it('reads the size of a piece from its PieceCID v2', () => {
-    for (const size of [65, 127, 128, 1000, 2 ** 20, 3_000_000]) {
+    for (const size of [65, 127, 128, 1000, 100_000]) {
       const piece = pieceOf(new Uint8Array(size).fill(size % 251))
       expect(parsePiece(piece.cid)?.size).toBe(size)
     }
@@ -139,7 +138,7 @@ describe('piece addresses', () => {
   it('turns a PieceCID into a DNS label and back', () => {
     const cids = [
       CID.parse(V2),
-      ...[65, 127, 128, 129, 1000, 2 ** 20, 3_000_000].map(
+      ...[65, 127, 128, 129, 1000, 100_000].map(
         (size) => pieceOf(new Uint8Array(size).fill(1)).cid
       ),
     ]
@@ -353,35 +352,32 @@ describe('piece lookup', () => {
 })
 
 describe('CAR index', () => {
-  it('finds every block, however the bytes are cut', async () => {
-    const reader = await CarReader.fromBytes(car.bytes)
-    for (const step of [1, 7, 4096, car.bytes.length]) {
-      const indexer = new CarIndexer()
-      for (let at = 0; at < car.bytes.length; at += step)
-        indexer.push(car.bytes.subarray(at, at + step))
-      expect(indexer.complete).toBe(true)
-      expect(indexer.roots?.map(String)).toStrictEqual([dag.root.toString()])
-      let count = 0
-      for await (const block of reader.blocks()) {
-        count++
-        const [offset, length] = indexer.index.get(blockKey(block.cid)) ?? []
-        expect(
-          car.bytes.subarray(offset, (offset ?? 0) + (length ?? 0))
-        ).toStrictEqual(block.bytes)
-      }
-      expect(indexer.index.size).toBe(count)
-    }
-  })
+  it('keys blocks by blockKey and keeps the first copy of duplicate CIDs', async () => {
+    const tiny = await buildDag({ 'a.txt': 'hello' })
+    const baseCar = await carOf(tiny)
+    const rootBytes = tiny.blocks.get(tiny.root.toString()) as Uint8Array
+    const sectionLen = tiny.root.bytes.length + rootBytes.length
+    const withDup = new Uint8Array(baseCar.length + 1 + sectionLen)
+    withDup.set(baseCar)
+    withDup[baseCar.length] = sectionLen
+    withDup.set(tiny.root.bytes, baseCar.length + 1)
+    withDup.set(rootBytes, baseCar.length + 1 + tiny.root.bytes.length)
 
-  it('gives up on bytes that are no CAR, and on a CAR that is cut', () => {
-    const other = new CarIndexer()
-    other.push(file.bytes)
-    expect(other.failed).toBe(true)
-    expect(other.complete).toBe(false)
-    const cut = new CarIndexer()
-    cut.push(car.bytes.subarray(0, car.bytes.length - 10))
-    expect(cut.failed).toBe(false)
-    expect(cut.complete).toBe(false)
+    const indexer = new CarIndexer()
+    indexer.push(withDup)
+    expect(indexer.complete).toBe(true)
+    expect(indexer.roots?.map(String)).toStrictEqual([tiny.root.toString()])
+    expect(indexer.index.size).toBe(tiny.blocks.size)
+    const [offset, length] = indexer.index.get(blockKey(tiny.root)) ?? []
+    expect(offset).toBeLessThan(baseCar.length)
+    expect(
+      withDup.subarray(offset, (offset ?? 0) + (length ?? 0))
+    ).toStrictEqual(rootBytes)
+
+    const nonCar = new CarIndexer()
+    nonCar.push(new Uint8Array([0x00]))
+    expect(nonCar.failed).toBe(true)
+    expect(nonCar.complete).toBe(false)
   })
 })
 

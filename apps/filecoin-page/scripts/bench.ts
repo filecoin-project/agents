@@ -9,7 +9,7 @@
  * requests of every page and every service worker, because the gateways
  * fetch content from their service workers.
  *
- * Run with `node test/e2e/bench.ts [runs] [scenario,scenario]`. Behind a proxy,
+ * Run with `node scripts/bench.ts [runs] [scenario,scenario]`. Behind a proxy,
  * set `HTTPS_PROXY`.
  *
  * @see https://chromedevtools.github.io/devtools-protocol/tot/Network/
@@ -275,7 +275,9 @@ async function visit(
   const result: Visit = {}
   const started = counter.start()
   try {
-    page.goto(url, { waitUntil: 'commit', timeout: WAIT_MS }).catch(() => {})
+    page
+      .goto(url, { waitUntil: 'commit', timeout: WAIT_MS })
+      .catch(() => undefined)
     await scenario.ready(page)
     result.ready = Date.now() - started
     if (scenario.loaded != null) {

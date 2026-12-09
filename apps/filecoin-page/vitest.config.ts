@@ -38,6 +38,8 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: ['test/*.test.ts', 'test/browser/*.test.tsx'],
+          // The Cloudflare Worker runs on the edge, not in a browser (and Chromium strips forbidden `Sec-*` request headers).
+          exclude: ['test/worker.test.ts'],
           browser: {
             enabled: true,
             headless: true,

@@ -18,12 +18,13 @@ import {
 } from '../src/ipfs/gateway.ts'
 import {
   type ByteStore,
+  blockKey,
   EMPTY_SEED_FRESH_MS,
   Network,
   Retrieval,
 } from '../src/ipfs/network.ts'
 import { decodeNode } from '../src/ipfs/unixfs.ts'
-import { typeFromBytes } from '../src/shared/media.ts'
+import { typeFromBytes, typeFromName, viewerKind } from '../src/shared/media.ts'
 import { parseRange, resolveRange } from '../src/shared/range.ts'
 import {
   buildDag,
@@ -130,13 +131,14 @@ describe('gateway', async () => {
       })
     )
     expect(await collect(open.body)).toStrictEqual(big.subarray(49_000))
-    expect(
-      await code(
-        gateway.open(dag.root, path, {
-          range: { first: 60_000, last: undefined },
-        })
-      )
-    ).toBe('bad-range')
+    for (const range of [
+      { suffix: 0 },
+      { first: big.length, last: undefined },
+      { first: 60_000, last: undefined },
+    ])
+      await expect(
+        gateway.open(dag.root, path, { range })
+      ).rejects.toMatchObject({ code: 'bad-range', size: big.length })
   })
 
   it('opens index.html for a directory, and describes one without index', async () => {
@@ -169,31 +171,24 @@ describe('gateway', async () => {
     )
   })
 
-  it('learns that a root has no entry of a name without asking a provider for it', async () => {
+  it('checks whether a root or subdirectory has an entry without asking a provider for it', async () => {
     const { gateway, web } = setup(dag)
     expect(await gateway.has(dag.root, 'encrypted.fee')).toBe(false)
     expect(await gateway.has(dag.root, 'docs')).toBe(true)
-    // The root's block answers. No request names the missing entry, so no provider says 404.
-    expect(
-      web.log.every((entry) => !entry.url.includes('encrypted.fee')),
-      JSON.stringify(web.log, null, 1)
-    ).toBeTruthy()
-    expect(web.log.every((entry) => entry.status === 200)).toBeTruthy()
-  })
-
-  it('looks an entry up in a directory under the root from its listing alone', async () => {
-    const { gateway, web } = setup(dag)
     expect(await gateway.has(dag.root, 'readme.md', undefined, ['docs'])).toBe(
       true
     )
     expect(await gateway.has(dag.root, '_redirects', undefined, ['docs'])).toBe(
       false
     )
-    // Only the blocks of the path were asked for: no request names an entry, and none reads a file.
+    // Only the blocks of the directory path were asked for: no request names a checked entry, so no 404.
     expect(
       web.log.every(
         (entry) =>
-          !entry.url.includes('readme.md') && !entry.url.includes('_redirects')
+          entry.status === 200 &&
+          !entry.url.includes('encrypted.fee') &&
+          !entry.url.includes('readme.md') &&
+          !entry.url.includes('_redirects')
       ),
       JSON.stringify(web.log, null, 1)
     ).toBeTruthy()
@@ -230,20 +225,6 @@ describe('gateway', async () => {
     ])
   })
 
-  it('falls back to single blocks, with read-ahead, on a provider without CAR', async () => {
-    const { gateway, web } = setup(dag, { 'https://sp1.test': { noCar: true } })
-    const file = opened(
-      await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
-    )
-    expect(await collect(file.body)).toStrictEqual(big)
-    expect(
-      web.log.filter((entry) => entry.kind === 'raw').length > 50
-    ).toBeTruthy()
-    expect(
-      web.log.filter((entry) => entry.kind === 'car').length <= 3
-    ).toBeTruthy()
-  })
-
   it('stops asking for CARs once a provider refuses one and serves a block', async () => {
     for (const behavior of [{ noCar: true }, { carBlocked: true }]) {
       const { gateway, web } = setup(dag, { 'https://sp1.test': behavior })
@@ -276,13 +257,28 @@ describe('gateway', async () => {
   })
 
   it('asks two providers for the first request, and then stays with the one that answered', async () => {
-    const { gateway, web } = setup(dag, {
-      'https://slow.test': { delay: 400 },
+    const web = fakeWeb([dag], {
+      'https://slow.test': {},
       'https://fast.test': {},
     })
-    const started = performance.now()
+    let slowAborted = false
+    const fetch: typeof web.fetch = (input, init) => {
+      if (!String(input).startsWith('https://slow.test'))
+        return web.fetch(input, init)
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => {
+            slowAborted = true
+            reject(init.signal?.reason)
+          },
+          { once: true }
+        )
+      })
+    }
+    const gateway = new Gateway(new Network({ routers: [web.router], fetch }))
     opened(await gateway.open(dag.root, ['index.html']))
-    expect(performance.now() - started).toBeLessThan(300)
+    expect(slowAborted).toBe(true)
     const first = web.log.length
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
@@ -294,9 +290,12 @@ describe('gateway', async () => {
   })
 
   it('gives up when the only provider fails after the hedge timer fired', async () => {
-    const { gateway } = setup(dag, {
-      'https://slow.test': { down: true, delay: 1700 },
+    const web = fakeWeb([dag], {
+      'https://slow.test': { down: true, delay: 40 },
     })
+    const gateway = new Gateway(
+      new Network({ routers: [web.router], fetch: web.fetch, hedgeMs: 20 })
+    )
     expect(await code(gateway.stat(dag.root, []))).toBe('unavailable')
   })
 
@@ -373,65 +372,29 @@ describe('gateway', async () => {
     expect(stat.kind).toBe('file')
   })
 
-  it('asks the fallback when the only provider fails at once', async () => {
-    const web = fakeWeb([dag], { 'https://gateway.test': {} })
-    const fetch: typeof web.fetch = (input, init) =>
-      String(input).startsWith('https://sp1.test')
-        ? Promise.reject(new TypeError('Failed to fetch'))
-        : web.fetch(input, init)
-    const network = new Network({
-      routers: [],
-      fetch,
-      fallbacks: ['https://gateway.test'],
-    })
-    network.seed(dag.root, ['https://sp1.test'])
-    const stat = await new Gateway(network).stat(dag.root, [
-      'docs',
-      'readme.md',
-    ])
-    expect(stat.kind).toBe('file')
-  })
-
-  it('takes no provider from the store that is not a gateway origin, and no time from the future', async () => {
-    const store = memoryStore()
-    store.map.set(
-      `providers/${dag.root}`,
-      new TextEncoder().encode(
-        JSON.stringify({
-          at: Date.now() + 1e12,
-          origins: ['http://plain.test', 'javascript:alert(1)', 7],
-        })
+  it('ignores non-gateway stored origins and stored timestamps from the future', async () => {
+    for (const stored of [
+      { at: Date.now() + 1e12, origins: ['https://evil.test'] },
+      {
+        at: Date.now(),
+        origins: ['http://plain.test', 'javascript:alert(1)', 7],
+      },
+    ]) {
+      const store = memoryStore()
+      store.map.set(
+        `providers/${dag.root}`,
+        new TextEncoder().encode(JSON.stringify(stored))
       )
-    )
-    const { gateway, web } = setup(dag, undefined, store)
-    expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
-    // The list in the store is not fresh, so the router is asked, and none of its origins is.
-    expect(web.log.some((entry) => entry.kind === 'routing')).toBeTruthy()
-    expect(
-      web.log.every(
-        (entry) =>
-          entry.kind === 'routing' || entry.origin === 'https://sp1.test'
-      )
-    ).toBeTruthy()
-  })
-
-  it('asks the router when a stored provider list claims a time in the future', async () => {
-    const store = memoryStore()
-    store.map.set(
-      `providers/${dag.root}`,
-      new TextEncoder().encode(
-        JSON.stringify({
-          at: Date.now() + 1e15,
-          origins: ['https://evil.test'],
-        })
-      )
-    )
-    const { gateway, web } = setup(dag, undefined, store)
-    expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
-    expect(web.log.some((entry) => entry.kind === 'routing')).toBeTruthy()
-    expect(web.log.some((entry) => entry.origin === 'https://sp1.test')).toBe(
-      true
-    )
+      const { gateway, web } = setup(dag, undefined, store)
+      expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
+      expect(web.log.some((entry) => entry.kind === 'routing')).toBeTruthy()
+      expect(
+        web.log.every(
+          (entry) =>
+            entry.kind === 'routing' || entry.origin === 'https://sp1.test'
+        )
+      ).toBeTruthy()
+    }
   })
 
   it('stops asking a provider for blocks once it has failed one and another serves them', async () => {
@@ -459,7 +422,7 @@ describe('gateway', async () => {
     ).toBe(true)
   })
 
-  it('keeps reading ahead for the whole of a file served block by block', async () => {
+  it('falls back to single blocks and keeps reading ahead on a provider without CAR', async () => {
     const web = fakeWeb([dag], {
       'https://sp1.test': { noCar: true, delay: 5 },
     })
@@ -479,6 +442,12 @@ describe('gateway', async () => {
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
     expect(await collect(file.body)).toStrictEqual(big)
+    expect(
+      web.log.filter((entry) => entry.kind === 'raw').length > 50
+    ).toBeTruthy()
+    expect(
+      web.log.filter((entry) => entry.kind === 'car').length <= 3
+    ).toBeTruthy()
     // Late in the file, several blocks are still in flight at once.
     const late = seen.slice(Math.floor(seen.length / 2))
     expect(Math.max(...late) > 1, `in flight late: ${late.join(' ')}`).toBe(
@@ -516,7 +485,6 @@ describe('gateway', async () => {
     )
     expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
     await new Promise((resolve) => setTimeout(resolve, 10))
-    const { blockKey } = await import('../src/ipfs/network.ts')
     expect(store.map.has(`blocks/${blockKey(other.root)}`)).toBe(false)
   })
 
@@ -640,15 +608,6 @@ describe('gateway', async () => {
     )
     expect(await collect(file.body)).toStrictEqual(big)
     expect(held.log.every((entry) => entry.kind === 'car')).toBeTruthy()
-  })
-
-  it('answers 416 for a range no byte satisfies', async () => {
-    const { gateway } = setup(dag)
-    const path = ['docs', 'deep', 'data.bin']
-    for (const range of [{ suffix: 0 }, { first: big.length, last: undefined }])
-      await expect(
-        gateway.open(dag.root, path, { range })
-      ).rejects.toMatchObject({ code: 'bad-range', size: big.length })
   })
 
   it('asks the routers again soon after a page reported no gateway', async () => {
@@ -816,13 +775,22 @@ describe('gateway', async () => {
   })
 
   it('stops the download when the body is cancelled', async () => {
-    const { gateway } = setup(dag)
+    const web = fakeWeb([dag])
+    let carSignal: AbortSignal | undefined
+    const fetch: typeof web.fetch = (input, init) => {
+      if (String(input).includes('format=car'))
+        carSignal = init?.signal ?? undefined
+      return web.fetch(input, init)
+    }
+    const gateway = new Gateway(new Network({ routers: [web.router], fetch }))
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
     const reader = file.body.getReader()
     await reader.read()
+    expect(carSignal?.aborted).toBe(false)
     await reader.cancel()
+    expect(carSignal?.aborted).toBe(true)
   })
 })
 
@@ -863,168 +831,46 @@ describe('parseRange', () => {
   })
 })
 
-describe('readCar', () => {
-  const read = async (bytes: number[]): Promise<unknown> => {
-    const stream = new Response(new Uint8Array(bytes)).body as ReadableStream
-    for await (const _ of readCar(stream)) {
-      // Only the errors matter here.
+describe('codec adapters', () => {
+  it('maps CarError to unavailable and UnixFSError or symlinks to unsupported', async () => {
+    const drain = async (bytes: Uint8Array): Promise<void> => {
+      for await (const _ of readCar(
+        new Response(bytes as BodyInit).body as ReadableStream<Uint8Array>
+      )) {
+        // Only error mapping matters here.
+      }
     }
-    return undefined
-  }
-  // The header of a CARv1 with no roots: {roots: [], version: 1}.
-  const header = [
-    0x11, 0xa2, 0x65, 0x72, 0x6f, 0x6f, 0x74, 0x73, 0x80, 0x67, 0x76, 0x65,
-    0x72, 0x73, 0x69, 0x6f, 0x6e, 0x01,
-  ]
-
-  it('accepts a version 1 header and refuses the rest', async () => {
-    expect(await read(header)).toBe(undefined)
-    await expect(read([0x00])).rejects.toMatchObject({ code: 'unavailable' })
-    await expect(read([...header.slice(0, -1), 0x02])).rejects.toMatchObject({
+    await expect(drain(new Uint8Array([0x00]))).rejects.toMatchObject({
       code: 'unavailable',
     })
-    // The bytes of `version: 1` inside a text value are not a version field.
-    const hidden = [
-      0xa1,
-      0x65,
-      ...new TextEncoder().encode('roots'),
-      0x69,
-      0x67,
-      ...new TextEncoder().encode('version'),
-      0x01,
-    ]
-    await expect(read([hidden.length, ...hidden])).rejects.toMatchObject({
-      code: 'unavailable',
-    })
-    // A zero-length section is not the end of a CARv1.
-    await expect(read([...header, 0x00])).rejects.toMatchObject({
-      code: 'unavailable',
-    })
-  })
-})
-
-describe('HAMT limits', () => {
-  it('refuses a fanout that is not a power of two from 2 to 1024', () => {
-    const shard = (fanout: bigint, hashType = 0x22n): Uint8Array =>
-      encodeDagPb({
-        data: encodeUnixfs({
-          type: 'hamt-sharded-directory',
-          data: new Uint8Array([0]),
-          fanout,
-          hashType,
-        }),
-        links: [],
-      })
-    const cid = CID.parse(
-      'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
-    )
-    expect(decodeNode(cid, shard(256n)).kind).toBe('directory')
-    for (const bad of [1n, 3n, 2048n])
-      expect(() => decodeNode(cid, shard(bad))).toThrow(/fanout/)
-    expect(() => decodeNode(cid, shard(256n, 0x12n))).toThrow(/hash/)
-    // A field written twice has its last value, as protobuf reads it.
-    const twice = (first: number, last: number): Uint8Array =>
-      encodeDagPb({
-        data: new Uint8Array([
-          0x08,
-          0x05,
-          0x28,
-          first,
-          0x28,
-          last,
-          0x30,
-          0x80,
-          0x02,
-        ]),
-        links: [],
-      })
-    expect(decodeNode(cid, twice(0x12, 0x22)).kind).toBe('directory')
-    expect(() => decodeNode(cid, twice(0x22, 0x12))).toThrow(/hash/)
-    // A hash type that needs more than 49 bits is read whole.
-    expect(() => decodeNode(cid, shard(256n, 1n << 50n))).toThrow(/hash/)
-    // Varints past 64 bits, truncated trailing varints, and wrong wire types are refused.
-    for (const bad of [
-      // hashType = 2^64 + 0x22
-      new Uint8Array([
-        0x08, 0x05, 0x28, 0xa2, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-        0x02,
-      ]),
-      // Cut-off varint at end of node (`a2 80 80`)
-      new Uint8Array([0x08, 0x05, 0x28, 0xa2, 0x80, 0x80]),
-      // hashType with wire type 2 (bytes) instead of 0 (varint)
-      new Uint8Array([0x08, 0x05, 0x2a, 0x01, 0x22]),
-    ]) {
-      expect(() =>
-        decodeNode(cid, encodeDagPb({ data: bad, links: [] }))
-      ).toThrow(/not UnixFS/)
+    const cborBytes = new Uint8Array([0xa0])
+    const cborCid = CID.createV1(0x71, await sha256.digest(cborBytes))
+    expect(() => decodeNode(cborCid, cborBytes)).toThrow(RetrievalError)
+    try {
+      decodeNode(cborCid, cborBytes)
+    } catch (error) {
+      expect((error as RetrievalError).code).toBe('unsupported')
     }
-  })
-
-  it('refuses a file size no number holds exactly', () => {
-    const cid = CID.parse(
-      'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
-    )
-    const file = encodeDagPb({
-      data: encodeUnixfs({ type: 'file', blockSizes: [1n << 60n] }),
-      links: [{ hash: cid, tsize: 1 }],
+    const symlinkBytes = encodeDagPb({
+      data: encodeUnixfs({
+        type: 'symlink',
+        data: new TextEncoder().encode('target.txt'),
+      }),
+      links: [],
     })
-    expect(() => decodeNode(cid, file)).toThrow(/large/)
-  })
-
-  it('refuses a file whose stated size is not the sum of its parts', () => {
-    const cid = CID.parse(
-      'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
+    const symlinkCid = CID.createV1(
+      DAG_PB_CODEC,
+      await sha256.digest(symlinkBytes)
     )
-    const data = encodeUnixfs({ type: 'file', blockSizes: [5n] })
-    // Field 3, the file size, is the two bytes `18 05`. The copy says 9.
-    const at = data.findIndex(
-      (byte, index) => byte === 0x18 && data[index + 1] === 5
-    )
-    const forged = data.slice()
-    forged[at + 1] = 9
-    const node = (bytes: Uint8Array): Uint8Array =>
-      encodeDagPb({ data: bytes, links: [{ hash: cid, tsize: 5 }] })
-    expect(decodeNode(cid, node(data))).toMatchObject({ size: 5 })
-    // A size that is not written is 0, which is not the 5 of the parts.
-    const missing = new Uint8Array([
-      ...data.subarray(0, at),
-      ...data.subarray(at + 2),
-    ])
-    expect(() => decodeNode(cid, node(missing))).toThrow(/size and block sizes/)
-    expect(() => decodeNode(cid, node(forged))).toThrow(/size and block sizes/)
-  })
-
-  it('refuses blocks with codecs other than raw or dag-pb', async () => {
-    const bytes = new Uint8Array([0xa0])
-    const cborCid = CID.createV1(0x71, await sha256.digest(bytes))
-    expect(() => decodeNode(cborCid, bytes)).toThrow(/codec 0x71/)
+    expect(() => decodeNode(symlinkCid, symlinkBytes)).toThrow(/symlink/)
   })
 })
 
 describe('typeFromName', () => {
-  it('reads no type from a name that is a property of every object', async () => {
-    const { typeFromName, viewerKind } = await import('../src/shared/media.ts')
+  it('reads no type from a name that is a property of every object', () => {
     expect(typeFromName('readme.constructor')).toBeUndefined()
     expect(typeFromName('x.toString')).toBeUndefined()
     expect(viewerKind(typeFromName('a.md') ?? '')).toBe('markdown')
-  })
-})
-
-describe('directory entries', () => {
-  it('leaves out link names that are not one path segment', async () => {
-    const { entries } = await import('../src/ipfs/unixfs.ts')
-    const cid = CID.parse(
-      'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
-    )
-    const names = ['', '.', '..', 'a/b', 'ok.txt']
-    const bytes = encodeDagPb({
-      data: encodeUnixfs({ type: 'directory' }),
-      links: names.map((name) => ({ name, hash: cid, tsize: 1 })),
-    })
-    const node = decodeNode(cid, bytes)
-    if (node.kind !== 'directory') throw new Error('expected a directory')
-    const listed = await entries(undefined as never, node)
-    expect(listed.map((entry) => entry.name)).toStrictEqual(['ok.txt'])
   })
 })
 

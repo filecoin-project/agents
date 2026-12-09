@@ -17,9 +17,11 @@
   },
   "include": [
     "src",
+    "scripts",
     "test",
     "vite.config.ts",
     "vite.sw.config.ts",
     "vitest.config.ts"
-  ]
+  ],
+  "exclude": ["test/worker.test.ts"]
 }
