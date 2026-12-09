@@ -21,7 +21,7 @@ Don't guess flags or fields. The installed CLI describes itself:
 ## Workflow
 
 1. `filecoin status` shows whether a session key is approved and the account is funded.
-2. `filecoin put <path> --dry-run` reports the size, provider, cost, and missing authorization without storing anything.
+2. `filecoin put <path> --dry-run` reports the size, provider, cost, and missing authorization without storing anything. Tell the user `cost.rateIncreasePerMonth`, what the put adds to the burn rate, and every entry of `warnings`: a `new_data_set` adds a monthly fee and locks a reserve until the data set is terminated.
 3. `filecoin put <path>` stores it. Give the user `data.urls.browser` exactly as returned, with `data.resource.ref`. An encrypted put has no `urls.browser`: give the ref and `data.urls.piece`, and say it is encrypted.
 4. `filecoin get <ref>` downloads the content and verifies it, and decrypts an encrypted upload, whether named by ref, root CID, PieceCID, or `#v1/` share link (with `FILECOIN_ACCESS_KEY` for restricted links). `--no-decrypt` keeps the ciphertext for non-share targets. `filecoin share <target>` creates a `#v1/` share link for an encrypted upload (`--restricted` returns `accessKey` separately). `filecoin ls` lists every piece the wallet pays for, with a `resourceRef` when this machine stored it. `filecoin inspect` shows one of those by its ref, the `<dataSetId>/<pieceId>` that `ls` prints, its PieceCID, or its root CID. `filecoin datasets ls` and `filecoin datasets inspect <id>` list the data sets.
 
