@@ -1,17 +1,19 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { createFileRoute, notFound } from '@tanstack/react-router'
-import { ExternalLinkIcon } from 'lucide-react'
+import { ExternalLinkIcon, TriangleAlertIcon } from 'lucide-react'
 import { type FocusEvent, useMemo } from 'react'
 import * as z from 'zod'
 import {
   dataSetColumns,
   pieceWithDataSetColumns,
+  providerColumns,
   railColumns,
   sessionKeyColumns,
 } from '@/components/columns'
 import { CopyButton } from '@/components/copy-button'
 import { DataTable } from '@/components/data-table'
 import { PageHeader } from '@/components/page-header'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -25,6 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   dataSetsInfinite,
   piecesInfinite,
+  providersInfinite,
   railsInfinite,
   sessionKeysInfinite,
 } from '@/lib/api/queries'
@@ -37,6 +40,7 @@ const TAB_OPTIONS = [
   { value: 'payee', label: 'Rails as payee' },
   { value: 'operator', label: 'Rails as operator' },
   { value: 'pieces', label: 'Pieces' },
+  { value: 'providers', label: 'Providers' },
   { value: 'session-keys', label: 'Session keys' },
 ] as const
 
@@ -46,7 +50,7 @@ const TABS = TAB_OPTIONS.map((option) => option.value)
 type Tab = (typeof TABS)[number]
 
 /**
- * filecoin-api query behind each tab.
+ * filecoin-api query behind each single-query tab.
  *
  * @param network - Filecoin network.
  * @param address - Lowercase 0x address.
@@ -59,7 +63,7 @@ function tabQueries(network: Network, address: string) {
     operator: railsInfinite(network, { operator: address }),
     pieces: piecesInfinite(network, { payer: address }),
     'session-keys': sessionKeysInfinite(network, { rootAddress: address }),
-  } satisfies Record<Tab, unknown>
+  } satisfies Record<Exclude<Tab, 'providers'>, unknown>
 }
 
 /**
@@ -95,6 +99,17 @@ export const Route = createFileRoute('/$network/address/$address')({
         )
       case 'pieces':
         return awaitOnServer(queryClient.prefetchInfiniteQuery(queries.pieces))
+      case 'providers':
+        return awaitOnServer(
+          Promise.all([
+            queryClient.prefetchInfiniteQuery(
+              providersInfinite(params.network, { payee: params.address })
+            ),
+            queryClient.prefetchInfiniteQuery(
+              providersInfinite(params.network, { address: params.address })
+            ),
+          ]).then(() => undefined)
+        )
       case 'session-keys':
         return awaitOnServer(
           queryClient.prefetchInfiniteQuery(queries['session-keys'])
@@ -128,6 +143,44 @@ function AddressPage() {
     enabled: is('operator'),
   })
   const pieces = useInfiniteQuery({ ...queries.pieces, enabled: is('pieces') })
+  const payeeProviders = useInfiniteQuery({
+    ...providersInfinite(network, { payee: address }),
+    enabled: is('providers'),
+  })
+  const workerProviders = useInfiniteQuery({
+    ...providersInfinite(network, { address }),
+    enabled: is('providers'),
+  })
+  // Merge and sort payee and worker matches newest first. Each query pages
+  // independently (50 per page), so loading another page could insert rows
+  // above earlier ones if one role exceeds 50 providers, which is rare in
+  // practice.
+  const providerRows = useMemo(() => {
+    const byId = new Map<
+      string,
+      NonNullable<typeof payeeProviders.data>['pages'][number]['data'][number]
+    >()
+    for (const page of payeeProviders.data?.pages ?? []) {
+      for (const provider of page.data) {
+        byId.set(provider.providerId, provider)
+      }
+    }
+    for (const page of workerProviders.data?.pages ?? []) {
+      for (const provider of page.data) {
+        byId.set(provider.providerId, provider)
+      }
+    }
+    return [...byId.values()].sort((a, b) => {
+      const diff = BigInt(b.providerId) - BigInt(a.providerId)
+      return diff > 0n ? 1 : diff < 0n ? -1 : 0
+    })
+  }, [payeeProviders.data, workerProviders.data])
+  const providerErrors = [
+    payeeProviders.error &&
+      `Payee lookup failed: ${payeeProviders.error.message}`,
+    workerProviders.error &&
+      `Worker lookup failed: ${workerProviders.error.message}`,
+  ].filter((message): message is string => Boolean(message))
   const sessionKeys = useInfiniteQuery({
     ...queries['session-keys'],
     enabled: is('session-keys'),
@@ -136,6 +189,7 @@ function AddressPage() {
   const dataSetCols = useMemo(() => dataSetColumns(network), [network])
   const railCols = useMemo(() => railColumns(network), [network])
   const pieceCols = useMemo(() => pieceWithDataSetColumns(network), [network])
+  const providerCols = useMemo(() => providerColumns(network), [network])
   const sessionKeyCols = useMemo(() => sessionKeyColumns(network), [network])
 
   return (
@@ -158,7 +212,7 @@ function AddressPage() {
             <ExternalLinkIcon />
           </Button>
         }
-        description="Data sets, rails, pieces and session keys for this address."
+        description="Data sets, rails, pieces, providers and session keys for this address."
         title={
           <span className="flex items-center gap-1">
             <span className="truncate font-mono text-base sm:text-xl">
@@ -245,6 +299,44 @@ function AddressPage() {
             columns={pieceCols}
             empty="No pieces owned by this address."
             query={pieces}
+          />
+        </TabsContent>
+        <TabsContent className="flex flex-col gap-3" value="providers">
+          {providerErrors.length > 0 ? (
+            <Alert variant="destructive">
+              <TriangleAlertIcon />
+              <AlertTitle>
+                {providerRows.length > 0
+                  ? 'Provider list may be incomplete'
+                  : 'Failed to load providers'}
+              </AlertTitle>
+              <AlertDescription>{providerErrors.join(' ')}</AlertDescription>
+            </Alert>
+          ) : null}
+          <DataTable
+            columns={providerCols}
+            data={providerRows}
+            empty={
+              providerErrors.length > 0
+                ? 'Could not load providers.'
+                : 'No storage providers use this address as worker or payee.'
+            }
+            fetchingNextPage={
+              payeeProviders.isFetchingNextPage ||
+              workerProviders.isFetchingNextPage
+            }
+            hasNextPage={
+              payeeProviders.hasNextPage || workerProviders.hasNextPage
+            }
+            loading={payeeProviders.isPending || workerProviders.isPending}
+            onLoadMore={() => {
+              if (payeeProviders.hasNextPage) {
+                void payeeProviders.fetchNextPage()
+              }
+              if (workerProviders.hasNextPage) {
+                void workerProviders.fetchNextPage()
+              }
+            }}
           />
         </TabsContent>
         <TabsContent value="session-keys">

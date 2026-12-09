@@ -4,13 +4,20 @@ import { useMemo } from 'react'
 import * as z from 'zod'
 import { providerColumns } from '@/components/columns'
 import { DataTable } from '@/components/data-table'
-import { BOOL_OPTIONS, FilterBar, SelectFilter } from '@/components/filters'
+import {
+  AddressFilter,
+  BOOL_OPTIONS,
+  FilterBar,
+  SelectFilter,
+} from '@/components/filters'
 import { PageHeader } from '@/components/page-header'
 import { providersInfinite } from '@/lib/api/queries'
-import { zBool } from '@/lib/search-schemas'
+import { zAddress, zBool } from '@/lib/search-schemas'
 
 export const Route = createFileRoute('/$network/providers/')({
   validateSearch: z.object({
+    address: zAddress,
+    payee: zAddress,
     approved: zBool,
     active: zBool,
     endorsed: zBool,
@@ -38,6 +45,16 @@ function ProvidersPage() {
         active={Object.values(search).some((v) => v !== undefined)}
         onClear={() => navigate({ search: {}, replace: true })}
       >
+        <AddressFilter
+          label="Worker address"
+          onChange={(address) => update({ address })}
+          value={search.address}
+        />
+        <AddressFilter
+          label="Payee"
+          onChange={(payee) => update({ payee })}
+          value={search.payee}
+        />
         <SelectFilter
           label="Approved"
           onChange={(approved) => update({ approved })}
