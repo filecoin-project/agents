@@ -81,7 +81,7 @@ function notIndexed(
  * Any target gets `resource` when exactly one managed resource has a copy at
  * the pieces. Removed pieces are included. With `--check`, send a HEAD
  * request to the piece URL and follow filecoin-api's redirect to the provider.
- * The browser URL of a folder always redirects to inbrowser.link, so probing
+ * The browser URL of a folder always redirects to filecoin.page, so probing
  * it proves nothing.
  *
  * @see ../../../../docs/filecoin/architecture.md#piece-and-data-set-reads

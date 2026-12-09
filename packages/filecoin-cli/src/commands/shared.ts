@@ -231,7 +231,7 @@ export const urls = z.object({
     .string()
     .optional()
     .describe(
-      'Link a browser renders: a folder through inbrowser.link. Absent for encrypted uploads'
+      'Link a browser renders: a folder through filecoin.page. Absent for encrypted uploads'
     ),
 })
 

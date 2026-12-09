@@ -147,12 +147,12 @@ Each data set pays a flat fee every month while it holds pieces, 0.12 USDFC on C
 `put` returns two links on filecoin-api's `/get/{cid}` route, which redirects without proxying the bytes:
 
 - `urls.piece` redirects to the exact stored bytes at a provider's `/public/<pieceCid>`: the CAR, or the file stored with `--raw`.
-- `urls.browser` is the link to share. A CAR goes through [inbrowser.link](https://inbrowser.link), which verifies the blocks in the browser. A browser renders a raw file from the same `/public` URL.
+- `urls.browser` is the link to share. A CAR goes through [filecoin.page](https://filecoin.page), which verifies the blocks in the browser. A browser renders a raw file from the same `/public` URL.
 
 `put` also prints an early browser link to stderr as `filecoin: link: <url>`, so an agent can show it to the user while the commit confirms:
 
 - **A file's link** comes once the provider has parked the piece. It carries a `provider=<id>` hint, and filecoin-api redirects to that provider until its indexer has the piece. Curio serves a parked piece before the commit, so the link works at once.
-- **A folder's link** comes once the commit is sent. It goes to inbrowser.link, which finds the blocks through IPNI. Curio indexes the CAR and announces it to IPNI when it receives the commit, so the link starts working shortly after.
+- **A folder's link** comes once the commit is sent. It goes to filecoin.page, which finds the blocks through IPNI. Curio indexes the CAR and announces it to IPNI when it receives the commit, so the link starts working shortly after.
 
 The links in the result carry no hint. filecoin-api finds providers through its indexer, so they return 404 until the indexer has the piece. `filecoin get` downloads from the provider directly.
 
