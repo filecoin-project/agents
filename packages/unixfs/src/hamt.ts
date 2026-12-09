@@ -37,7 +37,12 @@ export const MAX_HAMT_FANOUT_BITS = 10
 /** Maximum recursive shard split depth allowed in {@link HamtBucket}. */
 export const MAX_HAMT_DEPTH = 64
 
-function validateFanout(fanout: number): void {
+/**
+ * Validate that a HAMT bucket fanout is a power of two in `[2, MAX_HAMT_FANOUT]`.
+ *
+ * @internal
+ */
+export function validateFanout(fanout: number): void {
   if (
     !Number.isInteger(fanout) ||
     fanout < 2 ||

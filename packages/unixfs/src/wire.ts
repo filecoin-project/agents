@@ -1,9 +1,6 @@
 /**
- * Strict protobuf wire primitives: tags, fixed32 values, length-delimited byte
- * slices, strict UTF-8 decoding, and `WireReader` cursor.
- *
- * 64-bit LEB128 varint codecs live in `./varint.ts` and are re-exported here
- * for backwards compatibility.
+ * Strict protobuf wire primitives: `WireReader` cursor, `fixed32` encoding,
+ * strict UTF-8 helpers, and realm-safe `Uint8Array` helpers.
  *
  * @see https://protobuf.dev/programming-guides/encoding/
  * @see https://pkg.go.dev/google.golang.org/protobuf/encoding/protowire
@@ -17,21 +14,6 @@ import {
   MAX_UINT32,
   readMinimalVarintCursor,
   readVarintCursor,
-} from './varint.ts'
-
-export {
-  encodeVarint,
-  MAX_INT64,
-  MAX_UINT32,
-  MAX_UINT64,
-  MIN_INT64,
-  readMinimalVarint,
-  readVarint,
-  signedInt64ToUint64,
-  toUint64,
-  uint64ToSignedInt64,
-  varintLength,
-  writeVarint,
 } from './varint.ts'
 
 /** Protobuf wire type constants. */
@@ -77,8 +59,10 @@ export function toLocalUint8Array(value: ArrayBufferView): Uint8Array {
 }
 
 /**
- * @internal Mutable cursor over a byte buffer for zero-tuple-allocation
- * decoding inside codecs while enforcing strict 64-bit protobuf rules.
+ * Mutable cursor over a byte buffer for zero-tuple-allocation decoding inside
+ * codecs while enforcing strict 64-bit protobuf rules.
+ *
+ * @internal
  */
 export class WireReader implements ByteCursor {
   readonly bytes: Uint8Array
@@ -223,85 +207,6 @@ export class WireReader implements ByteCursor {
         )
     }
   }
-}
-
-/**
- * Decode a protobuf field tag starting at `offset`.
- *
- * @param bytes - Input byte buffer.
- * @param offset - Starting byte offset.
- * @returns A `[fieldNumber, wireType, nextOffset]` tuple.
- * @throws {UnixFSError} `truncated`, `overflow`, or `invalid-tag` when the tag overflows uint32 or has field number 0.
- */
-export function readTag(
-  bytes: Uint8Array,
-  offset: number
-): [fieldNumber: number, wireType: number, nextOffset: number] {
-  assertValidOffset(offset)
-  const reader = new WireReader(bytes, offset)
-  const tag = reader.readTag()
-  return [tag >>> 3, tag & 7, reader.pos]
-}
-
-/**
- * Decode a length-delimited byte slice starting at `offset`.
- *
- * Returns a subarray view over `bytes` without copying.
- *
- * @param bytes - Input byte buffer.
- * @param offset - Starting byte offset of the length varint.
- * @returns A `[slice, nextOffset]` tuple.
- * @throws {UnixFSError} `truncated` or `overflow` if the length is invalid or extends past the end of `bytes`.
- */
-export function readBytes(
-  bytes: Uint8Array,
-  offset: number
-): [slice: Uint8Array, nextOffset: number] {
-  assertValidOffset(offset)
-  const reader = new WireReader(bytes, offset)
-  const slice = reader.readBytes()
-  return [slice, reader.pos]
-}
-
-/**
- * Decode a little-endian unsigned 32-bit fixed integer starting at `offset`.
- *
- * @param bytes - Input byte buffer.
- * @param offset - Starting byte offset.
- * @returns A `[value, nextOffset]` tuple.
- * @throws {UnixFSError} `truncated` if fewer than 4 bytes remain.
- */
-export function readFixed32(
-  bytes: Uint8Array,
-  offset: number
-): [value: number, nextOffset: number] {
-  assertValidOffset(offset)
-  const reader = new WireReader(bytes, offset)
-  const value = reader.readFixed32()
-  return [value, reader.pos]
-}
-
-/**
- * Skip a single field value of `wireType` starting at `offset`.
- *
- * Rejects deprecated group wire types (`3`, `4`) and undefined wire types
- * (`6`, `7`), and validates bounds for every skipped field.
- *
- * @param bytes - Input byte buffer.
- * @param offset - Starting byte offset of the field's value.
- * @param wireType - Wire type decoded from the field tag.
- * @returns Byte offset immediately after the skipped value.
- * @throws {UnixFSError} `invalid-wire-type`, `truncated`, or `overflow`.
- */
-export function skipField(
-  bytes: Uint8Array,
-  offset: number,
-  wireType: number
-): number {
-  assertValidOffset(offset)
-  const reader = new WireReader(bytes, offset)
-  reader.skipField(wireType)
-  return reader.pos
 }
 
 /**

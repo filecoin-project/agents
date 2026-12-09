@@ -3,20 +3,14 @@
  *
  * Uses strict 64-bit varints (so `Tsize` preserves full `uint64` precision as
  * `bigint`), strict UTF-8 without BOM stripping (preserving leading U+FEFF),
- * canonical link sorting by UTF-8 name bytes, and `links-first` encoding by
- * default.
+ * canonical link sorting by UTF-8 name bytes, and canonical `links-first`
+ * encoding.
  *
  * @see https://ipld.io/specs/codecs/dag-pb/spec/
  * @module
  */
 
-import {
-  type Cid,
-  type CidInput,
-  decodeCid,
-  toCidBytes,
-  validateCidBytes,
-} from './cid.ts'
+import { type Cid, type CidInput, decodeCid, toCidBytes } from './cid.ts'
 import { UnixFSError } from './errors.ts'
 import { toUint64, varintLength, writeVarintFast } from './varint.ts'
 import {
@@ -66,11 +60,6 @@ export interface PBNodeInput {
 /** Options for {@link encodeDagPb}. */
 export interface EncodeDagPbOptions {
   /**
-   * Field order on the wire. Defaults to `'links-first'` per the IPLD DAG-PB
-   * specification and IPIP-499 (`unixfs-v1-2025`).
-   */
-  fieldOrder?: 'links-first' | 'data-first' | undefined
-  /**
    * Sort links in canonical UTF-8 byte order of `name` before encoding.
    * Defaults to `true` (stable sort preserves order for equal names such as
    * file chunk links with `name: ''`).
@@ -92,63 +81,6 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
     if (diff !== 0) return diff
   }
   return a.length - b.length
-}
-
-/**
- * Compare two link names in canonical DAG-PB UTF-8 byte order without
- * allocating UTF-8 buffers.
- *
- * Matches `compareBytes(encodeUtf8(a ?? ''), encodeUtf8(b ?? ''))` for all
- * UTF-16 strings, including supplementary code points and lone surrogates
- * (which UTF-8 encoding maps to U+FFFD).
- *
- * @param a - First link name (absent counts as empty).
- * @param b - Second link name (absent counts as empty).
- */
-export function compareLinkNames(
-  a: string | undefined,
-  b: string | undefined
-): number {
-  const sa = a ?? ''
-  const sb = b ?? ''
-  if (sa === sb) return 0
-  const lenA = sa.length
-  const lenB = sb.length
-  let ia = 0
-  let ib = 0
-  while (ia < lenA && ib < lenB) {
-    let ca = sa.charCodeAt(ia++)
-    let cb = sb.charCodeAt(ib++)
-    if (ca === cb && (ca < 0xd800 || ca > 0xdfff)) continue
-    if (ca >= 0xd800 && ca <= 0xdfff) {
-      if (ca <= 0xdbff && ia < lenA) {
-        const lo = sa.charCodeAt(ia)
-        if (lo >= 0xdc00 && lo <= 0xdfff) {
-          ca = 0x10000 + ((ca - 0xd800) << 10) + (lo - 0xdc00)
-          ia++
-        } else {
-          ca = 0xfffd
-        }
-      } else {
-        ca = 0xfffd
-      }
-    }
-    if (cb >= 0xd800 && cb <= 0xdfff) {
-      if (cb <= 0xdbff && ib < lenB) {
-        const lo = sb.charCodeAt(ib)
-        if (lo >= 0xdc00 && lo <= 0xdfff) {
-          cb = 0x10000 + ((cb - 0xd800) << 10) + (lo - 0xdc00)
-          ib++
-        } else {
-          cb = 0xfffd
-        }
-      } else {
-        cb = 0xfffd
-      }
-    }
-    if (ca !== cb) return ca - cb
-  }
-  return lenA - ia - (lenB - ib)
 }
 
 function decodeLink(bytes: Uint8Array): PBLink {
@@ -347,7 +279,6 @@ export function encodeDagPb(
   node: PBNodeInput,
   options: EncodeDagPbOptions = {}
 ): Uint8Array {
-  const fieldOrder = options.fieldOrder ?? 'links-first'
   const sortLinks = options.sortLinks ?? true
 
   const rawLinks = node.links ?? []
@@ -365,9 +296,8 @@ export function encodeDagPb(
   for (let i = 0; i < linkCount; i++) {
     const link = rawLinks[i] as PBLinkInput
     const hash = toCidBytes(link.hash)
-    // Validate CID framing without allocating a Cid object so encodeDagPb
-    // cannot emit a link that decodeDagPb rejects.
-    validateCidBytes(hash)
+    // Validate CID framing so encodeDagPb cannot emit a link that decodeDagPb rejects.
+    decodeCid(hash)
     const nameBytes =
       link.name === undefined
         ? undefined
@@ -402,44 +332,32 @@ export function encodeDagPb(
   const out = new Uint8Array(total)
   let pos = 0
 
-  const writeData = (): void => {
-    if (node.data === undefined) return
+  for (const link of prepared) {
+    out[pos++] = 0x12
+    pos = writeVarintFast(out, pos, link.innerLen)
+    // Field 1: Hash
     out[pos++] = 0x0a
-    pos = writeVarintFast(out, pos, node.data.length)
-    out.set(node.data, pos)
-    pos += node.data.length
-  }
-
-  const writeLinks = (): void => {
-    for (const link of prepared) {
+    pos = writeVarintFast(out, pos, link.hash.length)
+    out.set(link.hash, pos)
+    pos += link.hash.length
+    // Field 2: Name
+    if (link.nameBytes !== undefined) {
       out[pos++] = 0x12
-      pos = writeVarintFast(out, pos, link.innerLen)
-      // Field 1: Hash
-      out[pos++] = 0x0a
-      pos = writeVarintFast(out, pos, link.hash.length)
-      out.set(link.hash, pos)
-      pos += link.hash.length
-      // Field 2: Name
-      if (link.nameBytes !== undefined) {
-        out[pos++] = 0x12
-        pos = writeVarintFast(out, pos, link.nameBytes.length)
-        out.set(link.nameBytes, pos)
-        pos += link.nameBytes.length
-      }
-      // Field 3: Tsize
-      if (link.tsize !== undefined) {
-        out[pos++] = 0x18
-        pos = writeVarintFast(out, pos, link.tsize)
-      }
+      pos = writeVarintFast(out, pos, link.nameBytes.length)
+      out.set(link.nameBytes, pos)
+      pos += link.nameBytes.length
+    }
+    // Field 3: Tsize
+    if (link.tsize !== undefined) {
+      out[pos++] = 0x18
+      pos = writeVarintFast(out, pos, link.tsize)
     }
   }
 
-  if (fieldOrder === 'data-first') {
-    writeData()
-    writeLinks()
-  } else {
-    writeLinks()
-    writeData()
+  if (node.data !== undefined) {
+    out[pos++] = 0x0a
+    pos = writeVarintFast(out, pos, node.data.length)
+    out.set(node.data, pos)
   }
 
   return out

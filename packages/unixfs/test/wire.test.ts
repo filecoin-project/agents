@@ -2,24 +2,24 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { UnixFSError } from '../src/errors.ts'
 import {
-  decodeUtf8,
-  encodeUtf8,
   encodeVarint,
   MAX_INT64,
   MAX_UINT64,
   MIN_INT64,
-  readBytes,
-  readFixed32,
-  readTag,
   readVarint,
   signedInt64ToUint64,
-  skipField,
+  tryReadSafeVarint,
   uint64ToSignedInt64,
-  utf8ByteLength,
   varintLength,
+  writeVarint,
+} from '../src/varint.ts'
+import {
+  decodeUtf8,
+  encodeUtf8,
+  utf8ByteLength,
+  WireReader,
   WireType,
   writeFixed32,
-  writeVarint,
 } from '../src/wire.ts'
 
 describe('wire primitives', () => {
@@ -100,36 +100,110 @@ describe('wire primitives', () => {
     }
   })
 
-  it('validates tags, lengths, fixed32, and skipField', () => {
+  it('reads minimal safe-integer varints with tryReadSafeVarint', () => {
+    for (const value of [
+      0,
+      1,
+      127,
+      128,
+      16_383,
+      16_384,
+      0x0fff_ffff,
+      0x1000_0000,
+      0xffff_ffff,
+      Number.MAX_SAFE_INTEGER,
+    ]) {
+      const encoded = encodeVarint(value)
+      assert.deepEqual(tryReadSafeVarint(encoded), [value, encoded.length])
+      const padded = new Uint8Array(3 + encoded.length + 2)
+      padded.set(encoded, 3)
+      assert.deepEqual(tryReadSafeVarint(padded, 3), [value, encoded.length])
+    }
+
+    // Incomplete varints return undefined so streaming callers can buffer more bytes
+    for (const incomplete of [
+      new Uint8Array([]),
+      new Uint8Array([0x80]),
+      new Uint8Array([0x80, 0x80]),
+      new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80]),
+    ]) {
+      assert.equal(tryReadSafeVarint(incomplete), undefined)
+    }
+    assert.equal(tryReadSafeVarint(new Uint8Array([0x01]), 1), undefined)
+
+    // Non-minimal encodings throw invalid-varint
+    for (const nonMinimal of [
+      new Uint8Array([0x80, 0x00]),
+      new Uint8Array([0x81, 0x00]),
+      new Uint8Array([0x80, 0x80, 0x00]),
+      new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00]),
+    ]) {
+      assert.throws(
+        () => tryReadSafeVarint(nonMinimal),
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-varint'
+      )
+    }
+
+    // MAX_SAFE_INTEGER + 1 (2^53) and >8-byte varints throw overflow
     assert.throws(
-      () => readTag(new Uint8Array([0x00]), 0),
+      () =>
+        tryReadSafeVarint(encodeVarint(BigInt(Number.MAX_SAFE_INTEGER) + 1n)),
+      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    )
+    assert.throws(
+      () =>
+        tryReadSafeVarint(
+          new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80])
+        ),
+      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    )
+    assert.throws(
+      () =>
+        tryReadSafeVarint(
+          new Uint8Array([0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01])
+        ),
+      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    )
+
+    assert.throws(() => tryReadSafeVarint(new Uint8Array([1]), -1), RangeError)
+    assert.throws(() => tryReadSafeVarint(new Uint8Array([1]), 0.5), RangeError)
+  })
+
+  it('validates tags, lengths, fixed32, and skipField via WireReader', () => {
+    assert.throws(
+      () => new WireReader(new Uint8Array([0x00])).readTag(),
       (err: unknown) => err instanceof UnixFSError && err.code === 'invalid-tag'
     )
     assert.throws(
-      () => readTag(encodeVarint(1n << 32n), 0),
+      () => new WireReader(encodeVarint(1n << 32n)).readTag(),
       (err: unknown) => err instanceof UnixFSError && err.code === 'invalid-tag'
     )
     assert.throws(
-      () => readBytes(new Uint8Array([0x05, 1, 2]), 0),
+      () => new WireReader(new Uint8Array([0x05, 1, 2])).readBytes(),
       (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
     )
 
     const f32 = new Uint8Array(4)
     writeFixed32(f32, 0, 0xdead_beef)
-    assert.deepEqual(readFixed32(f32, 0), [0xdead_beef, 4])
+    const f32Reader = new WireReader(f32)
+    assert.equal(f32Reader.readFixed32(), 0xdead_beef)
+    assert.equal(f32Reader.pos, 4)
     assert.throws(
-      () => readFixed32(new Uint8Array([1, 2, 3]), 0),
+      () => new WireReader(new Uint8Array([1, 2, 3])).readFixed32(),
       (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
     )
 
-    assert.equal(skipField(new Uint8Array(8), 0, WireType.Fixed64), 8)
+    const skipReader = new WireReader(new Uint8Array(8))
+    skipReader.skipField(WireType.Fixed64)
+    assert.equal(skipReader.pos, 8)
     assert.throws(
-      () => skipField(new Uint8Array(7), 0, WireType.Fixed64),
+      () => new WireReader(new Uint8Array(7)).skipField(WireType.Fixed64),
       (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
     )
     for (const badWire of [3, 4, 6, 7]) {
       assert.throws(
-        () => skipField(new Uint8Array(16), 0, badWire),
+        () => new WireReader(new Uint8Array(16)).skipField(badWire),
         (err: unknown) =>
           err instanceof UnixFSError && err.code === 'invalid-wire-type'
       )
@@ -160,11 +234,6 @@ describe('wire primitives', () => {
   it('rejects negative or non-integer offsets and undersized write targets', () => {
     assert.throws(() => readVarint(new Uint8Array([1]), -1), RangeError)
     assert.throws(() => readVarint(new Uint8Array([1]), 0.5), RangeError)
-    assert.throws(() => readFixed32(new Uint8Array([1, 2, 3]), -1), RangeError)
-    assert.throws(
-      () => skipField(new Uint8Array(8), -1, WireType.Fixed64),
-      RangeError
-    )
 
     const small = new Uint8Array([0xaa])
     assert.throws(() => writeVarint(small, 0, 128), RangeError)

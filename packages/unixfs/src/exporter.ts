@@ -15,7 +15,7 @@ import {
   hamtPrefix,
   hamtPrefixLength,
   hamtSlotFromHash,
-  MAX_HAMT_FANOUT,
+  validateFanout,
 } from './hamt.ts'
 import { murmur3X6464 } from './murmur3.ts'
 import {
@@ -196,18 +196,7 @@ export function decodeUnixfsNode(cid: Cid, bytes: Uint8Array): UnixFSNode {
   }
   if (unixfs.type === 'hamt-sharded-directory') {
     const fanout = Number(unixfs.fanout ?? 256n)
-    // A fanout of 1 would consume zero hash bits per level, so lookup would never terminate.
-    if (
-      !Number.isInteger(fanout) ||
-      fanout < 2 ||
-      fanout > MAX_HAMT_FANOUT ||
-      (fanout & (fanout - 1)) !== 0
-    ) {
-      throw new UnixFSError(
-        'invalid-hamt',
-        `Unsupported HAMT directory fanout ${unixfs.fanout ?? 256n}`
-      )
-    }
+    validateFanout(fanout)
     if (
       unixfs.hashType != null &&
       unixfs.hashType !== HAMT_HASH_MURMUR3_X64_64

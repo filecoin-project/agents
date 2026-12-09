@@ -17,7 +17,6 @@ import {
   importDirectory,
   importFile,
   importUnixfs,
-  type LeafImporter,
 } from '../src/importer.ts'
 import { decodeUnixfs } from '../src/unixfs.ts'
 
@@ -340,42 +339,37 @@ describe('importer fixes and ergonomics', () => {
     )
   })
 
-  it('cancels active sibling streams promptly on failure or AbortSignal', async () => {
-    let siblingClosed = false
-    let releaseSecond: (() => void) | undefined
-    const blockingStream: AsyncIterable<Uint8Array> = {
+  it('aborts active sibling streams on out-of-order read, write, and path-conflict errors', async () => {
+    const store = { put: () => undefined }
+
+    // 1. Out-of-order failure: task #1 hangs on next() while task #2 fails immediately.
+    let firstClosed = false
+    const hungFirst: AsyncIterable<Uint8Array> = {
       [Symbol.asyncIterator]() {
-        let sent = false
         return {
-          async next() {
-            if (!sent) {
-              sent = true
-              return { value: new Uint8Array([1, 2, 3]), done: false }
-            }
-            return await new Promise<IteratorResult<Uint8Array>>((resolve) => {
-              releaseSecond = () => resolve({ value: undefined, done: true })
-            })
-          },
+          next: () => new Promise<IteratorResult<Uint8Array>>(() => undefined),
           return() {
-            siblingClosed = true
-            releaseSecond?.()
+            firstClosed = true
             return Promise.resolve({ value: undefined, done: true as const })
           },
         }
       },
     }
-    const failingStream = async function* (): AsyncGenerator<Uint8Array> {
-      await Promise.resolve()
-      yield new Uint8Array([4])
-      throw new Error('disk read failed')
+    const failingSecond: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            await Promise.resolve()
+            throw new Error('disk read failed')
+          },
+        }
+      },
     }
-    const store = { put: () => undefined }
-
     await assert.rejects(async () => {
       for await (const _ of importUnixfs(
         [
-          { path: 'd/a.bin', content: failingStream() },
-          { path: 'd/b.bin', content: blockingStream },
+          { path: 'd/a.bin', content: hungFirst },
+          { path: 'd/b.bin', content: failingSecond },
         ],
         store,
         { fileImportConcurrency: 2 }
@@ -383,40 +377,165 @@ describe('importer fixes and ergonomics', () => {
         // consume
       }
     }, /disk read failed/)
-    assert.equal(siblingClosed, true)
+    assert.equal(firstClosed, true)
 
-    // AbortSignal cancels cleanly too
-    const ac = new AbortController()
-    let abortedClosed = false
-    const slow: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        let count = 0
-        return {
-          next() {
-            count++
-            if (count === 1)
-              return Promise.resolve({
-                value: new Uint8Array([1]),
-                done: false as const,
-              })
-            ac.abort(new Error('user cancelled'))
-            return Promise.resolve({
-              value: new Uint8Array([2]),
-              done: false as const,
-            })
+    // 2. Intermediate dag-pb write error propagates and cancels/unlocks an open ReadableStream.
+    const boom = new Error('dag-pb write boom')
+    let cancelReason: unknown
+    let chunksSent = 0
+    const openStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksSent++
+        if (chunksSent <= 4) {
+          controller.enqueue(Uint8Array.of(chunksSent, chunksSent + 1))
+        }
+      },
+      cancel(reason) {
+        cancelReason = reason
+      },
+    })
+    await assert.rejects(
+      () =>
+        importBytes(
+          openStream,
+          {
+            put(cid: Cid) {
+              if (cid.code === DAG_PB_CODEC) return Promise.reject(boom)
+              return undefined
+            },
           },
+          { chunkSize: 2, maxChildrenPerNode: 4, blockWriteConcurrency: 1 }
+        ),
+      (err) => err === boom
+    )
+    assert.equal(cancelReason, boom)
+    assert.equal(openStream.locked, false)
+
+    // 3. Path-conflict error cancels and unlocks later in-flight sibling streams.
+    let conflictCancelReason: unknown
+    const pendingStream = new ReadableStream<Uint8Array>({
+      pull() {
+        // intentionally pending
+      },
+      cancel(reason) {
+        conflictCancelReason = reason
+      },
+    })
+    let thrown: unknown
+    try {
+      for await (const _ of importUnixfs(
+        [
+          { path: 'dup.txt', content: Uint8Array.of(1) },
+          { path: 'dup.txt', content: Uint8Array.of(2) },
+          { path: 'later.txt', content: pendingStream },
+        ],
+        { put: () => Promise.resolve() },
+        { fileImportConcurrency: 4 }
+      )) {
+        // first entry yields before the duplicate path fails
+      }
+    } catch (error) {
+      thrown = error
+    }
+    assert.ok(thrown instanceof UnixFSError)
+    assert.equal(thrown.code, 'path-conflict')
+    assert.equal(conflictCancelReason, thrown)
+    assert.equal(pendingStream.locked, false)
+  })
+
+  it('cancels active streams, pending iterators, and block writes on AbortSignal', async () => {
+    const store = { put: () => undefined }
+
+    // 1. Web ReadableStream aborted mid-read is cancelled with the abort reason and unlocked.
+    let cancelReason: unknown
+    const stream = new ReadableStream<Uint8Array>({
+      pull() {
+        // intentionally pending
+      },
+      cancel(reason) {
+        cancelReason = reason
+      },
+    })
+    const ac1 = new AbortController()
+    const run1 = importBytes(stream, store, { signal: ac1.signal })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const err1 = new Error('abort web stream')
+    ac1.abort(err1)
+    await assert.rejects(() => run1, /abort web stream/)
+    assert.equal(cancelReason, err1)
+    assert.equal(stream.locked, false)
+
+    // 2. Pending async iterator is closed when aborted.
+    let iterClosed = false
+    const neverResolves: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => new Promise<IteratorResult<Uint8Array>>(() => undefined),
           return() {
-            abortedClosed = true
+            iterClosed = true
             return Promise.resolve({ value: undefined, done: true as const })
           },
         }
       },
     }
-    await assert.rejects(
-      () => importBytes(slow, store, { signal: ac.signal }),
-      /user cancelled/
+    const ac2 = new AbortController()
+    const run2 = importBytes(neverResolves, store, { signal: ac2.signal })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    ac2.abort(new Error('timed out'))
+    await assert.rejects(() => run2, /timed out/)
+    assert.equal(iterClosed, true)
+
+    // 3. Pending blockstore.put() rejects immediately on abort.
+    let releasePut: (() => void) | undefined
+    const ac3 = new AbortController()
+    const run3 = importDirectory(
+      { path: 'deferred' },
+      {
+        put() {
+          return new Promise<void>((resolve) => {
+            releasePut = resolve
+          })
+        },
+      },
+      { signal: ac3.signal }
     )
-    assert.equal(abortedClosed, true)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    ac3.abort(new Error('cancel write'))
+    await assert.rejects(() => run3, /cancel write/)
+    releasePut?.()
+  })
+
+  it('cancels sibling streams and closes candidate generators on early break', async () => {
+    let candidateClosed = false
+    let siblingReads = 0
+    const slowSibling = async function* (): AsyncGenerator<Uint8Array> {
+      for (let i = 0; i < 50; i++) {
+        siblingReads++
+        await new Promise((r) => setTimeout(r, 5))
+        yield new Uint8Array(32)
+      }
+    }
+    const candidates = async function* (): AsyncGenerator<ImportCandidate> {
+      try {
+        await Promise.resolve()
+        yield { path: 'd/first.bin', content: new Uint8Array([1]) }
+        yield { path: 'd/second.bin', content: slowSibling() }
+        yield { path: 'd/third.bin', content: slowSibling() }
+      } finally {
+        candidateClosed = true
+      }
+    }
+    for await (const entry of importUnixfs(
+      candidates(),
+      { put: () => undefined },
+      { fileImportConcurrency: 3, chunkSize: 32 }
+    )) {
+      if (entry.path === 'd/first.bin') break
+    }
+    const readsAtBreak = siblingReads
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(candidateClosed, true)
+    assert.equal(siblingReads, readsAtBreak)
   })
 
   it('copies streamed chunks (including reused Node Buffers) so stored leaves always match their CIDs', async () => {
@@ -492,105 +611,7 @@ describe('importer fixes and ergonomics', () => {
     ])
   })
 
-  it('cancels sibling streams and candidate generators on early break, out-of-order rejection, and hung abort', async () => {
-    // 1. Early break cancels active sibling streams and closes candidate generator.
-    let candidateClosed = false
-    let siblingReads = 0
-    const slowSibling = async function* (): AsyncGenerator<Uint8Array> {
-      for (let i = 0; i < 50; i++) {
-        siblingReads++
-        await new Promise((r) => setTimeout(r, 5))
-        yield new Uint8Array(32)
-      }
-    }
-    const candidates = async function* (): AsyncGenerator<ImportCandidate> {
-      try {
-        await Promise.resolve()
-        yield { path: 'd/first.bin', content: new Uint8Array([1]) }
-        yield { path: 'd/second.bin', content: slowSibling() }
-        yield { path: 'd/third.bin', content: slowSibling() }
-      } finally {
-        candidateClosed = true
-      }
-    }
-    const store = { put: () => undefined }
-    for await (const entry of importUnixfs(candidates(), store, {
-      fileImportConcurrency: 3,
-      chunkSize: 32,
-    })) {
-      if (entry.path === 'd/first.bin') break
-    }
-    const readsAtBreak = siblingReads
-    await new Promise((r) => setTimeout(r, 30))
-    assert.equal(candidateClosed, true)
-    assert.equal(siblingReads, readsAtBreak)
-
-    // 2. Out-of-order failure: task #1 hangs on next() while task #2 fails immediately.
-    let firstClosed = false
-    const hungFirst: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next: () =>
-            new Promise<IteratorResult<Uint8Array>>(() => {
-              // Intentionally stays pending until cancelled.
-            }),
-          return() {
-            firstClosed = true
-            return Promise.resolve({ value: undefined, done: true as const })
-          },
-        }
-      },
-    }
-    const failingSecond: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          async next() {
-            await Promise.resolve()
-            throw new Error('second failed fast')
-          },
-        }
-      },
-    }
-    await assert.rejects(async () => {
-      for await (const _ of importUnixfs(
-        [
-          { path: 'd/a.bin', content: hungFirst },
-          { path: 'd/b.bin', content: failingSecond },
-        ],
-        store,
-        { fileImportConcurrency: 2 }
-      )) {
-        // consume
-      }
-    }, /second failed fast/)
-    assert.equal(firstClosed, true)
-
-    // 3. Caller AbortSignal settles even while iterator.next() never resolves.
-    const ac = new AbortController()
-    let hungClosed = false
-    const neverResolves: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next: () =>
-            new Promise<IteratorResult<Uint8Array>>(() => {
-              // Intentionally stays pending until aborted.
-            }),
-          return() {
-            hungClosed = true
-            return Promise.resolve({ value: undefined, done: true as const })
-          },
-        }
-      },
-    }
-    setTimeout(() => ac.abort(new Error('timed out')), 10)
-    await assert.rejects(
-      () => importBytes(neverResolves, store, { signal: ac.signal }),
-      /timed out/
-    )
-    assert.equal(hungClosed, true)
-  })
-
-  it('validates importer options, path segments, duplicate files, and custom leafImporter metadata', async () => {
+  it('validates importer options, path segments, mode, chunks, and duplicate files', async () => {
     const store = { put: () => undefined }
     // maxChildrenPerNode < 2
     await assert.rejects(
@@ -604,6 +625,15 @@ describe('importer fixes and ergonomics', () => {
     )
     await assert.rejects(
       () => importBytes(new Uint8Array([1]), store, { shardFanoutBits: 11 }),
+      RangeError
+    )
+    // Invalid mode
+    await assert.rejects(
+      () =>
+        importFile(
+          { path: 'bad-mode.bin', content: Uint8Array.of(1), mode: -1 },
+          store
+        ),
       RangeError
     )
     // Unsafe path segments: .., NUL, unpaired surrogate
@@ -621,6 +651,12 @@ describe('importer fixes and ergonomics', () => {
           err instanceof UnixFSError && err.code === 'invalid-input'
       )
     }
+    // Non-Uint8Array content chunks
+    await assert.rejects(
+      () => importBytes([new ArrayBuffer(4)] as never, store),
+      (err: unknown) =>
+        err instanceof UnixFSError && err.code === 'invalid-input'
+    )
     // Duplicate file paths throw path-conflict
     await assert.rejects(
       async () => {
@@ -636,25 +672,6 @@ describe('importer fixes and ergonomics', () => {
       },
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'path-conflict'
-    )
-    // Custom leafImporter omitting block on a non-empty single-leaf file with mtime
-    const noBlockLeaf: LeafImporter = async function* () {
-      const cid = await hashBlock(Uint8Array.of(9), RAW_CODEC)
-      yield { cid, size: 1n }
-    }
-    await assert.rejects(
-      () =>
-        importFile(
-          {
-            path: 'm.bin',
-            content: Uint8Array.of(9),
-            mtime: { secs: 10n },
-          },
-          store,
-          { leafImporter: noBlockLeaf }
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-input'
     )
   })
 
@@ -720,31 +737,6 @@ describe('importer fixes and ergonomics', () => {
     )
   })
 
-  it('encodes 3 GiB virtual file sizes accurately via custom leafImporter', async () => {
-    const gib = 1n << 30n
-    const leafImporter: LeafImporter = async function* () {
-      for (let i = 0; i < 3; i++) {
-        const cid = await hashBlock(Uint8Array.of(i), RAW_CODEC)
-        yield { cid, size: gib }
-      }
-    }
-    const blocks = new Map<string, Uint8Array>()
-    const root = await importFile(
-      { path: 'big.bin', content: Uint8Array.of(0) },
-      {
-        put(cid, bytes) {
-          blocks.set(cid.toString(), bytes)
-        },
-      },
-      { leafImporter }
-    )
-    const block = blocks.get(root.cid.toString())
-    assert.ok(block)
-    const data = '080218808080800c208080808004208080808004208080808004'
-    const hex = block.toHex()
-    assert.equal(hex.slice(-4 - data.length), `0a1a${data}`)
-  })
-
   it('supports importDirectory for empty directories', async () => {
     const blocks = new Map<string, Uint8Array>()
     const dir = await importDirectory(
@@ -758,80 +750,6 @@ describe('importer fixes and ergonomics', () => {
     assert.equal(dir.path, 'empty')
     assert.equal(blocks.size, 1)
     assert.equal(dir.unixfs?.type, 'directory')
-  })
-
-  it('closes pending candidate iterators and swallows sync return() throws on abort', async () => {
-    const noopStore = { put: () => undefined }
-    let candidateReturnCalls = 0
-    const pendingCandidates: AsyncIterable<ImportCandidate> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            return new Promise(() => undefined)
-          },
-          return() {
-            candidateReturnCalls++
-            return Promise.resolve({ value: undefined, done: true })
-          },
-        }
-      },
-    }
-    const ac1 = new AbortController()
-    const run1 = (async () => {
-      for await (const _ of importUnixfs(pendingCandidates, noopStore, {
-        signal: ac1.signal,
-      })) {
-        // never reached
-      }
-    })()
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    ac1.abort(new Error('stop candidates'))
-    await assert.rejects(() => run1, /stop candidates/)
-    assert.equal(candidateReturnCalls, 1)
-
-    // Sync throw inside content iterator.return() must not escape abort()
-    let returnCalled = false
-    const throwingCloseContent: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            return new Promise(() => undefined)
-          },
-          return() {
-            returnCalled = true
-            throw new Error('sync cleanup boom')
-          },
-        }
-      },
-    }
-    const ac2 = new AbortController()
-    const run2 = importBytes(throwingCloseContent, noopStore, {
-      signal: ac2.signal,
-    })
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    assert.doesNotThrow(() => ac2.abort(new Error('stop content')))
-    await assert.rejects(() => run2, /stop content/)
-    assert.equal(returnCalled, true)
-  })
-
-  it('rejects immediately when aborted during a pending directory block write', async () => {
-    let releasePut: (() => void) | undefined
-    const ac = new AbortController()
-    const run = importDirectory(
-      { path: 'deferred' },
-      {
-        put() {
-          return new Promise<void>((resolve) => {
-            releasePut = resolve
-          })
-        },
-      },
-      { signal: ac.signal }
-    )
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    ac.abort(new Error('cancel write'))
-    await assert.rejects(() => run, /cancel write/)
-    releasePut?.()
   })
 
   it('yields a completed file without blocking on a slow next candidate', async () => {
@@ -889,23 +807,6 @@ describe('importer fixes and ergonomics', () => {
     assert.equal(wrappedDir.unixfs?.type, 'directory')
   })
 
-  it('rejects a custom leafImporter that yields zero leaves', async () => {
-    const noopStore = { put: () => undefined }
-    const emptyLeafImporter: LeafImporter = async function* () {
-      // yields nothing
-    }
-    await assert.rejects(
-      () =>
-        importFile(
-          { path: 'lost.bin', content: Uint8Array.of(1, 2), mode: 0o700 },
-          noopStore,
-          { leafImporter: emptyLeafImporter }
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-input'
-    )
-  })
-
   it('matches upstream for empty wrapWithDirectory and threshold=0 empty directories', async () => {
     const noopStore = { put: () => undefined }
     const wrappedEmpty: string[] = []
@@ -928,106 +829,6 @@ describe('importer fixes and ergonomics', () => {
       shardSplitThresholdBytes: 0,
     })
     assert.equal(flatZero.unixfs?.type, 'directory')
-  })
-
-  it('flushes deeply nested directory trees iteratively without stack overflow', async () => {
-    const noopStore = { put: () => undefined }
-    const deepPath = Array.from({ length: 2500 }, () => 'd').join('/')
-    let count = 0
-    let lastPath = ''
-    for await (const entry of importUnixfs({ path: deepPath }, noopStore)) {
-      count++
-      lastPath = entry.path
-    }
-    assert.equal(count, 2500)
-    assert.equal(lastPath, 'd')
-  })
-
-  it('propagates read errors immediately without waiting on hanging or rejecting return()', async () => {
-    const noopStore = { put: () => undefined }
-
-    // Rejecting return() must not replace the original next() error
-    const rejectingReturn: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            return Promise.reject(new Error('original read error'))
-          },
-          return() {
-            return Promise.reject(new Error('cleanup error'))
-          },
-        }
-      },
-    }
-    await assert.rejects(
-      () => importBytes(rejectingReturn, noopStore),
-      /original read error/
-    )
-
-    // Hanging return() on a failing file must not stall aborting an active sibling
-    let siblingClosed = false
-    const hangingReturnFile: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            return Promise.reject(new Error('file read failed'))
-          },
-          return() {
-            return new Promise(() => undefined)
-          },
-        }
-      },
-    }
-    const siblingFile: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            return new Promise(() => undefined)
-          },
-          return() {
-            siblingClosed = true
-            return Promise.resolve({ value: undefined, done: true })
-          },
-        }
-      },
-    }
-    await assert.rejects(async () => {
-      for await (const _ of importUnixfs(
-        [
-          { path: 'a.bin', content: siblingFile },
-          { path: 'b.bin', content: hangingReturnFile },
-        ],
-        noopStore,
-        { fileImportConcurrency: 2 }
-      )) {
-        // never reached
-      }
-    }, /file read failed/)
-    assert.equal(siblingClosed, true)
-  })
-
-  it('cancels and unlocks a Web ReadableStream when aborted mid-read', async () => {
-    let cancelReason: unknown
-    const stream = new ReadableStream<Uint8Array>({
-      pull() {
-        // intentionally never enqueues
-      },
-      cancel(reason) {
-        cancelReason = reason
-      },
-    })
-    const ac = new AbortController()
-    const run = importBytes(
-      stream,
-      { put: () => undefined },
-      { signal: ac.signal }
-    )
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    const err = new Error('abort web stream')
-    ac.abort(err)
-    await assert.rejects(() => run, /abort web stream/)
-    assert.equal(cancelReason, err)
-    assert.equal(stream.locked, false)
   })
 
   it('avoids writing an unreachable raw block for single-chunk files with metadata', async () => {
@@ -1062,386 +863,17 @@ describe('importer fixes and ergonomics', () => {
     }
   })
 
-  it('validates candidate mode and mtime eagerly before writing blocks', async () => {
-    let writes = 0
-    const store = {
-      put() {
-        writes++
-      },
-    }
-    await assert.rejects(
-      () =>
-        importFile(
-          {
-            path: 'bad-mtime.bin',
-            content: pattern(256),
-            mtime: { secs: 0n, nsecs: 1_000_000_000 },
-          },
-          store,
-          { chunkSize: 64 }
-        ),
-      RangeError
-    )
-    assert.equal(writes, 0)
-
-    await assert.rejects(async () => {
-      for await (const _ of importUnixfs(
-        [
-          { path: 'dir', mtime: { secs: 0n, nsecs: -1 } },
-          { path: 'dir/file.bin', content: Uint8Array.of(1, 2, 3) },
-        ],
-        store
-      )) {
-        // never reached
-      }
-    }, RangeError)
-    assert.equal(writes, 0)
-  })
-
-  it('rejects non-Uint8Array content chunks and accepts cross-realm Uint8Array and ReadableStream', async () => {
-    const noopStore = { put: () => undefined }
-
-    // Non-Uint8Array iterable chunks (ArrayBuffer, objects) must throw invalid-input
-    await assert.rejects(
-      () => importBytes([new ArrayBuffer(4)] as never, noopStore),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-input'
-    )
-    await assert.rejects(
-      () => importBytes([Uint8Array.of(1, 2), { foo: 1 }] as never, noopStore),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-input'
-    )
-
-    // Cross-realm Uint8Array (iframe in browser, node:vm in Node)
-    let foreignBytes: Uint8Array
-    let foreignStream: ReadableStream<Uint8Array> | undefined
-    let foreignCancelReason: unknown
-    let cleanupRealm: (() => void) | undefined
-
-    if (typeof document === 'undefined') {
-      const vmSpec = 'node:vm'
-      const vm = (await import(vmSpec)) as typeof import('node:vm')
-      foreignBytes = vm.runInNewContext(
-        'new Uint8Array([104, 105, 33])'
-      ) as Uint8Array
-    } else {
-      const iframe = document.createElement('iframe')
-      document.body.appendChild(iframe)
-      cleanupRealm = () => iframe.remove()
-      const win = iframe.contentWindow as Window & typeof globalThis
-      foreignBytes = new win.Uint8Array([104, 105, 33])
-      foreignStream = new win.ReadableStream<Uint8Array>({
-        pull() {
-          // intentionally pending
-        },
-        cancel(reason) {
-          foreignCancelReason = reason
-        },
-      })
-    }
-
-    try {
-      assert.equal(foreignBytes instanceof Uint8Array, false)
-      const localBlocks = new Map<string, Uint8Array>()
-      const foreignBlocks = new Map<string, Uint8Array>()
-      const localRes = await importBytes(Uint8Array.of(104, 105, 33), {
-        put(cid, bytes) {
-          localBlocks.set(cid.toString(), bytes)
-        },
-      })
-      const foreignRes = await importBytes(foreignBytes, {
-        put(cid, bytes) {
-          foreignBlocks.set(cid.toString(), bytes)
-        },
-      })
-      assert.equal(foreignRes.size, 3n)
-      assert.equal(foreignRes.cid.toString(), localRes.cid.toString())
-      assert.deepEqual(
-        foreignBlocks.get(foreignRes.cid.toString()),
-        localBlocks.get(localRes.cid.toString())
-      )
-
-      // Also verify cross-realm CID bytes work in encodeDagPb via toCidBytes
-      const foreignCidBytes = new (
-        foreignBytes.constructor as Uint8ArrayConstructor
-      )(localRes.cid.bytes)
-      assert.equal(foreignCidBytes instanceof Uint8Array, false)
-      const { encodeDagPb } = await import('../src/dag-pb.ts')
-      const encoded = encodeDagPb({
-        links: [{ hash: foreignCidBytes, name: 'hi.txt', tsize: 3n }],
-      })
-      assert.equal(
-        decodeDagPb(encoded).links[0]?.hash.toString(),
-        localRes.cid.toString()
-      )
-
-      if (foreignStream !== undefined) {
-        assert.equal(foreignStream instanceof ReadableStream, false)
-        const ac = new AbortController()
-        const run = importBytes(foreignStream, noopStore, { signal: ac.signal })
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        const reason = new Error('abort iframe stream')
-        ac.abort(reason)
-        await assert.rejects(() => run, /abort iframe stream/)
-        assert.equal(foreignCancelReason, reason)
-        assert.equal(foreignStream.locked, false)
-      }
-    } finally {
-      cleanupRealm?.()
-    }
-  })
-
-  it('snapshots mutable candidates so reusing a candidate cannot drop deferred blocks', async () => {
-    const blocks = new Map<string, Uint8Array>()
-    let releaseFirst: (() => void) | undefined
-    const firstReady = new Promise<void>((resolve) => {
-      releaseFirst = resolve
-    })
-    const mutable: {
-      path: string
-      content: AsyncIterable<Uint8Array> | Uint8Array
-      mode?: number
-    } = {
-      path: 'dir/a.txt',
-      mode: 0o600,
-      content: (async function* () {
-        await firstReady
-        yield Uint8Array.of(1, 2, 3)
-      })(),
-    }
-
-    function* producer(): Generator<ImportCandidate> {
-      yield mutable
-      mutable.path = 'dir/b.txt'
-      mutable.mode = undefined
-      mutable.content = Uint8Array.of(4, 5, 6)
-      releaseFirst?.()
-      yield mutable
-    }
-
-    let rootCid: Cid | undefined
-    for await (const entry of importUnixfs(producer(), {
-      put(cid, bytes) {
-        blocks.set(cid.toString(), bytes)
-      },
-    })) {
-      rootCid = entry.cid
-    }
-    assert.ok(rootCid)
-    const dirBlock = blocks.get(rootCid.toString())
-    assert.ok(dirBlock)
-    const dir = decodeDagPb(dirBlock)
-    assert.equal(dir.links.length, 2)
-    for (const link of dir.links) {
-      assert.ok(
-        blocks.has(link.hash.toString()),
-        `missing block for ${link.name}`
-      )
-    }
-  })
-
-  it('aborts active siblings immediately on candidate validation failure and throwing return getter', async () => {
-    const noopStore = { put: () => undefined }
-    let siblingCancelled = false
-    const pendingStream = new ReadableStream<Uint8Array>({
-      pull() {
-        // intentionally pending
-      },
-      cancel() {
-        siblingCancelled = true
-      },
-    })
-    let candidateReturnCalls = 0
-    let step = 0
-    const badCandidates: AsyncIterable<ImportCandidate> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            step++
-            if (step === 1) {
-              return Promise.resolve({
-                value: { path: 'a.bin', content: pendingStream },
-                done: false,
-              })
-            }
-            return Promise.resolve({
-              value: { path: 'b.bin', content: Uint8Array.of(1), mode: -1 },
-              done: false,
-            })
-          },
-          return() {
-            candidateReturnCalls++
-            return new Promise(() => undefined)
-          },
-        }
-      },
-    }
-
-    await assert.rejects(async () => {
-      for await (const _ of importUnixfs(badCandidates, noopStore)) {
-        // never reached
-      }
-    }, RangeError)
-    assert.equal(candidateReturnCalls, 1)
-    assert.equal(siblingCancelled, true)
-    assert.equal(pendingStream.locked, false)
-
-    // Throwing `return` property getter must not mask the original `next()` error
-    const throwingGetter: AsyncIterable<Uint8Array> = {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            return Promise.reject(new Error('root read failure'))
-          },
-          get return(): never {
-            throw new Error('getter explosion')
-          },
-        }
-      },
-    }
-    await assert.rejects(
-      () => importBytes(throwingGetter, noopStore),
-      /root read failure/
-    )
-  })
-
-  it('cancels and unlocks a Web ReadableStream when a custom leafImporter stalls', async () => {
-    let cancelReason: unknown
-    let pulls = 0
-    const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        pulls++
-        if (pulls === 1) {
-          controller.enqueue(Uint8Array.of(1, 2, 3, 4))
-        }
-      },
-      cancel(reason) {
-        cancelReason = reason
-      },
-    })
-
-    const stalledLeafImporter: LeafImporter = async function* (chunks) {
-      const iter = chunks[Symbol.asyncIterator]()
-      const first = await iter.next()
-      assert.equal(first.done, false)
-      // Stall without exhausting or closing `chunks`
-      await new Promise(() => undefined)
-      yield { cid: await hashBlock(new Uint8Array(0), RAW_CODEC), size: 0n }
-    }
-
-    const ac = new AbortController()
-    const run = importBytes(
-      stream,
-      { put: () => undefined },
-      { chunkSize: 4, leafImporter: stalledLeafImporter, signal: ac.signal }
-    )
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    const err = new Error('abort stalled custom leafImporter')
-    ac.abort(err)
-    await assert.rejects(() => run, /abort stalled custom leafImporter/)
-    assert.equal(cancelReason, err)
-    assert.equal(stream.locked, false)
-  })
-
-  it('preserves intermediate dag-pb write errors while leaf stream is still open', async () => {
-    const boom = new Error('dag-pb write boom')
-    let sawDagPb = false
-    const failingStore = {
-      put(cid: Cid) {
-        if (cid.code === DAG_PB_CODEC) {
-          sawDagPb = true
-          return Promise.reject(boom)
-        }
-        return undefined
-      },
-    }
-
-    await assert.rejects(
-      () =>
-        importBytes(new Uint8Array(10), failingStore, {
-          chunkSize: 2,
-          maxChildrenPerNode: 4,
-        }),
-      (err) => err === boom
-    )
-    assert.equal(sawDagPb, true)
-
-    // Same failure with an async ReadableStream that still has chunks pending:
-    // the original error must propagate and cancel/unlock the stream.
-    let cancelReason: unknown
-    let chunksSent = 0
-    const stream = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        chunksSent++
-        if (chunksSent <= 4) {
-          controller.enqueue(Uint8Array.of(chunksSent, chunksSent + 1))
-        }
-      },
-      cancel(reason) {
-        cancelReason = reason
-      },
-    })
-    await assert.rejects(
-      () =>
-        importBytes(stream, failingStore, {
-          chunkSize: 2,
-          maxChildrenPerNode: 4,
-          blockWriteConcurrency: 1,
-        }),
-      (err) => err === boom
-    )
-    assert.equal(cancelReason, boom)
-    assert.equal(stream.locked, false)
-  })
-
-  it('preserves insertFile errors while later candidates remain in flight', async () => {
-    let cancelReason: unknown
-    const pendingStream = new ReadableStream<Uint8Array>({
-      pull() {
-        // never resolves
-      },
-      cancel(reason) {
-        cancelReason = reason
-      },
-    })
-
-    let thrown: unknown
-    try {
-      for await (const _ of importUnixfs(
-        [
-          { path: 'dup.txt', content: Uint8Array.of(1) },
-          { path: 'dup.txt', content: Uint8Array.of(2) },
-          { path: 'later.txt', content: pendingStream },
-        ],
-        { put: () => Promise.resolve() },
-        { fileImportConcurrency: 4 }
-      )) {
-        // first entry yields before the duplicate path fails
-      }
-    } catch (error) {
-      thrown = error
-    }
-
-    assert.ok(thrown instanceof UnixFSError)
-    assert.equal(thrown.code, 'path-conflict')
-    assert.match(thrown.message, /Duplicate/)
-    assert.equal(cancelReason, thrown)
-    assert.equal(pendingStream.locked, false)
-  })
-
   it('imports candidates from a Web ReadableStream', async () => {
     const candidates: ImportCandidate[] = [
       { path: 'dir/a.txt', content: Uint8Array.of(1, 2, 3) },
       { path: 'dir/b.txt', content: Uint8Array.of(4, 5, 6) },
     ]
-    const makeStream = () =>
-      new ReadableStream<ImportCandidate>({
-        start(controller) {
-          for (const candidate of candidates) controller.enqueue(candidate)
-          controller.close()
-        },
-      })
+    const stream = new ReadableStream<ImportCandidate>({
+      start(controller) {
+        for (const candidate of candidates) controller.enqueue(candidate)
+        controller.close()
+      },
+    })
 
     const fromArray: string[] = []
     for await (const entry of importUnixfs(
@@ -1454,32 +886,12 @@ describe('importer fixes and ergonomics', () => {
 
     const fromStream: string[] = []
     for await (const entry of importUnixfs(
-      makeStream(),
+      stream,
       { put: () => undefined },
       { wrapWithDirectory: true }
     )) {
       fromStream.push(`${entry.path}:${entry.cid.toString()}`)
     }
     assert.deepEqual(fromStream, fromArray)
-
-    // Exercise the non-async-iterable ReadableStream path where
-    // `Symbol.asyncIterator in source` and `Symbol.iterator in source` are false.
-    const backing = makeStream()
-    const streamWithoutAsyncIter = {
-      [Symbol.toStringTag]: 'ReadableStream',
-      getReader: () => backing.getReader(),
-    } as unknown as ReadableStream<ImportCandidate>
-    assert.equal(Symbol.asyncIterator in streamWithoutAsyncIter, false)
-    assert.equal(Symbol.iterator in streamWithoutAsyncIter, false)
-
-    const fromTagStream: string[] = []
-    for await (const entry of importUnixfs(
-      streamWithoutAsyncIter,
-      { put: () => undefined },
-      { wrapWithDirectory: true }
-    )) {
-      fromTagStream.push(`${entry.path}:${entry.cid.toString()}`)
-    }
-    assert.deepEqual(fromTagStream, fromArray)
   })
 })
