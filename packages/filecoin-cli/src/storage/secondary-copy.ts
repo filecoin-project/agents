@@ -360,14 +360,13 @@ export function oneCopyWarning(error?: unknown): PutWarning {
 }
 
 /**
- * The `missing_copy` warning of a put that kept fewer than the copies it
- * asked for, or `undefined` when it kept them all.
+ * The `missing_copy` warning of a completed put that kept fewer than the
+ * copies it asked for, or `undefined` when it kept them all. It counts the
+ * copies in the checkpoint, which a later delete of a copy doesn't change.
  */
-export function missingCopyWarning(
-  op: Operation,
-  stored: number
-): PutWarning | undefined {
+export function missingCopyWarning(op: Operation): PutWarning | undefined {
   const { requestedCopies } = copyReport(op)
+  const stored = op.checkpoint.secondary?.copy ? 2 : 1
   if (stored >= requestedCopies) return undefined
   return {
     code: 'missing_copy',

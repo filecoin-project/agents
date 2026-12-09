@@ -209,6 +209,7 @@ export default defineHandler(put, async (ctx) => {
                   rateIncreasePerMonth: formatUsdfc(copy.rateIncreasePerMonth),
                   dataSetRatePerMonth: formatUsdfc(copy.dataSetRatePerMonth),
                   lockup: formatUsdfc(copy.lockup),
+                  reserveLockup: formatUsdfc(copy.reserveLockup),
                 })),
                 ...(quote.ready ? {} : { fundingUrl: quote.fundingUrl }),
               },

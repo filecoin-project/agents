@@ -1093,6 +1093,39 @@ test('put into an existing data set warns only about the missing copy', async ()
   )
 })
 
+test('a completed put keeps its warnings after one of its copies is deleted', async () => {
+  // Copies in data sets 42 (existing) and 100 (created), so a delete can
+  // remove the first copy alone.
+  const { backend } = fakeBackend({
+    secondaryProviders: [8n],
+    existingDataSet: true,
+  })
+  const ctx = await context(backend)
+  const path = await file(ctx, 'report.pdf', 4096)
+  const put = await startPut(ctx, { path, raw: true })
+  const [primary] = put.resource.copies
+  assert.ok(primary)
+
+  await startRemove(ctx, {
+    target: put.resource.ref,
+    copies: [{ ...primary, resourceRef: put.resource.ref }],
+  })
+  assert.deepEqual(
+    getResource(ctx.db, put.resource.ref)?.copies.map((c) => c.providerId),
+    ['8']
+  )
+
+  const outcome = savedOutcome(
+    ctx,
+    getOperation(ctx.db, put.operationId) as Operation
+  )
+  assert.deepEqual(outcome.state === 'ready' && outcome.warnings, put.warnings)
+  assert.deepEqual(
+    put.warnings?.map((w) => [w.code, w.providerId, w.dataSetId]),
+    [['new_data_set', '8', '100']]
+  )
+})
+
 /** The only failed operation of a context's account. */
 function onlyFailed(ctx: JobContext) {
   const { items } = listOperations(ctx.db, {

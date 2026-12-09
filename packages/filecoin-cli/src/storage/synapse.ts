@@ -371,7 +371,11 @@ async function uploadCosts(
       },
     }
   }
-  const contexts = placements.map(contextOf)
+  const priced = placements.map((placement) => ({
+    placement,
+    context: contextOf(placement),
+  }))
+  const contexts = priced.map(({ context }) => context)
   const accountState = {
     currentLockupRate: account.lockupRate,
     debt,
@@ -385,9 +389,9 @@ async function uploadCosts(
     account: accountState,
   })
   // Each context priced alone gives that copy's share of the totals.
-  const copies = placements.map((placement): CopyQuote => {
+  const copies = priced.map(({ placement, context }): CopyQuote => {
     const one = calculateUploadCosts({
-      contexts: [contextOf(placement)],
+      contexts: [context],
       priceList,
       account: accountState,
     })
@@ -399,6 +403,8 @@ async function uploadCosts(
       rateIncreasePerMonth: perMonth(one.lockups.rateDeltaPerEpoch),
       dataSetRatePerMonth: one.rates.perMonth,
       lockup: one.lockups.total,
+      reserveLockup:
+        one.lockups.lifecycleLockup + one.lockups.reserveReplenishment,
     }
   })
   const rateAfter = account.lockupRate + costs.lockups.rateDeltaPerEpoch

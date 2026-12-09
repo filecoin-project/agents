@@ -61,7 +61,7 @@ const estimate = z.object({
       rateIncreasePerMonth: z
         .string()
         .describe(
-          'What this put adds to the burn rate, every copy together. A new data set adds the flat per-data-set fee'
+          'What this put adds to the burn rate, every copy together. A new or emptied data set adds the flat per-data-set fee'
         ),
       ratePerMonth: z
         .string()
@@ -71,7 +71,7 @@ const estimate = z.object({
       lockup: z
         .string()
         .describe(
-          'Funds this put locks, every copy together. A new data set locks its lifecycle reserve until it is terminated'
+          'Funds this put locks, every copy together: 30 days of the rate increase, plus any lifecycle reserve, which stays locked until its data set is terminated'
         ),
       newDataSets: z.number().int().describe('Data sets this put creates'),
       burnRatePerMonthAfter: z
@@ -98,6 +98,11 @@ const estimate = z.object({
               .string()
               .describe("The data set's rate after this put"),
             lockup: z.string(),
+            reserveLockup: z
+              .string()
+              .describe(
+                'Part of lockup that goes into the lifecycle reserve, locked until the data set is terminated'
+              ),
           })
         )
         .describe(
