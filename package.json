@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.28.0",
   "engines": {
     "node": ">=24"
   },
@@ -25,13 +25,13 @@
     "@hugomrdias/configs": "2.0.0",
     "@hugomrdias/vite-plugin-agent-skills": "0.1.0",
     "@tanstack/intent": "0.5.7",
-    "turbo": "2.11.13",
+    "turbo": "2.11.14",
     "typescript": "catalog:"
   },
   "devEngines": {
     "runtime": {
       "name": "node",
-      "version": "^26.14.0",
+      "version": "^26.15.0",
       "onFail": "download"
     }
   },
