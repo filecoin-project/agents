@@ -57,8 +57,12 @@ function ProviderPage() {
       <Details
         items={[
           {
-            label: 'Address',
+            label: 'Worker address',
             value: <Address network={network} value={provider.address} />,
+          },
+          {
+            label: 'Payee',
+            value: <Address network={network} value={provider.payee} />,
           },
           {
             label: 'Service URL',
