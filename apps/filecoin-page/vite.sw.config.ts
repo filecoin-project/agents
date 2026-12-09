@@ -11,7 +11,7 @@ export default defineConfig({
   publicDir: false,
   build: {
     target: 'esnext',
-    outDir: 'dist/client/_fp',
+    outDir: '.cloudflare/output/v1/workers/default/assets/_fp',
     emptyOutDir: false,
     lib: { entry: 'src/sw/index.ts', formats: ['es'], fileName: () => 'sw.js' },
     rolldownOptions: { output: { codeSplitting: false } },

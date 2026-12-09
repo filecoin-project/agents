@@ -19,6 +19,7 @@
     "src",
     "scripts",
     "test",
+    "cloudflare.config.ts",
     "vite.config.ts",
     "vite.sw.config.ts",
     "vitest.config.ts"
