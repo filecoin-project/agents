@@ -411,7 +411,7 @@ describe('finding the recorded commitment', () => {
       })
     ).toBe(COMMITMENT)
     expect(asked).toContain(
-      '/v1/mainnet/data-sets?owner=0xabc&limit=200&cursor=1'
+      '/v1/mainnet/data-sets?payer=0xabc&limit=200&cursor=1'
     )
   })
 
