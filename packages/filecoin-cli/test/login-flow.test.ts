@@ -219,6 +219,9 @@ test('expanding already-live scopes persists them and passing live scopes drops 
   )
   const secondWiden = await login(['--scopes', 'terminateService'])
   assert.equal(secondWiden.error?.code, 'login_pending')
+  const widenUrl = new URL(String(secondWiden.error?.details?.url))
+  assert.equal(widenUrl.searchParams.get('name'), null)
+  assert.equal(widenUrl.searchParams.get('days'), null)
   assert.deepEqual(saved().scopes, [
     'createDataSet',
     'addPieces',
@@ -229,6 +232,7 @@ test('expanding already-live scopes persists them and passing live scopes drops 
   // Declined widening: --check offers a step to drop unapproved scopes and keep live ones.
   const denied = await login(['--check'])
   assert.equal(denied.error?.code, 'permission_denied')
+  assert.doesNotMatch(denied.next?.[0]?.description ?? '', /[?&](name|days)=/)
   assert.deepEqual(
     denied.next?.map((step) => [step.by, step.command]),
     [
@@ -271,11 +275,12 @@ test('changed --days, --name, or interactive scope widening updates the same app
   assert.equal(saved().address, key.address)
   assert.equal(saved().name, 'logo sharing')
   assert.equal(saved().days, 1)
-  // Repeating --name after a canceled approval still returns a fresh link.
-  assert.equal(
-    (await login(['--name', 'renamed'])).error?.code,
-    'login_pending'
-  )
+  // Repeating --name after a canceled approval returns a fresh link without overwriting days.
+  const renamedOnly = await login(['--name', 'renamed'])
+  assert.equal(renamedOnly.error?.code, 'login_pending')
+  const renameUrl = new URL(String(renamedOnly.error?.details?.url))
+  assert.equal(renameUrl.searchParams.get('name'), 'renamed')
+  assert.equal(renameUrl.searchParams.get('days'), null)
 
   // Interactive --days and --scopes update waits until on-chain expiry changes and scopes are live.
   const extended = LATER + 90n * 86_400n

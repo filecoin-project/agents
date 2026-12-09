@@ -465,10 +465,9 @@ export default defineHandler(login, async (ctx) => {
     : applyChanges(session)
   if (!existing) saveSession(app.config, app.network, pending)
 
-  const url = authorizeUrl(app, {
-    ...pending,
-    ...(input.name ? { name: input.name } : {}),
-    ...(input.days == null ? {} : { days: input.days }),
+  const url = authorizeUrl(app, pending, {
+    name: input.name,
+    days: input.days,
   })
   const asksGrant = pending.grantRequest !== undefined
   if (!wait) {
