@@ -77,6 +77,7 @@ export const rows = {
   provider: {
     provider_id: '2',
     provider_address: '0xbcdf1bdc1a97d071a5a8ef03f1f05225b6e2a1ba',
+    payee: '0x6bde9de4171e493c18ae1ea045bc37726767820c',
     name: 'ezpdpz-calib2',
     service_url: 'https://calib2.ezpdpz.net',
     provider_active: true,

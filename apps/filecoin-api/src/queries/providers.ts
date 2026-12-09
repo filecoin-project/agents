@@ -4,10 +4,12 @@ import type { Network } from '../networks.ts'
 import { decodeCursor, type Page, toPage } from '../pagination.ts'
 import type { Provider } from '../schemas/resources.ts'
 import { raw, sql, where } from '../sql.ts'
-import { reqAddr } from './map.ts'
+import { addr, reqAddr } from './map.ts'
 
 /** Filters for {@link listProviders}. */
 export interface ListProvidersParams {
+  address?: string
+  payee?: string
   approved?: boolean
   active?: boolean
   endorsed?: boolean
@@ -19,6 +21,7 @@ export interface ListProvidersParams {
 interface ProviderRow {
   provider_id: string
   provider_address: string | null
+  payee: string | null
   name: string | null
   service_url: string | null
   provider_active: boolean
@@ -29,7 +32,7 @@ interface ProviderRow {
   updated_at_block: string
 }
 
-const COLUMNS = raw(`provider_id, provider_address, name, service_url,
+const COLUMNS = raw(`provider_id, provider_address, payee, name, service_url,
   provider_active, pdp_product_active, approved, endorsed,
   created_at_block, updated_at_block`)
 
@@ -38,6 +41,7 @@ function mapProvider(row: ProviderRow): Provider {
   return {
     providerId: row.provider_id,
     address: reqAddr(row.provider_address),
+    payee: addr(row.payee),
     name: row.name,
     serviceUrl: row.service_url,
     active: row.provider_active,
@@ -56,8 +60,14 @@ export async function listProviders(
   params: ListProvidersParams
 ): Promise<Page<Provider>> {
   const [id] = params.cursor ? decodeCursor(params.cursor, ['int8']) : []
+  // `providers` stores checksummed addresses from registry RPC reads and has
+  // under a hundred rows, so case-insensitive matching via `lower(...)` stays
+  // fast without pulling EIP-55 checksumming into the Worker bundle.
   const rows = await db.query<ProviderRow>(
     sql`select ${COLUMNS} from ${table(network, 'providers')} ${where([
+      params.address !== undefined &&
+        sql`lower(provider_address) = ${params.address}`,
+      params.payee !== undefined && sql`lower(payee) = ${params.payee}`,
       params.approved !== undefined && sql`approved = ${params.approved}`,
       params.active !== undefined && sql`provider_active = ${params.active}`,
       params.endorsed !== undefined && sql`endorsed = ${params.endorsed}`,

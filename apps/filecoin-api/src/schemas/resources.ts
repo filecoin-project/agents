@@ -10,7 +10,13 @@ import { AddressOut, IsoTime, Metadata, TokenAmount, Uint } from './common.ts'
 export const ProviderSchema = z
   .object({
     providerId: Uint,
-    address: AddressOut,
+    address: AddressOut.openapi({
+      description:
+        'Worker address (serviceProvider) that controls the registration',
+    }),
+    payee: AddressOut.nullable().openapi({
+      description: "Address that receives the provider's Warm Storage payments",
+    }),
     name: z.string().nullable(),
     serviceUrl: z.string().nullable(),
     active: z.boolean().nullable(),
@@ -41,9 +47,11 @@ export const DataSetSchema = z
     withCdn: z.boolean().nullable(),
     withIpfsIndexing: z.boolean().nullable(),
     pdpEndEpoch: Uint.nullable(),
-    pdpRailId: Uint.openapi({ description: 'Filecoin Pay storage rail' }),
+    pdpRailId: Uint.openapi({
+      description: 'Current Filecoin Pay storage rail',
+    }),
     cacheMissRailId: Uint.nullable().openapi({
-      description: 'CDN cache-miss rail; null without CDN',
+      description: 'Current CDN cache-miss rail; null without CDN',
     }),
     cdnRailId: Uint.nullable().openapi({
       description: 'CDN rail; null without CDN',
@@ -142,7 +150,7 @@ export const RailSchema = z
     totalOneTimeNetPayeeAmount: TokenAmount,
     dataSetId: Uint.nullable().openapi({
       description:
-        'Warm Storage data set the rail pays for; null for other operators',
+        'Warm Storage data set the rail currently pays for; null for other operators or rails replaced by payee retargeting',
     }),
     createdAtBlock: Uint,
     createdAt: IsoTime,

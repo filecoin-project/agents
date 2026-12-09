@@ -18,6 +18,8 @@ type Bool = typeof BooleanQuery | z.ZodBoolean
  */
 export const filters = {
   providers: <B extends Bool>(bool: B) => ({
+    address: Address.optional().describe('Worker address (serviceProvider)'),
+    payee: Address.optional().describe('Payment recipient address'),
     approved: bool.optional().describe('Approved for Warm Storage'),
     active: bool.optional().describe('Active in the provider registry'),
     endorsed: bool.optional().describe('Endorsed provider'),

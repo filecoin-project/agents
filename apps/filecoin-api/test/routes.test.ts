@@ -226,17 +226,31 @@ describe('rest routes', () => {
     )
   })
 
-  it('lowercases checksummed provider addresses', async () => {
+  it('lowercases checksummed provider addresses and payees', async () => {
     const { request } = testApp(() => [
       {
         ...rows.provider,
         provider_address: '0x658e67B13F814fa48af1cd0b5695B158E596822E',
+        payee: '0x6BDe9De4171E493C18AE1EA045bc37726767820C',
       },
     ])
     const { data } = (await (
       await request('/v1/mainnet/providers/37')
-    ).json()) as { data: { address: string } }
+    ).json()) as { data: { address: string; payee: string | null } }
     expect(data.address).toBe('0x658e67b13f814fa48af1cd0b5695b158e596822e')
+    expect(data.payee).toBe('0x6bde9de4171e493c18ae1ea045bc37726767820c')
+  })
+
+  it('filters providers by payee and address', async () => {
+    const { request, fake } = testApp(() => [rows.provider])
+    const res = await request(
+      '/v1/calibration/providers?payee=0x6BDe9De4171E493C18AE1EA045bc37726767820C'
+    )
+    expect(res.status).toBe(200)
+    expect(fake.queries[0]?.text).toContain('lower(payee) = $1')
+    expect(fake.queries[0]?.params[0]).toBe(
+      '0x6bde9de4171e493c18ae1ea045bc37726767820c'
+    )
   })
 
   it('returns 404 for missing resources', async () => {
@@ -263,6 +277,8 @@ describe('rest routes', () => {
     [`/v1/calibration/pieces?rootCid=${rows.piece.cid}`, 'invalid_request'],
     ['/v1/calibration/data-sets?payer=nope', 'invalid_request'],
     ['/v1/calibration/providers?limit=500', 'invalid_request'],
+    ['/v1/calibration/providers?payee=nope', 'invalid_request'],
+    ['/v1/calibration/providers?address=nope', 'invalid_request'],
     ['/v1/calibration/providers/abc', 'invalid_request'],
     ['/v1/calibration/data-sets/99999999999999999999', 'invalid_request'],
     ['/v1/calibration/rails/99999999999999999999', 'invalid_request'],
