@@ -45,7 +45,7 @@ function saveFolder(
         providerId: '9',
         dataSetId,
         pieceId,
-        serviceURL: 'https://calib.ezpdpz.net',
+        serviceUrl: 'https://calib.ezpdpz.net',
       },
     ],
   })
@@ -85,7 +85,7 @@ test('inspect <ref> shows the resource and every indexed piece with its PieceCID
     pieceCid,
     rootCid,
     name: 'site',
-    rawSize: '2048',
+    size: 2048,
     metadata,
     removed,
     addedAtBlock: '3000002',

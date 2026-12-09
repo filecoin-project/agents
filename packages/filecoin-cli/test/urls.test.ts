@@ -18,7 +18,7 @@ const folder: Resource = {
   ref: 'res_1',
   kind: 'folder',
   name: 'site',
-  chainId: '314159',
+  chainId: 314159,
   payer: '0xabc',
   pieceCid: PIECE_CID,
   rootCid: ROOT_CID,
@@ -28,7 +28,7 @@ const folder: Resource = {
       providerId: '7',
       dataSetId: '1',
       pieceId: '0',
-      serviceURL: 'https://sp.example/base',
+      serviceUrl: 'https://sp.example/base',
     },
   ],
   status: 'active',
@@ -39,7 +39,7 @@ test('retrievalUrls links a file to /get/{pieceCid} for both URLs', () => {
   assert.deepEqual(
     retrievalUrls({
       apiUrl: 'https://api.example',
-      chainId: '314',
+      chainId: 314,
       pieceCid: PIECE_CID,
     }),
     {
@@ -53,7 +53,7 @@ test('retrievalUrls adds the provider hint to both links of a file', () => {
   assert.deepEqual(
     retrievalUrls({
       apiUrl: 'https://api.example',
-      chainId: '314',
+      chainId: 314,
       pieceCid: PIECE_CID,
       providerId: '7',
     }),
@@ -76,7 +76,7 @@ test('retrievalUrls rejects an unknown chain ID', () => {
     () =>
       retrievalUrls({
         apiUrl: 'https://api.example',
-        chainId: '1',
+        chainId: 1,
         pieceCid: PIECE_CID,
       }),
     /Unknown chain ID 1/

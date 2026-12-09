@@ -74,7 +74,7 @@ type Authorization =
 function formatEstimateProvider(placement: Placement) {
   return {
     id: placement.providerId.toString(),
-    serviceURL: placement.serviceURL,
+    serviceUrl: placement.serviceURL,
     ...(placement.dataSetId == null
       ? {}
       : { dataSetId: placement.dataSetId.toString() }),

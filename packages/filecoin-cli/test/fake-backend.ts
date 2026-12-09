@@ -238,7 +238,7 @@ export async function context(
     started,
     db: openDatabase(join(root, 'state')),
     backend,
-    chainId: '314159',
+    chainId: 314159,
     payer: PAYER,
     apiUrl: 'https://api.example',
     stagingDir: (id) => join(root, 'state', 'staging', id),

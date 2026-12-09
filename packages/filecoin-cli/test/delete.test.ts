@@ -58,7 +58,7 @@ function saveFile(
         providerId: '7',
         dataSetId,
         pieceId,
-        serviceURL: 'https://sp7.example',
+        serviceUrl: 'https://sp7.example',
       },
     ],
     status,

@@ -33,7 +33,7 @@ function revokeStep(app: App, key: ForgottenKey) {
   }
   return {
     data: {
-      address: key.address,
+      sessionAddress: key.address.toLowerCase(),
       revokeUrl,
       ...(expiresAt ? { expiresAt } : {}),
     },

@@ -40,7 +40,9 @@ export type EncryptionResult = {
 /** Result of `filecoin grants request` and `filecoin grants import`. */
 export type GrantsCommandResult = {
   network: string
-  address: string
+  /** Lowercase session key address. */
+  sessionAddress: string
+  /** Lowercase address of the wallet that authorized the key. */
   rootAddress: string
   groupKeyId: string
   grants: { group?: string; expiresAt: string }[]
@@ -77,8 +79,8 @@ export function grantsResultOf(
   }
   return {
     network: app.network,
-    address: session.address,
-    rootAddress: session.rootAddress,
+    sessionAddress: session.address.toLowerCase(),
+    rootAddress: session.rootAddress.toLowerCase(),
     groupKeyId: encryption.groupKeyId,
     grants: encryption.grants,
   }

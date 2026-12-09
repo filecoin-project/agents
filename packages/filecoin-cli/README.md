@@ -212,6 +212,8 @@ Ctrl+C, SIGTERM, or SIGHUP stops the work at the next step. `filecoin` returns a
 
 `filecoin` follows the [clipact](https://github.com/hugomrdias/agents/blob/main/packages/clipact/README.md) output contract. It uses machine mode when you pass `--json`, set `FILECOIN_OUTPUT=json`, run it from a detected agent, or redirect stdout away from a terminal. In machine mode, it writes one JSON object to stdout, with `data` on success or `error` on failure, then optional `next` steps. The exit code is `0` when the result has `data` and `1` when it has `error`. Diagnostics and progress go to stderr in every mode.
 
+On-chain IDs and amounts are decimal strings, chain IDs and byte sizes are numbers, and addresses are lowercase. Field names match [filecoin-api](../../apps/filecoin-api/README.md): `pieceCid`, `rootCid`, `size`, `payer`, `rootAddress` for the wallet, `sessionAddress` for the session key, and `serviceUrl` for a provider endpoint. The CLI leaves out a field it has no value for.
+
 | Command                       | Prints                                                                                                                                                                   |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `filecoin schema --list`      | Every command, offline                                                                                                                                                   |

@@ -82,8 +82,8 @@ export const grantStatusEntry = z.object({
 /** Result schema shared by `filecoin grants request` and `filecoin grants import`. */
 export const grantsResult = z.object({
   network: z.string(),
-  address: z.string().describe('Session key address'),
-  rootAddress: z.string().describe('Wallet that authorized it'),
+  sessionAddress: z.string().describe('Session key address, lowercase'),
+  rootAddress: z.string().describe('Wallet that authorized it, lowercase'),
   groupKeyId: z.string().describe('Group key id (foc/gkid)'),
   grants: z
     .array(savedGrantSummary)
@@ -133,7 +133,7 @@ export const groupInput = z.string().trim().min(1).optional()
 /** Provider selected for a `put --dry-run` copy. */
 export const estimateProvider = z.object({
   id: z.string(),
-  serviceURL: z.string(),
+  serviceUrl: z.string(),
   dataSetId: z.string().optional().describe('Existing data set to add to'),
 })
 
@@ -154,7 +154,7 @@ export const copy = z.object({
   providerId: z.string(),
   dataSetId: z.string(),
   pieceId: z.string(),
-  serviceURL: z.string(),
+  serviceUrl: z.string(),
 })
 
 /** A file or folder managed by `filecoin`. */
@@ -162,8 +162,8 @@ export const resource = z.object({
   ref: z.string(),
   kind: z.enum(['file', 'folder']),
   name: z.string(),
-  chainId: z.string(),
-  payer: z.string(),
+  chainId: z.number().int(),
+  payer: z.string().describe('Lowercase address of the paying wallet'),
   pieceCid: z.string(),
   rootCid: z.string().optional(),
   size: z.number().int().describe('Stored bytes'),
@@ -193,7 +193,7 @@ export const resource = z.object({
 export const pieceBase = z.object({
   pieceId: z.string(),
   pieceCid: z.string().optional(),
-  rawSize: z.string().optional().describe('Bytes before padding'),
+  size: z.number().int().optional().describe('Bytes before padding'),
   metadata: z.record(z.string(), z.unknown()),
   removed: z.boolean(),
   addedAtBlock: z.string().optional(),

@@ -81,7 +81,7 @@ test('put --raw stores a file in a new data set and records the resource', async
       providerId: '7',
       dataSetId: '100',
       pieceId: '5',
-      serviceURL: 'https://sp.example',
+      serviceUrl: 'https://sp.example',
     },
   ])
   assert.deepEqual(result.urls, {
@@ -837,13 +837,13 @@ test('put stores a second copy that the next provider pulls from the first', asy
       providerId: '7',
       dataSetId: '100',
       pieceId: '5',
-      serviceURL: 'https://sp.example',
+      serviceUrl: 'https://sp.example',
     },
     {
       providerId: '8',
       dataSetId: '100',
       pieceId: '5',
-      serviceURL: 'https://sp8.example',
+      serviceUrl: 'https://sp8.example',
     },
   ])
   // Both copies are priced together before anything is uploaded.
@@ -1018,7 +1018,7 @@ function onlyFailed(ctx: JobContext) {
 function indexedCopy(dataSetId: string, pieceId: string) {
   return {
     providerId: '9',
-    serviceURL: 'https://sp9.example',
+    serviceUrl: 'https://sp9.example',
     dataSetId,
     pieceId,
     source: 'filecoin-pin',

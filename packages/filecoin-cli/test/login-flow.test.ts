@@ -131,7 +131,7 @@ test('--check confirms a pending key, rejects conflicting flags, and never waits
 
   approve(key.address, ['createDataSet', 'addPieces'])
   const done = await login(['--check'])
-  assert.equal(done.data?.address, key.address)
+  assert.equal(done.data?.sessionAddress, key.address.toLowerCase())
 
   assert.equal(
     (await login(['--check', '--name', 'other'])).error?.code,
@@ -176,7 +176,7 @@ test('more scopes on a pending key that was approved keep the approval and widen
   approve(key.address, ['schedulePieceRemovals'])
   const confirmed = await login(['--check'])
   assert.equal(confirmed.error, undefined)
-  assert.equal(confirmed.data?.address, key.address)
+  assert.equal(confirmed.data?.sessionAddress, key.address.toLowerCase())
   assert.deepEqual(confirmed.data?.scopes, [
     'createDataSet',
     'addPieces',
@@ -314,7 +314,7 @@ test('changed --days, --name, or interactive scope widening updates the same app
     error?: { code: string; details?: Record<string, unknown> }
   }
   assert.equal(waited.error, undefined, JSON.stringify(waited.error))
-  assert.equal(waited.data?.address, key.address)
+  assert.equal(waited.data?.sessionAddress, key.address.toLowerCase())
   assert.equal(saved().expiresAt, extended.toString())
   assert.equal(saved().days, 30)
 

@@ -414,7 +414,7 @@ function toCopy(
     providerId: placement.providerId,
     dataSetId: landed.dataSetId.toString(),
     pieceId: landed.pieceId.toString(),
-    serviceURL: placement.serviceURL,
+    serviceUrl: placement.serviceURL,
   }
 }
 

@@ -22,7 +22,7 @@ export const RPC = 'http://rpc.test/'
 export const SESSION_KEY = `0x${'11'.repeat(32)}`
 export const ROOT = '0x1111111111111111111111111111111111111111'
 export const OTHER = '0x2222222222222222222222222222222222222222'
-export const CALIBRATION = '314159'
+export const CALIBRATION = 314159
 
 /** Options for {@link setupApiTest}. */
 export type ApiTestOptions = {
@@ -85,7 +85,7 @@ export function setupApiTest(options: ApiTestOptions = {}) {
           providerId: '9',
           dataSetId: '39723',
           pieceId: '0',
-          serviceURL: 'https://calib.ezpdpz.net',
+          serviceUrl: 'https://calib.ezpdpz.net',
         },
       ],
       status: 'active',

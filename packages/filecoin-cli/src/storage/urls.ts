@@ -22,9 +22,9 @@ export type RetrievalUrls = {
 }
 
 /** Network of a chain ID saved in local state. */
-function networkOf(chainId: string): Network {
-  if (chainId === mainnet.id.toString()) return 'mainnet'
-  if (chainId === calibration.id.toString()) return 'calibration'
+function networkOf(chainId: number): Network {
+  if (chainId === mainnet.id) return 'mainnet'
+  if (chainId === calibration.id) return 'calibration'
   throw new Error(`Unknown chain ID ${chainId}.`)
 }
 
@@ -60,7 +60,7 @@ export function getUrl(
  */
 export function retrievalUrls(options: {
   apiUrl: string
-  chainId: string
+  chainId: number
   pieceCid: string
   rootCid?: string | undefined
   providerId?: string | undefined
@@ -102,11 +102,11 @@ export function resourceUrls(
   })
 }
 
-/** `serviceURL` of a resource's first copy, which `filecoin get` reads from. */
+/** `serviceUrl` of a resource's first copy, which `filecoin get` reads from. */
 function firstServiceUrl(resource: Resource): string {
   const [copy] = resource.copies
   if (!copy) throw new Error(`Resource ${resource.ref} has no stored copies.`)
-  return copy.serviceURL
+  return copy.serviceUrl
 }
 
 /**

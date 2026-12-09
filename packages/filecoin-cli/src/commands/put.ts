@@ -149,10 +149,10 @@ export const put = defineCommand({
         `authorization: ${e.authorization}`,
       ]
       if (e.provider)
-        lines.push(`provider: ${e.provider.id} (${e.provider.serviceURL})`)
+        lines.push(`provider: ${e.provider.id} (${e.provider.serviceUrl})`)
       if (e.secondaryProvider)
         lines.push(
-          `second copy: ${e.secondaryProvider.id} (${e.secondaryProvider.serviceURL})`
+          `second copy: ${e.secondaryProvider.id} (${e.secondaryProvider.serviceUrl})`
         )
       if (e.cost) {
         lines.push(

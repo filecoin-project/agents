@@ -1,7 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-/** The chain and payer that local records belong to. */
-export type AccountScope = { chainId: string; payer: string }
+/**
+ * The chain and payer that local records belong to. `payer` is lowercase;
+ * queries match rows saved in any case.
+ */
+export type AccountScope = { chainId: number; payer: string }
 
 /** One on-chain storage occurrence of a resource. IDs are decimal strings. */
 export type Copy = {
@@ -9,7 +12,22 @@ export type Copy = {
   dataSetId: string
   pieceId: string
   /** Provider retrieval endpoint, cached from the registry at upload time. */
-  serviceURL: string
+  serviceUrl: string
+}
+
+/**
+ * A {@link Copy} as saved in `state.db`. Earlier CLI versions saved the
+ * provider endpoint as `serviceURL`, synapse-core's spelling.
+ */
+export type SavedCopy =
+  | Copy
+  | (Omit<Copy, 'serviceUrl'> & { serviceURL: string })
+
+/** Read a {@link SavedCopy}, whichever key holds its provider endpoint. */
+export function readCopy(saved: SavedCopy): Copy {
+  if ('serviceUrl' in saved) return saved
+  const { serviceURL, ...rest } = saved
+  return { ...rest, serviceUrl: serviceURL }
 }
 
 /** Lifecycle state of a managed resource. */
@@ -29,7 +47,8 @@ export type Resource = {
   ref: string
   kind: 'file' | 'folder'
   name: string
-  chainId: string
+  chainId: number
+  /** Lowercase address of the wallet that pays for the resource. */
   payer: string
   pieceCid: string
   rootCid?: string
@@ -68,12 +87,12 @@ function fromRow(row: ResourceRow): Resource {
     ref: row.ref,
     kind: row.kind,
     name: row.name,
-    chainId: row.chain_id,
-    payer: row.payer,
+    chainId: Number(row.chain_id),
+    payer: row.payer.toLowerCase(),
     pieceCid: row.piece_cid,
     ...(row.root_cid ? { rootCid: row.root_cid } : {}),
     size: row.size,
-    copies: JSON.parse(row.copies) as Copy[],
+    copies: (JSON.parse(row.copies) as SavedCopy[]).map(readCopy),
     ...(row.url ? { url: row.url } : {}),
     ...(row.encrypted ? { encrypted: true } : {}),
     ...(row.encryption_group == null ? {} : { group: row.encryption_group }),
@@ -93,8 +112,8 @@ export function saveResource(db: DatabaseSync, resource: Resource): void {
     resource.ref,
     resource.kind,
     resource.name,
-    resource.chainId,
-    resource.payer,
+    String(resource.chainId),
+    resource.payer.toLowerCase(),
     resource.pieceCid,
     resource.rootCid ?? null,
     resource.size,
@@ -117,9 +136,9 @@ export function getResource(
     scope
       ? db
           .prepare(
-            'SELECT * FROM resources WHERE ref = ? AND chain_id = ? AND payer = ?'
+            'SELECT * FROM resources WHERE ref = ? AND chain_id = ? AND lower(payer) = ?'
           )
-          .get(ref, scope.chainId, scope.payer)
+          .get(ref, String(scope.chainId), scope.payer)
       : db.prepare('SELECT * FROM resources WHERE ref = ?').get(ref)
   ) as ResourceRow | undefined
   return row ? fromRow(row) : undefined
@@ -134,10 +153,10 @@ export function findResourcesByCid(
   const rows = db
     .prepare(
       `SELECT * FROM resources
-       WHERE chain_id = ? AND payer = ? AND (piece_cid = ? OR root_cid = ?)
+       WHERE chain_id = ? AND lower(payer) = ? AND (piece_cid = ? OR root_cid = ?)
        ORDER BY created_at DESC`
     )
-    .all(scope.chainId, scope.payer, cid, cid) as ResourceRow[]
+    .all(String(scope.chainId), scope.payer, cid, cid) as ResourceRow[]
   return rows.map(fromRow)
 }
 
@@ -162,12 +181,12 @@ function queryResourceCopies(
          json_extract(c.value, '$.dataSetId') AS data_set_id,
          json_extract(c.value, '$.pieceId') AS piece_id
        FROM resources r, json_each(r.copies) c
-       WHERE r.chain_id = ? AND r.payer = ?
+       WHERE r.chain_id = ? AND lower(r.payer) = ?
          AND json_extract(c.value, '$.dataSetId')
            IN (SELECT value FROM json_each(?))`
     )
     .all(
-      scope.chainId,
+      String(scope.chainId),
       scope.payer,
       JSON.stringify([...new Set(dataSetIds)])
     ) as ResourceCopyRow[]

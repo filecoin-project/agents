@@ -31,8 +31,8 @@ export default defineHandler(ls, async (ctx) => {
     : undefined
   return ctx.ok({
     network: app.network,
-    address,
-    rootAddress: credentials.rootAddress,
+    sessionAddress: address.toLowerCase(),
+    rootAddress: credentials.rootAddress.toLowerCase(),
     ...(status?.source ? { source: status.source } : {}),
     ...(status?.groupKeyId ? { groupKeyId: status.groupKeyId } : {}),
     grants: status?.grants ?? [],

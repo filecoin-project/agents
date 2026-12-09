@@ -41,7 +41,7 @@ export const inspect = defineCommand({
       .object({
         providerId: z.string(),
         name: z.string().optional(),
-        serviceURL: z.string().optional(),
+        serviceUrl: z.string().optional(),
       })
       .optional(),
     pieces: z.array(dataSetPiece),
@@ -55,7 +55,7 @@ export const inspect = defineCommand({
   human: ({ dataSet: ds, provider, pieces, nextCursor }) =>
     [
       `data set ${ds.dataSetId}${ds.deleted ? ' (deleted)' : ''}`,
-      `provider: ${provider ? `${provider.providerId} ${provider.name ?? ''} ${provider.serviceURL ?? ''}`.trim() : (ds.providerId ?? '?')}`,
+      `provider: ${provider ? `${provider.providerId} ${provider.name ?? ''} ${provider.serviceUrl ?? ''}`.trim() : (ds.providerId ?? '?')}`,
       ...(ds.source ? [`source: ${ds.source}`] : []),
       `ipfs indexing: ${ds.withIpfsIndexing ? 'yes' : 'no'}`,
       `rail: ${ds.pdpRailId}`,
@@ -65,7 +65,7 @@ export const inspect = defineCommand({
         [
           `  ${p.pieceId.padEnd(6)}`,
           p.pieceCid ?? '?',
-          p.rawSize ? formatBytes(Number(p.rawSize)) : '',
+          p.size === undefined ? '' : formatBytes(p.size),
           p.resourceRef ?? '',
           p.removed ? 'removed' : '',
         ]

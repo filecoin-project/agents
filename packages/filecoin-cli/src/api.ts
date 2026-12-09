@@ -75,7 +75,7 @@ export function toPiece(piece: Piece) {
   return {
     pieceId: piece.pieceId,
     pieceCid: present(piece.pieceCid),
-    rawSize: piece.size == null ? undefined : String(piece.size),
+    size: present(piece.size),
     metadata: piece.metadata ?? {},
     removed: piece.removed ?? false,
     addedAtBlock: present(piece.addedAtBlock),

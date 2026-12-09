@@ -355,7 +355,7 @@ test('logout of an approved key returns the console revoke link', async () => {
     data: {
       network,
       removed: false,
-      address: '0x2222222222222222222222222222222222222222',
+      sessionAddress: '0x2222222222222222222222222222222222222222',
       revokeUrl: data.revokeUrl,
       expiresAt: data.expiresAt,
     },
