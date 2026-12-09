@@ -8,6 +8,11 @@
  * @module
  */
 
+import {
+  encryptPlan,
+  type OwnerSigner,
+  planInnerCar,
+} from '@filecoin-project/encryption'
 import type { Cid } from '@filecoin-project/unixfs'
 import { CarWriter } from '@ipld/car'
 import { importer } from 'ipfs-unixfs-importer'
@@ -106,6 +111,74 @@ export async function childOf(dag: Dag, name: string): Promise<CID> {
   return CID.decode(child.bytes)
 }
 
+/** The encrypted envelope and metadata produced by {@link sealFiles}. */
+export interface SealedFiles {
+  envelope: Uint8Array
+  labels: Awaited<ReturnType<typeof encryptPlan>>['labels']
+  dataSetMetadata: Record<string, string>
+  commitment: string
+}
+
+/**
+ * Encrypt an in-memory folder tree as a Filecoin Encryption Envelope owned by
+ * `owner`. Every path in `tree` must start with the same root folder name.
+ *
+ * @param owner - The owner signer.
+ * @param tree - Relative paths (under one root folder) to file contents.
+ */
+export async function sealFiles(
+  owner: OwnerSigner,
+  tree: Record<string, string | Uint8Array>
+): Promise<SealedFiles> {
+  const encoder = new TextEncoder()
+  const paths = Object.keys(tree).sort()
+  const name = (paths[0] as string).split('/')[0] as string
+  const bytes = (rel: string): Uint8Array => {
+    const value = tree[`${name}/${rel}`] as string | Uint8Array
+    return typeof value === 'string' ? encoder.encode(value) : value
+  }
+  const source = {
+    async *stream(path: string) {
+      yield bytes(path)
+    },
+    read: (path: string, offset: number, length: number) =>
+      Promise.resolve(bytes(path).slice(offset, offset + length)),
+  }
+  const plan = await planInnerCar(
+    {
+      type: 'directory',
+      name,
+      entries: paths.map((path) => {
+        const rel = path.slice(name.length + 1)
+        return { type: 'file' as const, path: rel, size: bytes(rel).length }
+      }),
+    },
+    source
+  )
+  const result = await encryptPlan(plan, source, {
+    credentials: { owner },
+    dataSets: [],
+  })
+  return {
+    envelope: await collect(result.envelope),
+    labels: result.labels,
+    dataSetMetadata: result.dataSetMetadata as Record<string, string>,
+    commitment: result.dataSetMetadata['foc/kc'] as string,
+  }
+}
+
+/**
+ * Format an HTTP(S) origin as an IPFS multiaddr for delegated routing answers.
+ *
+ * @param origin - An `http:` or `https:` origin.
+ */
+export function multiaddr(origin: string): string {
+  const { hostname, port, protocol } = new URL(origin)
+  const scheme = protocol === 'https:' ? 'https' : 'http'
+  const host = /^\d+\.\d+\.\d+\.\d+$/.test(hostname) ? 'ip4' : 'dns'
+  return `/${host}/${hostname}/tcp/${port || (scheme === 'https' ? 443 : 80)}/${scheme}`
+}
+
 /** Deterministic bytes: byte `i` is a function of `i` and `seed`. */
 export function pattern(length: number, seed = 1): Uint8Array {
   const out = new Uint8Array(length)
@@ -168,23 +241,27 @@ const reader = (blocks: Map<string, Uint8Array>): Retrieval =>
     },
   }) as unknown as Retrieval
 
-/** The blocks a trustless gateway sends for a CAR request, depth-first with duplicates. */
-async function* carBlocks(
+/**
+ * The blocks a trustless gateway sends for a CAR request, depth-first with
+ * duplicates, or `undefined` when `path` does not resolve.
+ */
+async function carBlocks(
   blocks: Map<string, Uint8Array>,
   cid: CID,
   path: string[],
   scope: string,
   range: [number, number] | undefined
-): AsyncGenerator<{ cid: CID; bytes: Uint8Array }> {
+): Promise<{ cid: CID; bytes: Uint8Array }[] | undefined> {
   const get = reader(blocks)
   const block = async (id: Cid) => ({
     cid: CID.decode(id.bytes),
     bytes: await get.get(id),
   })
+  const out: { cid: CID; bytes: Uint8Array }[] = []
   let node: Node = decodeNode(cid, await get.get(cid))
-  yield await block(cid)
+  out.push(await block(cid))
   for (const name of path) {
-    if (node.kind !== 'directory') return
+    if (node.kind !== 'directory') return undefined
     // A HAMT lookup reads the shards on the way, which the CAR carries too.
     const seen: Cid[] = []
     const tracing = {
@@ -195,42 +272,41 @@ async function* carBlocks(
       },
     } as unknown as Retrieval
     const next = await lookup(tracing, node, name)
-    for (const shard of seen) yield await block(shard)
-    if (next == null) return
+    for (const shard of seen) out.push(await block(shard))
+    if (next == null) return undefined
     node = decodeNode(next, await get.get(next))
-    yield await block(next)
+    out.push(await block(next))
   }
-  if (scope === 'block') return
-  async function* shards(
-    dir: DirectoryNode
-  ): AsyncGenerator<{ cid: CID; bytes: Uint8Array }> {
+  if (scope === 'block') return out
+  const shards = async (dir: DirectoryNode): Promise<void> => {
     if (dir.fanout == null) return
     const pad = (dir.fanout - 1).toString(16).length
     for (const link of dir.links) {
       if ((link.name ?? '').length !== pad) continue
-      yield await block(link.hash)
-      yield* shards(
+      out.push(await block(link.hash))
+      await shards(
         decodeNode(link.hash, await get.get(link.hash)) as DirectoryNode
       )
     }
   }
-  async function* file(
+  const file = async (
     parent: Extract<Node, { kind: 'file' }>,
     base: number
-  ): AsyncGenerator<{ cid: CID; bytes: Uint8Array }> {
+  ): Promise<void> => {
     let position = base + parent.data.length
     for (const link of parent.links) {
       const at = position
       position += link.size
       if (range != null && (at + link.size <= range[0] || at > range[1]))
         continue
-      yield await block(link.cid)
+      out.push(await block(link.cid))
       const child = decodeNode(link.cid, await get.get(link.cid))
-      if (child.kind === 'file') yield* file(child, at)
+      if (child.kind === 'file') await file(child, at)
     }
   }
-  if (node.kind === 'directory') yield* shards(node)
-  else yield* file(node, 0)
+  if (node.kind === 'directory') await shards(node)
+  else await file(node, 0)
+  return out
 }
 
 /**
@@ -260,18 +336,14 @@ export function fakeWeb(
     signal: AbortSignal | undefined
   ): Promise<Response> => {
     if (url.origin === router) {
-      const lines = Object.keys(providers).map((origin) => {
-        const { hostname, port, protocol } = new URL(origin)
-        const scheme = protocol === 'https:' ? 'https' : 'http'
-        const host = /^\d+\.\d+\.\d+\.\d+$/.test(hostname) ? 'ip4' : 'dns'
-        const addr = `/${host}/${hostname}/tcp/${port || (scheme === 'https' ? 443 : 80)}/${scheme}`
-        return JSON.stringify({
+      const lines = Object.keys(providers).map((origin) =>
+        JSON.stringify({
           Schema: 'peer',
-          ID: `12D3Koo${hostname}`,
-          Addrs: [addr],
+          ID: `12D3Koo${new URL(origin).hostname}`,
+          Addrs: [multiaddr(origin)],
           Protocols: ['transport-ipfs-gateway-http'],
         })
-      })
+      )
       log.push({ origin: router, kind: 'routing', url: url.href, status: 200 })
       return new Response(`${lines.join('\n')}\n`, {
         headers: { 'content-type': 'application/x-ndjson' },
@@ -337,30 +409,14 @@ export function fakeWeb(
       range = [Number(from), to === '*' ? Number.MAX_SAFE_INTEGER : Number(to)]
     }
     // A path that does not resolve is a 404, as frisbii answers it.
-    const sequence: { cid: CID; bytes: Uint8Array }[] = []
-    for await (const block of carBlocks(
+    const sequence = await carBlocks(
       blocks,
       cid,
       path,
       url.searchParams.get('dag-scope') ?? 'all',
       range
-    ))
-      sequence.push(block)
-    const resolved = await (async () => {
-      let node = decodeNode(
-        cid,
-        blocks.get(cid.toString()) ??
-          (blocks.get(cid.toV1().toString()) as Uint8Array)
-      )
-      for (const name of path) {
-        if (node.kind !== 'directory') return false
-        const next = await lookup(reader(blocks), node, name)
-        if (next == null) return false
-        node = decodeNode(next, await reader(blocks).get(next))
-      }
-      return true
-    })()
-    if (!resolved) {
+    )
+    if (sequence == null) {
       served(404)
       return new Response('path not found', { status: 404 })
     }

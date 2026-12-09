@@ -60,6 +60,8 @@ export interface NetworkOptions {
   maxMemoryBytes?: number
   /** Milliseconds an open CAR may go without delivering its next block. Defaults to 15 seconds. */
   carIdleMs?: number
+  /** Milliseconds to wait for one provider's response headers before asking the next one too. Defaults to 1.5 seconds. */
+  hedgeMs?: number
 }
 
 /** Milliseconds a provider list stays fresh. */
@@ -248,6 +250,11 @@ export class Network {
   /** Milliseconds an open CAR may go without delivering its next block. */
   get carIdleMs(): number {
     return this.#options.carIdleMs ?? CAR_IDLE_MS
+  }
+
+  /** Milliseconds to wait for one provider's response headers before asking the next one too. */
+  get hedgeMs(): number {
+    return this.#options.hedgeMs ?? HEDGE_MS
   }
 
   /** The persistent store, when there is one. */
@@ -533,7 +540,8 @@ async function firstSuccess<T>(
   skip: (origin: string) => boolean,
   attempt: (origin: string, signal: AbortSignal) => Promise<T>,
   isFinal: (error: unknown) => boolean = () => false,
-  onFailure: (origin: string, error: unknown) => void = () => undefined
+  onFailure: (origin: string, error: unknown) => void = () => undefined,
+  hedgeMs: number = HEDGE_MS
 ): Promise<{ value: T; origin: string }> {
   signal.throwIfAborted()
   return await new Promise((resolve, reject) => {
@@ -604,7 +612,7 @@ async function firstSuccess<T>(
       const controller = new AbortController()
       running.set(origin, controller)
       clearTimeout(timer)
-      timer = setTimeout(() => void launch(), HEDGE_MS)
+      timer = setTimeout(() => void launch(), hedgeMs)
       // The next launch starts only now, after this origin is marked as tried.
       if (!providers.proven && running.size < RACE_WIDTH) void launch()
       const headers = setTimeout(
@@ -904,7 +912,8 @@ export class Retrieval {
         skip,
         attempt,
         isFinal,
-        onFailure
+        onFailure,
+        this.#network.hedgeMs
       )
     } catch (error) {
       if (
@@ -923,7 +932,8 @@ export class Retrieval {
           skip,
           attempt,
           isFinal,
-          onFailure
+          onFailure,
+          this.#network.hedgeMs
         )
       } catch (fallbackError) {
         if (

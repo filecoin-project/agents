@@ -12,25 +12,24 @@ import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import {
-  createShare,
-  encryptPlan,
-  type InnerCarInput,
-  type InputSource,
-  planInnerCar,
-} from '@filecoin-project/encryption'
+import { createShare } from '@filecoin-project/encryption'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import type { TestProject } from 'vitest/node'
 import { pieceLabel } from '../../src/shared/piece.ts'
 import {
   buildDag,
   childOf,
-  collect,
   type Dag,
   fakeWeb,
   pattern,
+  sealFiles,
 } from '../helpers/fixture.ts'
-import { carOf, pieceOf, type StoredPiece } from '../helpers/pieces.ts'
+import {
+  carOf,
+  fakePieceWeb,
+  pieceOf,
+  type StoredPiece,
+} from '../helpers/pieces.ts'
 
 /** The port `vite preview` serves the app on. */
 const APP_PORT = 4390
@@ -52,8 +51,6 @@ export interface E2eContext {
   envelope: string
   /** The root CID of a folder that holds that envelope. */
   envelopeFolder: string
-  /** The root CID of a folder that holds the envelope and a web page beside it. */
-  mixedFolder: string
   /** The private key of the wallet that owns the encrypted uploads. */
   ownerKey: `0x${string}`
   /** A share link that carries its key. */
@@ -82,20 +79,20 @@ export interface E2eContext {
 }
 
 /** The most bytes of a piece the app built for these tests downloads. */
-const MAX_PIECE_BYTES = 3 * 1024 * 1024
+const MAX_PIECE_BYTES = 128 * 1024
 
 /** What the fixture serves about pieces. */
 interface PieceFixture {
-  /** Every piece the provider holds, by PieceCID. */
-  held: Map<string, StoredPiece>
-  /** The network whose index lists each piece. One that is missing is in no index. */
+  /** Every piece the provider holds. */
+  held: StoredPiece[]
+  /** The network whose index lists each PieceCID. One that is missing is in no index. */
   network: Map<string, string>
   /** PieceCIDs the provider sends with one bit flipped. */
-  tampered: Set<string>
+  tampered: string[]
   /** CIDs for which the router lists no gateway. */
   unlisted: Set<string>
   /** Data set metadata on mainnet, by owner address in lowercase. */
-  dataSets: Map<string, Record<string, string>>
+  dataSets: Record<string, Record<string, string>>
 }
 
 declare module 'vitest' {
@@ -129,124 +126,14 @@ function tinyPdf(): string {
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#0b62d6"/></svg>'
 
-/** A folder in memory as the encryption package's input. */
-function memoryInput(tree: Record<string, string | Uint8Array>): {
-  input: InnerCarInput
-  source: InputSource
-} {
-  const encoder = new TextEncoder()
-  const paths = Object.keys(tree).sort()
-  const name = (paths[0] as string).split('/')[0] as string
-  const bytes = (rel: string): Uint8Array => {
-    const value = tree[`${name}/${rel}`] as string | Uint8Array
-    return typeof value === 'string' ? encoder.encode(value) : value
-  }
-  return {
-    input: {
-      type: 'directory',
-      name,
-      entries: paths.map((path) => {
-        const rel = path.slice(name.length + 1)
-        return { type: 'file' as const, path: rel, size: bytes(rel).length }
-      }),
-    },
-    source: {
-      async *stream(path) {
-        yield bytes(path)
-      },
-      read: (path, offset, length) =>
-        Promise.resolve(bytes(path).slice(offset, offset + length)),
-    },
-  }
-}
-
-/** The fake router, gateway, and resolver, over HTTP. */
+/** The fake router, gateway, piece API, and resolver, over HTTP. */
 async function startFixture(
   dags: Dag[],
   names: Record<string, string>,
   pieces: PieceFixture
 ) {
   let web: ReturnType<typeof fakeWeb> | undefined
-  /** Answer what the Filecoin API, a storage provider's piece routes, and IPNI's piece lookup answer. */
-  const servePiece = (
-    url: URL,
-    origin: string,
-    method: string | undefined
-  ):
-    | {
-        status: number
-        headers?: Record<string, string>
-        body?: Uint8Array | string
-      }
-    | undefined => {
-    const json = (body: unknown, status = 200) => ({
-      status,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const [, first, second, third] = url.pathname.split('/')
-    if (first === 'get' && second != null) {
-      const network = url.searchParams.get('network') ?? 'mainnet'
-      if (pieces.network.get(second) !== network)
-        return json({ error: { code: 'not_found' } }, 404)
-      return { status: 302, headers: { location: `${origin}/piece/${second}` } }
-    }
-    if (first === 'v1' && third === 'pieces') {
-      const cid = url.searchParams.get('cid') ?? ''
-      return json({
-        data:
-          pieces.network.get(cid) === second
-            ? [{ cid, removed: false, providerId: '1' }]
-            : [],
-      })
-    }
-    if (first === 'v1' && third === 'data-sets') {
-      const owner = url.searchParams.get('owner') ?? ''
-      const metadata = pieces.dataSets.get(owner)
-      return json({
-        data:
-          second === 'mainnet' && metadata != null
-            ? [{ dataSetId: '7', metadata, deleted: false }]
-            : [],
-        nextCursor: null,
-      })
-    }
-    if (first === 'v1' && third === 'providers')
-      return json({ data: { serviceUrl: origin, active: true } })
-    // Curio answers the old route with a redirect to the new one.
-    if (first === 'piece' && second != null)
-      return { status: 301, headers: { location: `/public/${second}` } }
-    if (first === 'public' && second != null) {
-      const piece = pieces.held.get(second)
-      if (piece == null) return { status: 404, body: 'not found' }
-      let { bytes } = piece
-      if (pieces.tampered.has(second)) {
-        bytes = bytes.slice()
-        const middle = bytes.length >> 1
-        bytes[middle] = (bytes[middle] as number) ^ 1
-      }
-      return {
-        status: 200,
-        headers: {
-          'content-type': 'application/octet-stream',
-          'content-length': String(bytes.length),
-          etag: `"${second}"`,
-        },
-        ...(method !== 'HEAD' && { body: bytes }),
-      }
-    }
-    if (url.pathname.startsWith('/routing/')) {
-      // No provider announces a piece endpoint, and the roots of some CARs have no gateway.
-      const cid = url.pathname.split('/').at(-1) ?? ''
-      if (
-        url.searchParams.get('filter-protocols')?.includes('piece-http') ===
-          true ||
-        pieces.unlisted.has(cid)
-      )
-        return json({ Providers: null }, 404)
-    }
-    return undefined
-  }
+  let pieceWeb: ReturnType<typeof fakePieceWeb> | undefined
   const server = createServer((request, response) => {
     void (async () => {
       const url = new URL(request.url ?? '/', `http://${request.headers.host}`)
@@ -278,26 +165,43 @@ async function startFixture(
         response.end(JSON.stringify(body))
         return
       }
-      const piece = servePiece(
-        url,
-        `http://${request.headers.host}`,
-        request.method
-      )
-      if (piece != null) {
-        response.writeHead(piece.status, { ...headers, ...piece.headers })
-        response.end(piece.body)
+      const isRouting = url.pathname.startsWith('/routing/')
+      const isPieceRoute =
+        /^\/(get|v1|piece|public)\//.test(url.pathname) ||
+        (isRouting &&
+          url.searchParams.get('filter-protocols')?.includes('piece-http') ===
+            true)
+      if (
+        isRouting &&
+        !isPieceRoute &&
+        pieces.unlisted.has(url.pathname.split('/').at(-1) ?? '')
+      ) {
+        response.writeHead(404, {
+          ...headers,
+          'content-type': 'application/json',
+        })
+        response.end(JSON.stringify({ Providers: null }))
         return
       }
-      const target = url.pathname.startsWith('/routing/')
-        ? `${web?.router}${url.pathname}${url.search}`
-        : url.href
       try {
-        const answer = await (web as ReturnType<typeof fakeWeb>).fetch(target)
+        const answer = isPieceRoute
+          ? await (pieceWeb as ReturnType<typeof fakePieceWeb>).fetch(url, {
+              method: request.method,
+            })
+          : await (web as ReturnType<typeof fakeWeb>).fetch(
+              isRouting
+                ? `${web?.router}${url.pathname}${url.search}`
+                : url.href
+            )
         answer.headers.forEach((value, key) => {
           headers[key] = value
         })
         response.writeHead(answer.status, headers)
-        response.end(Buffer.from(await answer.arrayBuffer()))
+        response.end(
+          request.method === 'HEAD'
+            ? undefined
+            : Buffer.from(await answer.arrayBuffer())
+        )
       } catch {
         response.writeHead(500, headers).end('fixture error')
       }
@@ -305,7 +209,21 @@ async function startFixture(
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const index: Record<string, Record<string, string[]>> = {}
+  for (const [cid, network] of pieces.network) {
+    index[network] ??= {}
+    index[network][cid] = [origin]
+  }
   web = fakeWeb(dags, { [origin]: {} })
+  pieceWeb = fakePieceWeb(pieces.held, {
+    providers: { [origin]: {} },
+    index,
+    tampered: pieces.tampered,
+    dataSets: pieces.dataSets,
+    api: origin,
+    router: origin,
+    redirects: 'manual',
+  })
   return { origin, web, close: () => server.close() }
 }
 
@@ -375,7 +293,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
 
   const ownerKey = generatePrivateKey()
   const owner = privateKeyToAccount(ownerKey)
-  const secret = memoryInput({
+  const sealed = await sealFiles(owner, {
     'secret/notes.md': '# Secret notes\n\nOnly for you.\n',
     'secret/index.html':
       '<!doctype html><title>Secret site</title><link rel="stylesheet" href="/style.css"><p id="secret">Decrypted page</p><a id="more" href="/more">More</a><script>parent.document.title = "scripted"</script>',
@@ -391,26 +309,11 @@ export default async function setup(project: TestProject): Promise<() => void> {
     'secret/src/code.ts': 'export const hidden = true\n',
     'secret/clip.webm': clip,
   })
-  const plan = await planInnerCar(secret.input, secret.source)
-  const sealed = await encryptPlan(plan, secret.source, {
-    credentials: { owner },
-    dataSets: [],
-  })
-  const envelopeBytes = await collect(sealed.envelope)
   const envelopeDag = await buildDag(
-    { 'encrypted.fee': envelopeBytes },
+    { 'encrypted.fee': sealed.envelope },
     { chunk: 64 * 1024, width: 174 }
   )
   const envelopeRoot = await childOf(envelopeDag, 'encrypted.fee')
-  // The same envelope beside a web page, whose script would run on the origin a wallet's link opens on.
-  const mixedDag = await buildDag(
-    {
-      'encrypted.fee': envelopeBytes,
-      'index.html':
-        '<!doctype html><title>Mixed</title><p id="mixed">Mixed</p>',
-    },
-    { chunk: 64 * 1024, width: 174 }
-  )
 
   // Pieces. The provider holds every one, and the API's index lists all but `unknown`.
   const pieceFolder = await buildDag(
@@ -421,16 +324,11 @@ export default async function setup(project: TestProject): Promise<() => void> {
     },
     { chunk: 64 * 1024, width: 174 }
   )
-  const pieceSecret = memoryInput({
+  const pieceSealed = await sealFiles(owner, {
     'vault/piece-notes.md': '# Piece secret\n\nStored as a piece.\n',
   })
-  const piecePlan = await planInnerCar(pieceSecret.input, pieceSecret.source)
-  const pieceSealed = await encryptPlan(piecePlan, pieceSecret.source, {
-    credentials: { owner },
-    dataSets: [],
-  })
   const pieceEnvelopeDag = await buildDag(
-    { 'encrypted.fee': await collect(pieceSealed.envelope) },
+    { 'encrypted.fee': pieceSealed.envelope },
     { chunk: 64 * 1024, width: 174 }
   )
   const stored = {
@@ -451,9 +349,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
     unknown: pieceOf(new TextEncoder().encode('not on chain yet\n'.repeat(8))),
   }
   const pieces: PieceFixture = {
-    held: new Map(
-      Object.values(stored).map((piece) => [piece.cid.toString(), piece])
-    ),
+    held: Object.values(stored),
     network: new Map(
       Object.entries(stored)
         .filter(([name]) => name !== 'unknown')
@@ -462,20 +358,17 @@ export default async function setup(project: TestProject): Promise<() => void> {
           name === 'file' ? 'calibration' : 'mainnet',
         ])
     ),
-    tampered: new Set([stored.tampered.cid.toString()]),
+    tampered: [stored.tampered.cid.toString()],
     // The encrypted CAR's root stays listed: a share must not offer the root's origin even then.
     unlisted: new Set([pieceFolder.root.toString()]),
     // The owner's data set records the commitment, so the wallet signs once.
-    dataSets: new Map([
-      [
-        owner.address.toLowerCase(),
-        sealed.dataSetMetadata as Record<string, string>,
-      ],
-    ]),
+    dataSets: {
+      [owner.address.toLowerCase()]: sealed.dataSetMetadata,
+    },
   }
 
   const fixture = await startFixture(
-    [site, folder, envelopeDag, mixedDag, redirects, brokenRedirects],
+    [site, folder, envelopeDag, redirects, brokenRedirects],
     {
       'site.test': `/ipfs/${site.root}`,
       'spa.test': `/ipfs/${redirects.root}`,
@@ -565,7 +458,6 @@ export default async function setup(project: TestProject): Promise<() => void> {
     brokenRedirects: brokenRedirects.root.toString(),
     envelope: envelopeRoot.toString(),
     envelopeFolder: envelopeDag.root.toString(),
-    mixedFolder: mixedDag.root.toString(),
     ownerKey,
     shareLink: share.link,
     restrictedLink: restricted.link,

@@ -160,22 +160,19 @@ describe('parseAddressInput', () => {
 })
 
 describe('paths', () => {
-  it('reads an encoded slash as a separator', () => {
+  it('decodes, normalizes, and encodes segments, leaving malformed escapes intact', () => {
     expect(pathSegments('/a%2Fb.txt')).toStrictEqual(['a', 'b.txt'])
-    expect(pathSegments('/a%20b/%zz/c')).toStrictEqual(['a b', '%zz', 'c'])
+    expect(pathSegments('/a%20b//%zz/%E0%A4%A/c/')).toStrictEqual([
+      'a b',
+      '%zz',
+      '%E0%A4%A',
+      'c',
+    ])
     expect(pathSegments('//_fp/x')[0]).toBe('_fp')
     expect(pathSegments('/a%2F..%2Fb/./c')).toStrictEqual(['b', 'c'])
     // A `..` above the root names nothing, so it is an error and not the root.
     expect(() => pathSegments('/a%2F..%2F..%2Fb')).toThrow(/leaves the root/)
     expect(() => pathSegments('../b')).toThrow(/leaves the root/)
-  })
-
-  it('decodes and encodes segments', () => {
-    expect(pathSegments('/a%20b//c/%E0%A4%A/')).toStrictEqual([
-      'a b',
-      'c',
-      '%E0%A4%A',
-    ])
     expect(encodePath(['a b', 'c#d'])).toBe('/a%20b/c%23d')
     expect(encodePath([])).toBe('/')
   })

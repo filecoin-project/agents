@@ -1,14 +1,12 @@
 import {
-  encryptPlan,
   type OwnerSigner,
   openArchive,
   parseShareLink,
-  planInnerCar,
   shareKeyResolver,
 } from '@filecoin-project/encryption'
 import type { CID } from 'multiformats/cid'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   findCommitment,
   findUpload,
@@ -21,54 +19,19 @@ import {
   rememberSignatures,
   type Wallet,
   walletSigner,
+  watchWallets,
 } from '../src/app/wallet.ts'
 import { Gateway } from '../src/ipfs/gateway.ts'
 import { Network } from '../src/ipfs/network.ts'
 import {
   buildDag,
   childOf,
-  collect,
   type Dag,
   fakeWeb,
+  sealFiles,
 } from './helpers/fixture.ts'
 
 const VIEWER = 'https://root.example/_fp/share'
-
-/** An encrypted folder with one file, as filecoin-pin writes it, owned by `owner`. */
-async function sealed(
-  owner: OwnerSigner,
-  text: string
-): Promise<{
-  envelope: Uint8Array
-  labels: Record<string, unknown>
-  commitment: string
-}> {
-  const bytes = new TextEncoder().encode(text)
-  const source = {
-    async *stream() {
-      yield bytes
-    },
-    read: (_path: string, offset: number, length: number) =>
-      Promise.resolve(bytes.slice(offset, offset + length)),
-  }
-  const plan = await planInnerCar(
-    {
-      type: 'directory',
-      name: 'vault',
-      entries: [{ type: 'file', path: 'notes.md', size: bytes.length }],
-    },
-    source
-  )
-  const result = await encryptPlan(plan, source, {
-    credentials: { owner },
-    dataSets: [],
-  })
-  return {
-    envelope: await collect(result.envelope),
-    labels: result.labels as unknown as Record<string, unknown>,
-    commitment: result.dataSetMetadata['foc/kc'] as string,
-  }
-}
 
 /** A signer that counts what the wallet is asked. */
 function counting(signer: OwnerSigner): OwnerSigner & { asked: number } {
@@ -90,7 +53,9 @@ const stranger = privateKeyToAccount(generatePrivateKey())
 
 /** One upload stored three ways, and a plain folder. */
 async function fixtures() {
-  const { envelope, labels, commitment } = await sealed(owner, '# Secret\n')
+  const { envelope, labels, commitment } = await sealFiles(owner, {
+    'vault/notes.md': '# Secret\n',
+  })
   const options = { chunk: 64 * 1024, width: 174 }
   const bare = await buildDag({ 'encrypted.fee': envelope }, options)
   const mixed = await buildDag(
@@ -102,14 +67,18 @@ async function fixtures() {
   )
   const plain = await buildDag({ 'readme.md': '# Plain\n' }, options)
   // The other upload's salt in this upload's header: its key would open the other one.
-  const other = await sealed(owner, '# Other\n')
+  const other = await sealFiles(owner, { 'vault/notes.md': '# Other\n' })
   const salt = (value: Record<string, unknown>): Uint8Array => {
     const raw = value['foc/salt']
     return typeof raw === 'string'
       ? new TextEncoder().encode(raw)
       : (raw as Uint8Array)
   }
-  const forgedBytes = replace(envelope, salt(labels), salt(other.labels))
+  const forgedBytes = replace(
+    envelope,
+    salt(labels as unknown as Record<string, unknown>),
+    salt(other.labels as unknown as Record<string, unknown>)
+  )
   const forged = await buildDag({ 'encrypted.fee': forgedBytes }, options)
   const dags: Dag[] = [bare, mixed, plain, forged]
   const gateway = new Gateway(
@@ -126,7 +95,9 @@ async function fixtures() {
     plain: plain.root,
     forged: await childOf(forged, 'encrypted.fee'),
     commitment,
-    groupKeyId: labels['foc/gkid'] as string,
+    groupKeyId: (labels as unknown as Record<string, unknown>)[
+      'foc/gkid'
+    ] as string,
   }
 }
 
@@ -266,24 +237,6 @@ describe('opening an upload with the owner wallet', async () => {
     ).toBe('wrong-key')
   })
 
-  it('maps a declined signature', async () => {
-    const declining: OwnerSigner = {
-      address: owner.address,
-      signTypedData: () =>
-        Promise.reject(
-          Object.assign(new Error('User rejected the request.'), {
-            code: 4001,
-          })
-        ),
-    }
-    const upload = await findUpload(content.gateway, content.file)
-    expect(
-      await failure(
-        shareWithOwner(upload, rememberSignatures(declining), VIEWER)
-      )
-    ).toBe('declined')
-  })
-
   it('signs once with the recorded commitment', async () => {
     const wallet = counting(owner)
     const upload = await findUpload(content.gateway, content.file)
@@ -377,6 +330,42 @@ describe('opening an upload with the owner wallet', async () => {
       content.commitment
     ).catch((caught: unknown) => toUnlockError(caught))
     expect(error).toMatchObject({ code: 'declined' })
+  })
+
+  it('discovers a wallet that announces itself after the initial discovery window', () => {
+    const hadWindow = 'window' in globalThis
+    if (!hadWindow)
+      (globalThis as unknown as { window?: EventTarget }).window =
+        new EventTarget()
+    vi.useFakeTimers()
+    const updates: Wallet[][] = []
+    let stop: (() => void) | undefined
+    try {
+      stop = watchWallets((wallets) => updates.push(wallets))
+      vi.advanceTimersByTime(400)
+      expect(updates).toStrictEqual([[]])
+      window.dispatchEvent(
+        new CustomEvent('eip6963:announceProvider', {
+          detail: {
+            info: {
+              uuid: 'late-wallet',
+              name: 'Late Wallet',
+              icon: '',
+              rdns: 'late.wallet',
+            },
+            provider: { request: async () => [] },
+          },
+        })
+      )
+      expect(updates.at(-1)?.map((w) => w.info.rdns)).toStrictEqual([
+        'late.wallet',
+      ])
+    } finally {
+      stop?.()
+      vi.useRealTimers()
+      if (!hadWindow)
+        delete (globalThis as unknown as { window?: EventTarget }).window
+    }
   })
 })
 
