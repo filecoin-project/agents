@@ -637,7 +637,7 @@ export interface components {
             /** @description Whether any permission is unexpired */
             active: boolean;
             /**
-             * @description Latest permission expiry; null when every permission is revoked
+             * @description Latest permission expiry; null when every permission is revoked. An expiry later than the year 275760 is +275760-09-13T00:00:00.000Z
              * @example 2026-12-01T20:31:00.000Z
              */
             expiresAt: string | null;
@@ -657,7 +657,7 @@ export interface components {
              */
             name: string | null;
             /**
-             * @description ISO 8601 expiry; null when revoked or later than the year 275760
+             * @description ISO 8601 expiry; null when revoked. An expiry later than the year 275760 is +275760-09-13T00:00:00.000Z
              * @example 2026-12-01T20:31:00.000Z
              */
             expiresAt: string | null;
@@ -686,7 +686,7 @@ export interface components {
              */
             sessionAddress: string;
             /**
-             * @description ISO 8601 expiry; null when revoked or later than the year 275760
+             * @description ISO 8601 expiry; null when revoked. An expiry later than the year 275760 is +275760-09-13T00:00:00.000Z
              * @example 2026-12-01T20:31:00.000Z
              */
             expiresAt: string | null;
