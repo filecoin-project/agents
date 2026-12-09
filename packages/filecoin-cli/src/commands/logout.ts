@@ -16,10 +16,12 @@ export const logout = defineCommand({
     removed: z
       .boolean()
       .describe('False when no session key was saved for the network'),
-    address: z
+    sessionAddress: z
       .string()
       .optional()
-      .describe('Forgotten session key address, or the last one forgotten'),
+      .describe(
+        'Forgotten session key address, or the last one forgotten, lowercase'
+      ),
     revokeUrl: z
       .string()
       .optional()
@@ -35,11 +37,11 @@ export const logout = defineCommand({
   idempotent: true,
   human: (data) => {
     const lines = data.removed
-      ? [`Forgot session key ${data.address} on ${data.network}.`]
+      ? [`Forgot session key ${data.sessionAddress} on ${data.network}.`]
       : [`No session key on ${data.network}.`]
     if (data.revokeUrl) {
       if (!data.removed) {
-        lines.push(`The last forgotten key is ${data.address}.`)
+        lines.push(`The last forgotten key is ${data.sessionAddress}.`)
       }
       const expiry = data.expiresAt
         ? ` The first scope expires at ${data.expiresAt}.`

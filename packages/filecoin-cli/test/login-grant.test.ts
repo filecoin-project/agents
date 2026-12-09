@@ -773,8 +773,8 @@ describe('filecoin grants import', () => {
     const result = await grantsCmd(['import', grant])
     assert.equal(hooks.requests, 0, 'grants import makes no chain RPC')
     assert.equal(result.error, undefined, String(result.error?.message))
-    assert.equal(result.data?.address, key.address)
-    assert.equal(result.data?.rootAddress, OWNER)
+    assert.equal(result.data?.sessionAddress, key.address.toLowerCase())
+    assert.equal(result.data?.rootAddress, OWNER.toLowerCase())
     assert.equal(result.data?.groupKeyId, GROUP_KEY)
     assert.deepEqual(result.data?.grants, [
       { expiresAt: saved().grants?.[0]?.expiresAt },
@@ -1150,8 +1150,8 @@ describe('filecoin grants ls', () => {
     assert.equal(empty.error, undefined)
     assert.deepEqual(empty.data, {
       network: 'calibration',
-      address: key.address,
-      rootAddress: OWNER,
+      sessionAddress: key.address.toLowerCase(),
+      rootAddress: OWNER.toLowerCase(),
       grants: [],
     })
 

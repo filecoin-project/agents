@@ -31,8 +31,8 @@ export const ls = defineCommand({
   secrets: ['sessionKey'],
   output: z.object({
     network: z.string(),
-    address: z.string().describe('Session key address'),
-    rootAddress: z.string().describe('Wallet that authorized it'),
+    sessionAddress: z.string().describe('Session key address, lowercase'),
+    rootAddress: z.string().describe('Wallet that authorized it, lowercase'),
     source: z
       .enum(['input', 'config'])
       .optional()

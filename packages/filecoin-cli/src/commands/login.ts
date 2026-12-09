@@ -101,8 +101,8 @@ export const login = defineCommand({
   secrets: ['sessionKey'],
   output: z.object({
     network: z.string(),
-    address: z.string().describe('Session key address'),
-    rootAddress: z.string().describe('Wallet that authorized it'),
+    sessionAddress: z.string().describe('Session key address, lowercase'),
+    rootAddress: z.string().describe('Wallet that authorized it, lowercase'),
     scopes: z.array(z.enum(SCOPE_IDS)).describe('Granted scopes'),
     expiresAt: z.string().optional().describe('Earliest scope expiry'),
     encryption: z

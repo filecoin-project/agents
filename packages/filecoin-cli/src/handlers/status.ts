@@ -39,7 +39,7 @@ export default defineHandler(status, async (ctx) => {
         network: app.network,
         session: {
           state: 'pending',
-          ...(session ? { address: session.address } : {}),
+          ...(session ? { sessionAddress: session.address.toLowerCase() } : {}),
           url,
         },
       })
@@ -88,8 +88,8 @@ export default defineHandler(status, async (ctx) => {
     session: {
       state: 'active',
       source: credentials.source,
-      address: signer,
-      rootAddress: root,
+      sessionAddress: signer.toLowerCase(),
+      rootAddress: root.toLowerCase(),
       scopes,
       ...(encryption ? { encryption } : {}),
     },

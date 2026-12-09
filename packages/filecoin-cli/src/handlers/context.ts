@@ -94,7 +94,10 @@ export async function appFor(
 export function accountScope(app: App): AccountScope {
   const credentials = resolveCredentials(app)
   if (!credentials) throw notLoggedIn(app.network)
-  return { chainId: app.chain.id.toString(), payer: credentials.rootAddress }
+  return {
+    chainId: app.chain.id,
+    payer: credentials.rootAddress.toLowerCase(),
+  }
 }
 
 /**
@@ -111,8 +114,8 @@ export async function jobContext(
   return {
     db: app.db(),
     backend: createSynapseBackend(app, sessionKey),
-    chainId: app.chain.id.toString(),
-    payer: sessionKey.rootAddress,
+    chainId: app.chain.id,
+    payer: sessionKey.rootAddress.toLowerCase(),
     apiUrl: app.apiUrl,
     stagingDir: app.stagingDir,
     signal: ctx.signal,

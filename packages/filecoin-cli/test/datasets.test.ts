@@ -175,14 +175,14 @@ test('datasets inspect links pieces to managed resources', async () => {
   assert.deepEqual(data.provider, {
     providerId: '9',
     name: 'ezpdpz-calib',
-    serviceURL: 'https://calib.ezpdpz.net',
+    serviceUrl: 'https://calib.ezpdpz.net',
   })
   assert.equal((data.dataSet as Record<string, unknown>).pdpEndEpoch, undefined)
   assert.deepEqual(data.pieces, [
     {
       pieceId: '0',
       pieceCid: 'bafkzcibpiece0',
-      rawSize: '2048',
+      size: 2048,
       metadata: {},
       removed: false,
       addedAtBlock: '3000002',
@@ -191,7 +191,7 @@ test('datasets inspect links pieces to managed resources', async () => {
     {
       pieceId: '1',
       pieceCid: 'bafkzcibpiece1',
-      rawSize: '2048',
+      size: 2048,
       metadata: {},
       removed: false,
       addedAtBlock: '3000002',

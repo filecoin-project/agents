@@ -99,7 +99,8 @@ export type JobPhase =
 export type JobContext = {
   db: DatabaseSync
   backend: StorageBackend
-  chainId: string
+  chainId: number
+  /** Lowercase address of the paying wallet. */
   payer: string
   /** filecoin-api origin for retrieval links. */
   apiUrl: string
@@ -865,7 +866,7 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
         providerId: placement.providerId.toString(),
         dataSetId: committed.dataSetId.toString(),
         pieceId: committed.pieceId.toString(),
-        serviceURL: placement.serviceURL,
+        serviceUrl: placement.serviceURL,
       },
       ...(secondary.copy ? [secondary.copy] : []),
     ],
@@ -1143,7 +1144,7 @@ export async function planRemoval(
       }
       const removal: Removal = {
         providerId: copy.providerId,
-        serviceURL: copy.serviceURL,
+        serviceURL: copy.serviceUrl,
         dataSetId: copy.dataSetId,
         pieceId: copy.pieceId,
         ...(copy.resourceRef ? { resourceRef: copy.resourceRef } : {}),

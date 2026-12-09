@@ -28,7 +28,7 @@ export const status = defineCommand({
     session: z.object({
       state: z.enum(['none', 'pending', 'active']),
       source: z.enum(['env', 'config']).optional(),
-      address: z.string().optional(),
+      sessionAddress: z.string().optional(),
       rootAddress: z.string().optional(),
       url: z.string().optional().describe('Approval link of a pending login'),
       scopes: z

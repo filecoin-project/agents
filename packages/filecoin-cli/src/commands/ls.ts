@@ -46,7 +46,7 @@ export const ls = defineCommand({
           ...data.pieces.map((p) =>
             [
               `${p.dataSetId}/${p.pieceId}`.padEnd(12),
-              (p.rawSize ? formatBytes(Number(p.rawSize)) : '?').padStart(10),
+              (p.size === undefined ? '?' : formatBytes(p.size)).padStart(10),
               p.name ?? '',
               p.resourceRef ?? '',
               p.rootCid ?? p.pieceCid ?? '',

@@ -5,7 +5,7 @@ import { ErrorCodes, notFound } from '../errors.ts'
 import type { SecondaryCheckpoint } from '../storage/secondary-copy.ts'
 import { decodeCursor, type Page, toPage } from './cursor.ts'
 import { createId } from './ids.ts'
-import type { AccountScope } from './resources.ts'
+import { type AccountScope, readCopy } from './resources.ts'
 
 /** Canonical saved command. */
 export type OperationAction = 'put' | 'delete'
@@ -134,7 +134,8 @@ export type Operation = {
   action: OperationAction
   /** Absent for a delete whose pieces no managed resource holds. */
   resourceRef?: string
-  chainId: string
+  chainId: number
+  /** Lowercase address of the wallet that pays. */
   payer: string
   executionStatus: ExecutionStatus
   phase: Phase
@@ -163,18 +164,32 @@ type OperationRow = {
   updated_at: string
 }
 
+/**
+ * Parse a saved {@link Checkpoint}. A second copy saved by an earlier CLI
+ * version names its provider endpoint `serviceURL`; {@link readCopy} reads it.
+ */
+function readCheckpoint(json: string): Checkpoint {
+  const checkpoint = JSON.parse(json) as Checkpoint
+  const secondary = checkpoint.secondary
+  if (!secondary?.copy) return checkpoint
+  return {
+    ...checkpoint,
+    secondary: { ...secondary, copy: readCopy(secondary.copy) },
+  }
+}
+
 /** Convert a database row to an {@link Operation}. */
 function fromRow(row: OperationRow): Operation {
   return {
     id: row.id,
     action: row.action,
     ...(row.resource_ref == null ? {} : { resourceRef: row.resource_ref }),
-    chainId: row.chain_id,
-    payer: row.payer,
+    chainId: Number(row.chain_id),
+    payer: row.payer.toLowerCase(),
     executionStatus: row.execution_status,
     phase: row.phase,
     input: JSON.parse(row.input) as OperationInput,
-    checkpoint: JSON.parse(row.checkpoint) as Checkpoint,
+    checkpoint: readCheckpoint(row.checkpoint),
     ...(row.pid == null ? {} : { pid: row.pid }),
     ...(row.error ? { error: row.error } : {}),
     createdAt: row.created_at,
@@ -191,7 +206,7 @@ export type CreateOperationOptions = {
   id?: string | undefined
   action: OperationAction
   resourceRef?: string | undefined
-  chainId: string
+  chainId: number
   payer: string
   input: OperationInput
   checkpoint?: Checkpoint
@@ -212,8 +227,8 @@ export function createOperation(
     id,
     options.action,
     options.resourceRef ?? null,
-    options.chainId,
-    options.payer,
+    String(options.chainId),
+    options.payer.toLowerCase(),
     JSON.stringify(options.input),
     JSON.stringify(options.checkpoint ?? {}),
     now,
@@ -232,9 +247,9 @@ export function getOperation(
     scope
       ? db
           .prepare(
-            'SELECT * FROM operations WHERE id = ? AND chain_id = ? AND payer = ?'
+            'SELECT * FROM operations WHERE id = ? AND chain_id = ? AND lower(payer) = ?'
           )
-          .get(id, scope.chainId, scope.payer)
+          .get(id, String(scope.chainId), scope.payer)
       : db.prepare('SELECT * FROM operations WHERE id = ?').get(id)
   ) as OperationRow | undefined
   return row ? fromRow(row) : undefined
@@ -242,7 +257,8 @@ export function getOperation(
 
 /** Options for {@link listOperations}. */
 export type ListOperationsOptions = {
-  chainId: string
+  chainId: number
+  /** Lowercase payer address. */
   payer: string
   limit: number
   /** `nextCursor` of the previous page. */
@@ -263,13 +279,13 @@ export function listOperations(
   const rows = db
     .prepare(
       `SELECT * FROM operations
-       WHERE chain_id = ? AND payer = ? ${options.incomplete ? "AND execution_status != 'completed'" : ''}
+       WHERE chain_id = ? AND lower(payer) = ? ${options.incomplete ? "AND execution_status != 'completed'" : ''}
        ${after ? 'AND (updated_at, id) < (?, ?)' : ''}
        ORDER BY updated_at DESC, id DESC
        LIMIT ?`
     )
     .all(
-      options.chainId,
+      String(options.chainId),
       options.payer,
       ...(after ?? []),
       options.limit + 1

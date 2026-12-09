@@ -22,7 +22,7 @@ export const inspect = defineCommand({
       .string()
       .optional()
       .describe('Absent for a delete whose pieces no managed resource holds'),
-    chainId: z.string(),
+    chainId: z.number().int(),
     payer: z.string(),
     executionStatus,
     phase: z.string(),

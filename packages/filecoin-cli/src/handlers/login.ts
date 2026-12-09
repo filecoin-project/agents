@@ -49,7 +49,9 @@ import { appFor } from './context.ts'
 /** Result of a completed login. */
 type LoginResult = {
   network: string
-  address: string
+  /** Lowercase session key address. */
+  sessionAddress: string
+  /** Lowercase address of the wallet that authorized the key. */
   rootAddress: string
   scopes: ScopeId[]
   expiresAt?: string
@@ -140,8 +142,8 @@ function loginResult(
   const encryption = encryptionOf(session)
   return {
     network: app.network,
-    address: session.address,
-    rootAddress: grants.root,
+    sessionAddress: session.address.toLowerCase(),
+    rootAddress: grants.root.toLowerCase(),
     scopes: grants.granted,
     ...(grants.expiresAt
       ? { expiresAt: new Date(Number(grants.expiresAt) * 1000).toISOString() }

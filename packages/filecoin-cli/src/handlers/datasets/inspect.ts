@@ -71,7 +71,7 @@ export default defineHandler(inspect, async (ctx) => {
             providerId: provider.data.providerId,
             ...(provider.data.name ? { name: provider.data.name } : {}),
             ...(provider.data.serviceUrl
-              ? { serviceURL: provider.data.serviceUrl }
+              ? { serviceUrl: provider.data.serviceUrl }
               : {}),
           },
         }

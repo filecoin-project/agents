@@ -90,8 +90,8 @@ async function indexedCopies(
   ])
   return pieces.map((piece, index) => {
     const providerId = providerIds[index] as string
-    const serviceURL = urls.get(providerId)
-    if (!serviceURL) {
+    const serviceUrl = urls.get(providerId)
+    if (!serviceUrl) {
       throw notFound(
         `filecoin-api has no service URL for provider ${providerId}.`
       )
@@ -101,7 +101,7 @@ async function indexedCopies(
       providerId,
       dataSetId: piece.dataSetId,
       pieceId: piece.pieceId,
-      serviceURL,
+      serviceUrl,
       ...(source ? { source } : {}),
     }
   })

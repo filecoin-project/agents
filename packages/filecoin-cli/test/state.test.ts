@@ -20,7 +20,7 @@ import {
 } from '../src/state/resources.ts'
 import { tempDir } from './helpers.ts'
 
-const scope = { chainId: '314159', payer: '0xabc' }
+const scope = { chainId: 314159, payer: '0xabc' }
 
 /** A resource fixture. */
 function resource(ref: string, createdAt: string): Resource {
@@ -37,7 +37,7 @@ function resource(ref: string, createdAt: string): Resource {
         providerId: '1',
         dataSetId: '2',
         pieceId: '3',
-        serviceURL: 'https://sp',
+        serviceUrl: 'https://sp',
       },
     ],
     url: 'https://sp/ipfs/root/',
@@ -84,6 +84,48 @@ test('resources round-trip and look up by ref or CID within scope', async () => 
   const pending = { ...a, status: 'removal_pending' as const }
   saveResource(db, pending)
   assert.equal(getResource(db, 'res_a', scope)?.status, 'removal_pending')
+  db.close()
+})
+
+test('rows saved by earlier versions read with serviceUrl and a lowercase payer', async () => {
+  const db = openDatabase(await tempDir())
+  const legacy = {
+    providerId: '1',
+    dataSetId: '2',
+    pieceId: '3',
+    serviceURL: 'https://sp',
+  }
+  db.prepare(
+    `INSERT INTO resources
+      (ref, kind, name, chain_id, payer, piece_cid, root_cid, size, copies, url,
+       encrypted, encryption_group, status, created_at)
+     VALUES ('res_old', 'file', 'a.txt', '314159', '0xABC', 'piece', NULL, 1,
+       ?, NULL, 0, NULL, 'active', '2026-01-01T00:00:00Z')`
+  ).run(JSON.stringify([legacy]))
+  const saved = getResource(db, 'res_old', scope)
+  assert.equal(saved?.chainId, 314159)
+  assert.equal(saved?.payer, '0xabc')
+  assert.deepEqual(saved?.copies, [
+    { providerId: '1', dataSetId: '2', pieceId: '3', serviceUrl: 'https://sp' },
+  ])
+
+  const op = createOperation(db, {
+    ...scope,
+    action: 'put',
+    input: {},
+    checkpoint: {
+      secondary: {
+        failures: [],
+        copy: legacy as unknown as Resource['copies'][number],
+      },
+    },
+  })
+  assert.deepEqual(getOperation(db, op.id, scope)?.checkpoint.secondary?.copy, {
+    providerId: '1',
+    dataSetId: '2',
+    pieceId: '3',
+    serviceUrl: 'https://sp',
+  })
   db.close()
 })
 
