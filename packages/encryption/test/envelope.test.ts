@@ -139,18 +139,21 @@ describe('encrypt and decrypt', () => {
   })
 
   test("budgets the group's bytes in the header", async () => {
-    const group = 'g'.repeat(8192)
+    // Max-length valid group path (128 ASCII bytes: 32 + 1 + 32 + 1 + 32 + 1 + 29).
+    const group = [
+      'a'.repeat(32),
+      'b'.repeat(32),
+      'c'.repeat(32),
+      'd'.repeat(29),
+    ].join('/')
+    assert.equal(group.length, 128)
     const { bytes, plan } = await seal(owner, group)
     const added = bytes.length - plan.contentLength
-    assert.ok(added > wrapOverhead(plan.contentLength), 'the group is large')
-    assert.ok(added <= wrapOverhead(plan.contentLength, group))
-    // NFC turns U+0958 (3 bytes) into U+0915 U+093C (6 bytes): the header carries the longer form.
-    const expands = '\u0958'.repeat(3000)
-    const sealed = await seal(owner, expands)
-    assert.ok(
-      sealed.bytes.length - sealed.plan.contentLength <=
-        wrapOverhead(sealed.plan.contentLength, expands)
+    assert.equal(
+      wrapOverhead(plan.contentLength, group),
+      wrapOverhead(plan.contentLength) + group.length
     )
+    assert.ok(added <= wrapOverhead(plan.contentLength, group))
   })
 
   test('derives a fresh piece key per object: the same input encrypts differently', async () => {
@@ -736,13 +739,25 @@ describe('encrypt and decrypt', () => {
       })
     )
     assert.ok(!subject.message.includes('payroll'), subject.message)
-    assert.throws(
-      () => checkGroup(` ${SECRET}`),
-      (thrown: unknown) =>
-        thrown instanceof EncryptionError &&
-        thrown.code === 'bad-group' &&
-        !thrown.message.includes(SECRET)
-    )
+    for (const bad of [
+      ` ${SECRET}`,
+      'Team/a',
+      'caf\u00e9',
+      '.hidden',
+      'a'.repeat(33),
+      'a/b/c/d/e/f/g/h/i',
+      ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32), 'd'.repeat(30)].join(
+        '/'
+      ),
+    ]) {
+      assert.throws(
+        () => checkGroup(bad),
+        (thrown: unknown) =>
+          thrown instanceof EncryptionError &&
+          thrown.code === 'bad-group' &&
+          !thrown.message.includes(SECRET)
+      )
+    }
   })
 
   test('decrypt and decryptToSink refuse a locked stream as a DecryptError', async () => {

@@ -83,7 +83,7 @@ export function isEncryptedDataSet(
 
 /** Keysmith's rules for a group path, as this package states them: the message names no part of the group. */
 const BAD_GROUP =
-  'Invalid group: a group path is names joined by "/", each non-empty, without leading or trailing whitespace, and well-formed Unicode'
+  'Invalid group: a group path is 1 to 8 names joined by "/", at most 128 bytes total, each 1 to 32 of a-z, 0-9, ".", "_", and "-", starting with a letter or digit'
 
 /**
  * A group path in Keysmith's canonical form (`a/b`), checked before any

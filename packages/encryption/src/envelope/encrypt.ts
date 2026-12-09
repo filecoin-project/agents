@@ -33,9 +33,8 @@ import { type NewPieceKey, newPieceKey, type WriteKeyOptions } from '../keys.ts'
  * @throws {EncryptionError} `bad-group` for a group Keysmith refuses.
  */
 export function wrapOverhead(carBytes: number, group?: string): number {
-  // The header carries the canonical path, whose NFC form can be longer than what the caller passed.
-  const groupBytes =
-    group == null ? 0 : new TextEncoder().encode(checkGroup(group)).length
+  // Keysmith 0.3 restricts group paths to ASCII (at most 128 bytes), so `.length` is the byte count.
+  const groupBytes = group == null ? 0 : checkGroup(group).length
   return 4096 + groupBytes + Math.ceil(carBytes / (1024 * 1024)) * 256
 }
 
