@@ -2,23 +2,25 @@ import { CliError, defineHandler } from 'clipact'
 import { getAddress, type Hex } from 'viem'
 import {
   checkGroupInput,
-  encryptCommand,
   grantRequestCommand,
   nodeOf,
   requestGrant,
-  withAddPieces,
 } from '../../auth/grants.ts'
 import { classifyScopes, readExpirations } from '../../auth/login.ts'
 import { openBrowser } from '../../auth/open-browser.ts'
 import { SCOPE_IDS } from '../../auth/scope-ids.ts'
-import { loginCommand, loginPending } from '../../auth/session.ts'
+import type { ScopeId } from '../../auth/scopes.ts'
 import {
   authorizeUrl,
+  loginCommand,
+  loginPending,
+  replaceSteps,
+  savedScopes,
+} from '../../auth/session.ts'
+import {
   awaitGrant,
   grantsResultOf,
   noKeyForGrant,
-  replaceSteps,
-  savedScopes,
   sessionExpired,
   updateSession,
 } from '../../auth/session-flow.ts'
@@ -59,48 +61,22 @@ export default defineHandler(request, async (ctx) => {
     })
   }
 
-  const root = getAddress(saved.rootAddress)
-  const signer = getAddress(saved.address)
   const expirations = await readExpirations({
     client: app.client,
-    root,
-    signer,
+    root: getAddress(saved.rootAddress),
+    signer: getAddress(saved.address),
   })
   const keyScopes = savedScopes(saved)
+  const required: ScopeId[] = keyScopes.includes('addPieces')
+    ? keyScopes
+    : [...keyScopes, 'addPieces']
+  const freshScopes = keyScopes.includes('addPieces') ? undefined : required
   const held = classifyScopes(SCOPE_IDS, expirations).granted
-  const addPiecesLive = held.includes('addPieces')
-  const scopesWithAddPieces = withAddPieces(keyScopes)
-
-  if (!addPiecesLive && scopesWithAddPieces) {
-    if (held.length === 0) {
-      throw sessionExpired(app, keyScopes, held, {
-        fresh: true,
-        scopes: scopesWithAddPieces,
-        node,
-      })
-    }
-    const command = encryptCommand(app.network, group, {
-      fresh: true,
-      scopes: scopesWithAddPieces,
-    })
-    throw new CliError({
-      code: ErrorCodes.permissionDenied,
-      message:
-        'The saved session key lacks addPieces: the Filecoin Pay console issues a Grant only to a key that can add pieces.',
-      details: { missing: ['addPieces'] },
-      next: replaceSteps(
-        held,
-        command,
-        'Start a new login with addPieces and ask for a Grant'
-      ),
-    })
-  }
-  const effectiveScopes = scopesWithAddPieces ?? keyScopes
-  const keyGrants = classifyScopes(effectiveScopes, expirations)
+  const keyGrants = classifyScopes(required, expirations)
   if (keyGrants.granted.length === 0) {
-    throw sessionExpired(app, effectiveScopes, held, {
+    throw sessionExpired(app, required, held, {
       fresh: true,
-      scopes: scopesWithAddPieces,
+      scopes: freshScopes,
       node,
     })
   }
@@ -114,7 +90,7 @@ export default defineHandler(request, async (ctx) => {
         loginCommand({
           network: app.network,
           fresh: true,
-          scopes: scopesWithAddPieces,
+          scopes: freshScopes,
           node,
         }),
         'Start a new login and approve every requested scope'
@@ -127,12 +103,10 @@ export default defineHandler(request, async (ctx) => {
       ? saved.grantRequest
       : await requestGrant(saved.privateKey as Hex, group)
   ctx.signal.throwIfAborted()
-  const latest = updateSession(
-    app,
-    saved.address,
-    (current) => ({ ...current, grantRequest }),
-    root
-  )
+  const latest = updateSession(app, saved.address, (current) => ({
+    ...current,
+    grantRequest,
+  }))
   const asking = { ...latest, rootAddress: saved.rootAddress }
   const url = authorizeUrl(app, asking)
   const human = ctx.mode.interactive && ctx.mode.agent === false

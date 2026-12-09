@@ -1,28 +1,29 @@
 import { splitGrants } from '@filecoin-project/encryption/grant'
-import { CliError, type Next } from 'clipact'
-import { type Address, getAddress, isAddressEqual } from 'viem'
+import { CliError } from 'clipact'
+import type { Address } from 'viem'
 import type { App } from '../app.ts'
 import type { StoredSession } from '../config.ts'
 import { ErrorCodes, formatDisplayPath } from '../errors.ts'
 import type { Network } from '../network.ts'
 import {
   covers,
-  encryptCommand,
-  grantImportCommand,
   grantPending,
   groupOf,
   holdsGrant,
+  nodeOf,
   openPastedGrant,
-  type Retry,
-  retryFor,
-  withAddPieces,
   withGrants,
 } from './grants.ts'
-import { buildAuthorizeUrl, readScopes, type ScopeGrants } from './login.ts'
+import type { ScopeGrants } from './login.ts'
 import { prompts } from './prompt.ts'
-import { SCOPE_IDS } from './scope-ids.ts'
-import { DEFAULT_SCOPES, isScopeId, type ScopeId } from './scopes.ts'
-import { afterUserAgrees, loginCommand, notLoggedIn } from './session.ts'
+import type { ScopeId } from './scopes.ts'
+import {
+  grantImportCommand,
+  loginCommand,
+  notLoggedIn,
+  replaceSteps,
+  savedScopes,
+} from './session.ts'
 
 /**
  * Shared session-store and Grant-save helpers used by `filecoin login`,
@@ -84,49 +85,12 @@ export function grantsResultOf(
   }
 }
 
-/** Known scopes of a saved session; the defaults if it lists none. */
-export function savedScopes(session: StoredSession): ScopeId[] {
-  const scopes = session.scopes.filter(isScopeId)
-  return scopes.length > 0 ? scopes : DEFAULT_SCOPES
-}
-
-/** The Filecoin Pay console setup link of a saved session. */
-export function authorizeUrl(app: App, session: StoredSession): string {
-  const scopes = savedScopes(session)
-  return buildAuthorizeUrl({
-    consoleUrl: app.consoleUrl,
-    address: session.address as Address,
-    // The console issues a Grant only when addPieces is in the link's scopes.
-    // Derive it here instead of mutating session.scopes so login --check still
-    // validates only the scopes the session originally requested.
-    scopes: session.grantRequest ? (withAddPieces(scopes) ?? scopes) : scopes,
-    network: app.network,
-    name: session.name,
-    days: session.days,
-    grant: session.grantRequest,
-    tags: app.linkTags,
-  })
-}
-
-/** `session` with the owner and expiry of its approval. */
-export function withApproval(
-  session: StoredSession,
-  grants: ScopeGrants & { root: Address }
-): ApprovedSession {
-  const expiresAt = grants.expiresAt?.toString()
-  return {
-    ...session,
-    rootAddress: grants.root,
-    ...(expiresAt ? { expiresAt } : {}),
-  }
-}
-
 /**
  * Error returned when the saved session changed while a command ran, such as
  * when another terminal ran `filecoin login --fresh`. A Grant opens only
  * with the key it was made for, so nothing is saved over the new key.
  */
-export function sessionChanged(
+function sessionChanged(
   app: App,
   current: StoredSession | undefined
 ): CliError {
@@ -157,24 +121,17 @@ export function sessionChanged(
  * process imported meanwhile. Also drops the record of the key `logout` last
  * forgot, as `saveSession` does. Throws `auth_required` or
  * `session_conflict`, saving nothing, when the saved key is no longer
- * `address`, or when `root` is given and the saved key is approved by
- * another wallet.
+ * `address`.
  */
 export function updateSession(
   app: App,
   address: string,
-  change: (latest: StoredSession) => StoredSession,
-  root?: Address
+  change: (latest: StoredSession) => StoredSession
 ): StoredSession {
   let saved: StoredSession | undefined
   app.config.update((store) => {
     const latest = store.sessions?.[app.network]
-    if (
-      latest?.address !== address ||
-      (root !== undefined &&
-        latest.rootAddress !== undefined &&
-        !isAddressEqual(latest.rootAddress as Address, root))
-    ) {
+    if (latest?.address !== address) {
       throw sessionChanged(app, latest)
     }
     saved = change(latest)
@@ -194,59 +151,12 @@ export function saveApproval(
   address: string,
   grants: ScopeGrants & { root: Address }
 ): ApprovedSession {
-  return updateSession(
-    app,
-    address,
-    (latest) => withApproval(latest, grants),
-    grants.root
-  ) as ApprovedSession
-}
-
-/**
- * Every scope a session key holds on chain, requested or not. The owner can
- * change the request in the console, so a key can hold a scope its saved
- * request doesn't name.
- */
-export async function heldScopes(
-  app: App,
-  root: Address,
-  signer: Address
-): Promise<ScopeId[]> {
-  const { granted } = await readScopes({
-    client: app.client,
-    root,
-    signer,
-    scopes: SCOPE_IDS,
-  })
-  return granted
-}
-
-/**
- * The Grant node a `--fresh` step asks for: `node` when the scopes include
- * `addPieces`, since `--encrypt` refuses scopes without it.
- */
-export function freshNode(
-  scopes: readonly ScopeId[],
-  node: string | undefined
-): string | undefined {
-  return scopes.includes('addPieces') ? node : undefined
-}
-
-/**
- * `next` steps that replace the saved key with `command`. The agent runs it
- * when the key holds no scope. A key that holds one keeps working, so the user
- * decides whether to give it up.
- */
-export function replaceSteps(
-  held: readonly ScopeId[],
-  command: string,
-  description: string
-): Next[] {
-  if (held.length === 0) return [{ by: 'agent', command, description }]
-  return afterUserAgrees(
-    `Decide whether to replace the saved session key, which still holds ${held.join(', ')}, with a new one the wallet owner approves`,
-    command
-  )
+  const expiresAt = grants.expiresAt?.toString()
+  return updateSession(app, address, (latest) => ({
+    ...latest,
+    rootAddress: grants.root,
+    ...(expiresAt ? { expiresAt } : {}),
+  })) as ApprovedSession
 }
 
 /** Options for {@link sessionExpired}. */
@@ -300,7 +210,7 @@ export function noKeyForGrant(network: Network, group?: string): CliError {
     next: [
       {
         by: 'agent',
-        command: encryptCommand(network, group),
+        command: loginCommand({ network, node: nodeOf(group) }),
         description:
           'Start a login that asks for a Grant, then relay the approval link it returns to the user',
       },
@@ -314,8 +224,8 @@ export type SaveGrantsOptions = {
   approved: ApprovedSession
   /** The Grant texts to validate and save (all-or-nothing). */
   texts: readonly string[]
-  /** Override `grant_refused` retry hints; defaults to per-Grant `retryFor`. */
-  retry?: Retry | undefined
+  /** Explicit group to include in a `grant_refused` retry hint. */
+  group?: string | undefined
   /**
    * The prompt's console link and the Grant node it asked for. A pasted
    * Grant answers that request, so a Grant that doesn't is still saved, and
@@ -324,7 +234,7 @@ export type SaveGrantsOptions = {
   prompt?:
     | { url: string; asked: string; requireFresh?: boolean | undefined }
     | undefined
-  /** Abort signal checked before opening Grants and before writing `config.json`. */
+  /** Abort signal checked before writing `config.json`. */
   signal?: AbortSignal | undefined
 }
 
@@ -339,21 +249,18 @@ export async function saveGrants(
   app: App,
   options: SaveGrantsOptions
 ): Promise<ApprovedSession> {
-  const { approved, texts, prompt, signal } = options
-  signal?.throwIfAborted()
-  const root = getAddress(approved.rootAddress)
+  const { approved, texts, group, prompt, signal } = options
   const opened = await Promise.all(
     texts.map((text) =>
       openPastedGrant({
         app,
         session: approved,
         text,
-        retry: options.retry ?? retryFor(approved, text),
+        group,
         checkPinned: texts.length === 1,
       })
     )
   )
-  signal?.throwIfAborted()
   const groupKeyIds = new Set(opened.map((item) => item.info.groupKeyId))
   if (groupKeyIds.size > 1) {
     throw new CliError({
@@ -375,48 +282,34 @@ export async function saveGrants(
     })
   }
   signal?.throwIfAborted()
-  let savedNodes: string[] = []
   let freshAnswered = false
-  let alreadyCleared = false
-  const session = updateSession(
-    app,
-    approved.address,
-    (latest) => {
-      alreadyCleared = latest.grantRequest === undefined
-      const merged = withGrants(
-        latest,
-        opened,
-        app.network,
-        (item) => options.retry ?? retryFor(approved, item.grant.text)
+  const session = updateSession(app, approved.address, (latest) => {
+    const merged = withGrants(latest, opened, app.network, group)
+    freshAnswered =
+      prompt !== undefined &&
+      merged.saved.some(
+        (g) => covers(g.node, prompt.asked) || covers(prompt.asked, g.node)
       )
-      savedNodes = merged.saved.map((g) => g.node)
-      freshAnswered =
-        prompt !== undefined &&
-        merged.saved.some(
-          (g) => covers(g.node, prompt.asked) || covers(prompt.asked, g.node)
-        )
-      return merged.session
-    },
-    root
-  ) as ApprovedSession
+    return merged.session
+  }) as ApprovedSession
   if (prompt) {
     const { asked } = prompt
     const answered = prompt.requireFresh
-      ? freshAnswered || (alreadyCleared && holdsGrant(session, asked))
+      ? freshAnswered
       : holdsGrant(session, asked) || freshAnswered
     if (!answered) {
-      const name = (n: string) => {
+      const label = (n: string) => {
         const g = groupOf(n)
         return g == null ? 'the group key' : `group ${formatDisplayPath(g)}`
       }
-      const list = (nodes: readonly string[]) =>
-        [...new Set(nodes.map(name))].join(', ')
-      const one = opened.length === 1
-      const message =
-        savedNodes.length === 0
-          ? `${one ? 'That Grant' : 'Those Grants'} for ${list(opened.map(({ grant }) => grant.node))} ${one ? 'is' : 'are'} already saved or ${one ? 'expires' : 'expire'} earlier than the saved Grant; this request still waits for a newly issued Grant for ${name(asked)}.`
-          : `Saved the pasted ${savedNodes.length === 1 ? 'Grant' : 'Grants'} for ${list(savedNodes)}, but this request asked for ${name(asked)} and still waits for that Grant.`
-      throw grantPending(app.network, prompt.url, message)
+      const pasted = [
+        ...new Set(opened.map(({ grant }) => label(grant.node))),
+      ].join(', ')
+      throw grantPending(
+        app.network,
+        prompt.url,
+        `The pasted Grant (${pasted}) does not answer this request for ${label(asked)}; the request still waits for that Grant.`
+      )
     }
   }
   return session
@@ -456,7 +349,7 @@ export async function awaitGrant(
   return saveGrants(app, {
     approved: session,
     texts,
-    retry: { node: () => asked, scopes: session.scopes },
+    group: groupOf(asked),
     prompt: { url, asked, requireFresh },
     signal: options.signal,
   })

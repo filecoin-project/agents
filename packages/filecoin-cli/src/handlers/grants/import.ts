@@ -1,16 +1,12 @@
-import { GrantError } from '@filecoin-project/encryption/errors'
-import { splitGrants } from '@filecoin-project/encryption/grant'
 import { defineHandler } from 'clipact'
-import {
-  askedNode,
-  grantImportCommand,
-  grantRefused,
-  groupOf,
-} from '../../auth/grants.ts'
+import { parseInputGrants } from '../../auth/grants.ts'
 import { prompts } from '../../auth/prompt.ts'
-import { loginPending } from '../../auth/session.ts'
 import {
   authorizeUrl,
+  grantImportCommand,
+  loginPending,
+} from '../../auth/session.ts'
+import {
   grantsResultOf,
   noKeyForGrant,
   saveGrants,
@@ -48,28 +44,17 @@ export default defineHandler(importGrant, async (ctx) => {
   const human = ctx.mode.interactive && ctx.mode.agent === false
   let texts: string[]
   if (input.grant !== undefined) {
-    texts = input.grant.flatMap((entry) => splitGrants(entry))
+    texts = parseInputGrants(input.grant) as string[]
   } else if (human) {
     const pasted = await prompts.grant(ctx.signal)
     if (pasted === undefined || pasted.trim() === '') {
       throw invalidInput('No Grant was entered.', 'grant')
     }
-    texts = splitGrants(pasted)
+    texts = parseInputGrants([pasted]) as string[]
   } else {
     throw invalidInput(
       'Pass a Grant (fgr1_…) as an argument or with --grant.',
       'grant'
-    )
-  }
-  if (texts.length === 0) {
-    const node = askedNode(saved, '')
-    throw grantRefused(
-      new GrantError('no-grant', 'No Grant was provided.'),
-      app.network,
-      {
-        group: node == null ? undefined : groupOf(node),
-        scopes: saved.scopes,
-      }
     )
   }
   const updated = await saveGrants(app, {
