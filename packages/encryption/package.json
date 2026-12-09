@@ -55,18 +55,18 @@
     "@filecoin-project/unixfs": "workspace:^",
     "@filoz/keysmith": "^0.3.0",
     "filecoin-encryption-envelope": "^0.1.2",
-    "multiformats": "^14.0.8"
+    "multiformats": "catalog:"
   },
   "peerDependencies": {
     "viem": "^2.58.8"
   },
   "devDependencies": {
-    "@ipld/car": "^6.2.1",
-    "@ipld/dag-cbor": "^11.0.0",
+    "@ipld/car": "catalog:",
+    "@ipld/dag-cbor": "catalog:",
     "@types/node": "catalog:",
-    "playwright-test": "^16.0.0",
+    "playwright-test": "catalog:",
     "typescript": "catalog:",
-    "viem": "^2.58.10"
+    "viem": "catalog:"
   },
   "engines": {
     "node": ">=24"
