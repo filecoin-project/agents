@@ -220,7 +220,7 @@ filecoin.io's sitemap lists 751 URLs. It has `Organization`, `WebSite`, `WebPage
 
 **What it is.** The [IETF RateLimit header fields](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/) are an Internet-Draft.
 
-**What we serve.** Each rate-limited response from filecoin-api sends its policy ([#59](https://github.com/filecoin-project/agents/issues/59), closed). The REST API, `/health`, and the server card send `"api";q=120;w=60`. MCP sends `"mcp";q=60;w=60`. Workers Rate Limiting doesn't report the remaining requests, so filecoin-api sends no `RateLimit` header.
+**What we serve.** Each rate-limited response from filecoin-api sends its policy ([#59](https://github.com/filecoin-project/agents/issues/59), closed). The REST API, `/health`, and the server card send `"api";q=120;w=60`. MCP sends `"mcp";q=120;w=60`. Workers Rate Limiting doesn't report the remaining requests, so filecoin-api sends no `RateLimit` header.
 
 **What's missing.** Nothing is missing.
 
