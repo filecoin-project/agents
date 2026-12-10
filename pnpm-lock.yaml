@@ -13,8 +13,8 @@ catalogs:
       specifier: 2.0.1
       version: 2.0.1
     '@filoz/synapse-core':
-      specifier: 0.12.0
-      version: 0.12.0
+      specifier: 0.13.0
+      version: 0.13.0
     '@fontsource-variable/inter':
       specifier: 5.3.1
       version: 5.3.1
@@ -96,7 +96,6 @@ catalogs:
 
 overrides:
   zod: ^4.6.7
-  '@filoz/synapse-sdk': 3.1.0
 
 importers:
 
@@ -128,7 +127,7 @@ importers:
     dependencies:
       '@filoz/synapse-core':
         specifier: 'catalog:'
-        version: 0.12.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+        version: 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
       '@hono/zod-openapi':
         specifier: 1.6.4
         version: 1.6.4(hono@4.13.23)(zod@4.6.7)
@@ -186,10 +185,10 @@ importers:
         version: link:../../packages/filecoin-api-client
       '@filoz/synapse-core':
         specifier: 'catalog:'
-        version: 0.12.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+        version: 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
       '@filoz/synapse-react':
-        specifier: 0.6.2
-        version: 0.6.2(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@wagmi/core@3.6.10(@tanstack/query-core@5.108.7)(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))(iso-filecoin@7.4.7(typescript@7.0.2))(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))(wagmi@3.7.12(@tanstack/query-core@5.108.7)(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))
+        specifier: 0.6.3
+        version: 0.6.3(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@wagmi/core@3.6.10(@tanstack/query-core@5.108.7)(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))(iso-filecoin@7.4.7(typescript@7.0.2))(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))(wagmi@3.7.12(@tanstack/query-core@5.108.7)(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))
       '@fontsource-variable/inter':
         specifier: 'catalog:'
         version: 5.3.1
@@ -506,7 +505,7 @@ importers:
         version: link:../unixfs
       '@filoz/synapse-core':
         specifier: 'catalog:'
-        version: 0.12.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+        version: 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
       '@ipld/car':
         specifier: 'catalog:'
         version: 6.2.1
@@ -1055,21 +1054,21 @@ packages:
     peerDependencies:
       viem: 2.x
 
-  '@filoz/synapse-core@0.12.0':
-    resolution: {integrity: sha512-aW6fNBNATZFY725TXnPV2g9FR5qcIMu0RFtk87zcPFmAxdyz6HWrJyOP5S/3qvsH5H76QHHzoWPvSL64Lst/5w==}
+  '@filoz/synapse-core@0.13.0':
+    resolution: {integrity: sha512-50xMsrUt3w8hfWqzltYQDgODXszT8wOeyvVQuHxzHxXcYs9Otrxdne8uO4ubHkEwsQIYXvrQg9IZpTu9wuQw4g==}
     peerDependencies:
       viem: ^2.58.0
 
-  '@filoz/synapse-react@0.6.2':
-    resolution: {integrity: sha512-kufcutlrypFUajq2neF5VA/J5Yv154TWF7qHiT3Z9wrdRWbIVISbwDSdlU9eGEMYi37sdtAePun8eBDX2V7RDA==}
+  '@filoz/synapse-react@0.6.3':
+    resolution: {integrity: sha512-anB0h1EREtDQCkbZTG2w+eqfyUTNNfCyGxCUJwfh7BUJNAKHU/D4L6qSEa6Ht8OvizMWTaHjMrKie/Ar/xxddA==}
     peerDependencies:
       '@tanstack/react-query': 5.x
       '@wagmi/core': 3.x
       viem: ^2.58.0
       wagmi: 3.x
 
-  '@filoz/synapse-sdk@3.1.0':
-    resolution: {integrity: sha512-ZR3L5LMAWbxu0FGi8KlrwSrGTQ1EQTQzjglFsObgHu4PF+z8lvIfbKR8Isit/ptWOTRry33kbl7sf/19qShG7w==}
+  '@filoz/synapse-sdk@3.2.0':
+    resolution: {integrity: sha512-OUwf8usZ1yVMGFvoawz8/ZKP3wWFjGltX/ERUd4YqUvkBBnhpCUsSNOrMTCWhxANmlbwYtWQumQ7mxA7gjxZmw==}
     peerDependencies:
       viem: ^2.58.0
 
@@ -3570,8 +3569,8 @@ packages:
   multiformats@13.4.2:
     resolution: {integrity: sha512-eh6eHCrRi1+POZ3dA+Dq1C6jhP1GNtr9CRINMb67OKzqW9I5DUuZM/3jLPlzhgpGeiNUlEGEbkCYChXMCc/8DQ==}
 
-  multiformats@14.0.5:
-    resolution: {integrity: sha512-vbIm83F2yZ1pWJGS0yl0ysracIvv56LtbrIyiIQHoLdYDJOMoLfVFsXhh9DUH4SFdkdkFhucyWniihsNzVEjkQ==}
+  multiformats@14.0.7:
+    resolution: {integrity: sha512-cakOJESELiIY9QbUL9DlnWxJE/lH7Z5hxhPWnG8PONvjMBsbE8jWGQE0ujidINS0bWOF0Knkf0iRY7e81hRgCQ==}
 
   multiformats@14.0.8:
     resolution: {integrity: sha512-zIqvA0fi/y9lFJhC0IysGlXKMBB3CDDi2Ppp8NWiR85dwRhyl54rVK8ZtjfeNz/f1tdq+aZSFIF5aRGpDjZ6Bw==}
@@ -3835,9 +3834,9 @@ packages:
     resolution: {integrity: sha512-NAigyu8hfvJe7MsS18mnc4is0MZtau3QMdBklaJKK23oBQb6occO3UPM3vHmTckW8KhfyjMZaUOqdTFEYliHgg==}
     engines: {node: '>=22'}
 
-  p-some@7.0.0:
-    resolution: {integrity: sha512-9ldWF6puBzuchsUq7M1THjwwmoiXesqRdpB4WH0D7urKXdGkIaDqVhQS2BSfRRYZ970j9gm3U4/h9hHQx2G1Ug==}
-    engines: {node: '>=20'}
+  p-some@8.0.0:
+    resolution: {integrity: sha512-EWatdXRf2tNunroQEh2RZIqxW4Zf8KWDltbfD5uggcggKj6dAoQ3IuRp2G5MLQM5dZ5CjceHh2o0vw37jNNuAw==}
+    engines: {node: '>=22'}
 
   p-timeout@7.0.2:
     resolution: {integrity: sha512-prbX4Z3YszrFNgH+MW5Zoeq3baXrMtP/MQnFeET90UB/GtGcGDQ5Usg9OCy6ETjTTntOw1SL2z9fMPUppN3Guw==}
@@ -5209,24 +5208,24 @@ snapshots:
       cborg: 7.0.0
       viem: 2.58.10(typescript@7.0.2)(zod@4.6.7)
 
-  '@filoz/synapse-core@0.12.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))':
+  '@filoz/synapse-core@0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))':
     dependencies:
       '@hugomrdias/commp-wasm': 0.1.5
       dnum: 2.18.1
       iso-web: 4.0.0
-      multiformats: 14.0.5
+      multiformats: 14.0.7
       ox: 0.14.67(typescript@7.0.2)(zod@4.6.7)
       p-locate: 7.0.0
-      p-some: 7.0.0
+      p-some: 8.0.0
       viem: 2.58.10(typescript@7.0.2)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
       - typescript
 
-  '@filoz/synapse-react@0.6.2(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@wagmi/core@3.6.10(@tanstack/query-core@5.108.7)(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))(iso-filecoin@7.4.7(typescript@7.0.2))(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))(wagmi@3.7.12(@tanstack/query-core@5.108.7)(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))':
+  '@filoz/synapse-react@0.6.3(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@wagmi/core@3.6.10(@tanstack/query-core@5.108.7)(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))(iso-filecoin@7.4.7(typescript@7.0.2))(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))(wagmi@3.7.12(@tanstack/query-core@5.108.7)(@tanstack/react-query@5.108.7(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7)))':
     dependencies:
-      '@filoz/synapse-core': 0.12.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
-      '@filoz/synapse-sdk': 3.1.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+      '@filoz/synapse-core': 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+      '@filoz/synapse-sdk': 3.2.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
       '@hugomrdias/filsnap-adapter': 3.3.9(iso-filecoin@7.4.7(typescript@7.0.2))
       '@tanstack/react-query': 5.108.7(@types/react@19.3.3)(react@19.3.1)
       '@wagmi/core': 3.6.10(@tanstack/query-core@5.108.7)(@types/react@19.3.3)(react@19.3.1)(typescript@7.0.2)(use-sync-external-store@1.4.0(react@19.3.1))(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
@@ -5236,10 +5235,10 @@ snapshots:
       - iso-filecoin
       - typescript
 
-  '@filoz/synapse-sdk@3.1.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))':
+  '@filoz/synapse-sdk@3.2.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))':
     dependencies:
-      '@filoz/synapse-core': 0.12.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
-      multiformats: 14.0.5
+      '@filoz/synapse-core': 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
+      multiformats: 14.0.7
       viem: 2.58.10(typescript@7.0.2)(zod@4.6.7)
     transitivePeerDependencies:
       - typescript
@@ -7548,7 +7547,7 @@ snapshots:
 
   multiformats@13.4.2: {}
 
-  multiformats@14.0.5: {}
+  multiformats@14.0.7: {}
 
   multiformats@14.0.8: {}
 
@@ -7683,7 +7682,7 @@ snapshots:
     dependencies:
       is-network-error: 1.3.2
 
-  p-some@7.0.0: {}
+  p-some@8.0.0: {}
 
   p-timeout@7.0.2: {}
 

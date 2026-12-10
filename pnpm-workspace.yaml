@@ -19,7 +19,7 @@ catalog:
   "@cloudflare/vite-plugin": 2.0.1
   # One synapse-core for the app, the API and the CLI. The CLI bundles it, so
   # a bump that only edits this line ships with the CLI's next release.
-  "@filoz/synapse-core": 0.12.0
+  "@filoz/synapse-core": 0.13.0
   "@fontsource-variable/inter": 5.3.1
   "@hugomrdias/vite-plugin-agent-skills": 0.1.0
   "@ipld/car": 6.2.1
@@ -49,11 +49,8 @@ catalog:
   zod: ^4.6.7
 
 # One zod for the workspace, so the CLI bundle never carries a second copy.
-# Keep synapse-sdk on 3.1.0 so synapse-react 0.6.2 shares synapse-core 0.12.0
-# instead of pulling synapse-sdk 3.2.0 and synapse-core 0.13.0.
 overrides:
   zod: "catalog:"
-  "@filoz/synapse-sdk": 3.1.0
 
 minimumReleaseAgeExclude:
   - "@cloudflare/build-output-utils@1.0.0"
@@ -61,6 +58,7 @@ minimumReleaseAgeExclude:
   - "@cloudflare/runtime-types@1.0.0 || 1.0.1"
   - "@cloudflare/vite-plugin@2.0.1"
   - "@cloudflare/vitest-plugin@1.11.1"
+  - "@filoz/synapse-react@0.6.3"
   - cf@1.0.0
   - miniflare@5.20261207.0 || 5.20261207.1
   - postgres@4.3.0
