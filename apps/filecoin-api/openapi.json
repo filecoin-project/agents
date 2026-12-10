@@ -1204,9 +1204,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -1520,9 +1520,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -1853,9 +1853,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -2151,9 +2151,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -2344,9 +2344,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -2686,9 +2686,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -2822,9 +2822,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",
@@ -2993,9 +2993,9 @@
           {
             "schema": {
               "type": "integer",
-              "description": "Page size (1-200)",
-              "default": 50,
-              "example": 50
+              "default": 20,
+              "example": 20,
+              "description": "Page size (1-200)"
             },
             "required": false,
             "description": "Page size (1-200)",

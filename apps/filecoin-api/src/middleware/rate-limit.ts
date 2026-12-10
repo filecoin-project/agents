@@ -14,7 +14,7 @@ type RateLimitBinding = 'RATE_LIMIT_API' | 'RATE_LIMIT_MCP'
  */
 export const RATE_LIMIT_POLICIES: Record<RateLimitBinding, string> = {
   RATE_LIMIT_API: '"api";q=120;w=60',
-  RATE_LIMIT_MCP: '"mcp";q=60;w=60',
+  RATE_LIMIT_MCP: '"mcp";q=120;w=60',
 }
 
 /**

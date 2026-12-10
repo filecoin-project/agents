@@ -70,7 +70,7 @@ export default defineConfig(({ isPreview, mode }) => ({
           }),
           RATE_LIMIT_MCP: bindings.rateLimit({
             namespace: '2002',
-            simple: { limit: 60, period: 60 },
+            simple: { limit: 120, period: 60 },
           }),
         }
       : {
@@ -86,7 +86,7 @@ export default defineConfig(({ isPreview, mode }) => ({
           }),
           RATE_LIMIT_MCP: bindings.rateLimit({
             namespace: '1002',
-            simple: { limit: 60, period: 60 },
+            simple: { limit: 120, period: 60 },
           }),
         },
   },
