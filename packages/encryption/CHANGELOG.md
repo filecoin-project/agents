@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.0](https://github.com/filecoin-project/agents/compare/encryption-v0.3.0...encryption-v0.4.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **encryption:** Group names must now be 1 to 32 lowercase ASCII characters (a-z, 0-9, ".", "_", and "-"), starting with a letter or digit, with 1 to 8 segments and at most 128 bytes total. Uppercase, whitespace, and non-ASCII group names are refused on write and on read.
+* **encryption:** Remove READ_KEY, READ_RESTRICTED, DataSetVisibility, and dataSetVisibility from @filecoin-project/encryption and @filecoin-project/encryption/group-key. Remove carHeader, encodeVarint, sectionLength, RAW_CODEC, DAG_PB_CODEC, and SHA256_CODE from @filecoin-project/encryption and @filecoin-project/encryption/car (import these helpers and constants directly from @filecoin-project/car and @filecoin-project/unixfs).
+* **encryption:** DEFAULT_VIEWER_URL is renamed to FILECOIN_VIEWER_URL and now defaults to https://filecoin.page/. Update imports from DEFAULT_VIEWER_URL to FILECOIN_VIEWER_URL.
+
+### Features
+
+* **encryption:** rename DEFAULT_VIEWER_URL to FILECOIN_VIEWER_URL and add share helpers ([ed615e5](https://github.com/filecoin-project/agents/commit/ed615e5e5c44731a17075f432b991bea162c19ef))
+
+
+### Performance Improvements
+
+* **encryption:** split internal modules to minimize consumer bundles ([d445f64](https://github.com/filecoin-project/agents/commit/d445f64c8e39c6d9f29761e07c177fa8f9cfba44))
+* **filecoin-page:** lazy-load share decryption and drop viem wallet client ([65bff7d](https://github.com/filecoin-project/agents/commit/65bff7dab6cc2c68e4fe438407ff937bee62418a))
+
+
+### Dependencies
+
+* **encryption:** update @filoz/keysmith to 0.3.0 ([5c6d805](https://github.com/filecoin-project/agents/commit/5c6d80568e11f302a5e485f782f825d4c6ba0bd1))
+
+
+### Code Refactoring
+
+* **encryption:** simplify unpacker, error filtering, and share verification and drop unused exports ([38272d3](https://github.com/filecoin-project/agents/commit/38272d373886421092d3dcc68a8008d2420e83e2))
+
 ## [0.3.0](https://github.com/filecoin-project/agents/compare/encryption-v0.2.0...encryption-v0.3.0) (2026-12-06)
 
 
