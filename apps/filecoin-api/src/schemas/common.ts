@@ -135,18 +135,20 @@ export const Limit = z.coerce
   .int()
   .min(1)
   .max(200)
-  .default(50)
+  .default(20)
   .openapi({
     type: 'integer',
-    description: 'Page size (1-200)',
-    default: 50,
-    example: 50,
+    default: 20,
+    example: 20,
   })
+  .describe('Page size (1-200)')
 
 /** Opaque pagination cursor from a previous `nextCursor`. */
-export const Cursor = z.string().min(1).max(512).openapi({
-  description: 'Opaque cursor from a previous response `nextCursor`',
-})
+export const Cursor = z
+  .string()
+  .min(1)
+  .max(512)
+  .describe('Opaque cursor from a previous response `nextCursor`')
 
 /** Pagination query parameters. */
 export const PageQuery = z.object({

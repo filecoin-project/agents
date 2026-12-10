@@ -212,7 +212,18 @@ describe('mcp', () => {
         name: string
         title?: string
         annotations?: Record<string, boolean>
-        inputSchema: { required?: string[] }
+        inputSchema: {
+          required?: string[]
+          properties?: Record<
+            string,
+            {
+              default?: unknown
+              minimum?: number
+              maximum?: number
+              description?: string
+            }
+          >
+        }
       }[]
     }>
     const names = body.result.tools.map((t) => t.name)
@@ -243,7 +254,29 @@ describe('mcp', () => {
       })
       if (tool.name === 'search_docs') continue
       expect(tool.inputSchema.required).toContain('network')
+      if (tool.name.startsWith('list_')) {
+        expect(tool.inputSchema.properties?.limit).toMatchObject({
+          default: 20,
+          minimum: 1,
+          maximum: 200,
+          description: 'Page size (1-200)',
+        })
+        expect(tool.inputSchema.properties?.cursor?.description).toBeTruthy()
+      }
     }
+  })
+
+  it('defaults list tools to 20 rows', async () => {
+    const { request, fake } = testApp(() => [rows.provider])
+    const res = await request(
+      '/mcp',
+      rpc('tools/call', {
+        name: 'list_providers',
+        arguments: { network: 'calibration' },
+      })
+    )
+    expect(res.status).toBe(200)
+    expect(fake.queries[0]?.params).toEqual([21])
   })
 
   it('calls list_providers against the database', async () => {

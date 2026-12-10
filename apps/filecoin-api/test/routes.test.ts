@@ -69,6 +69,13 @@ describe('rest routes', () => {
     expect(fake.queries[1]?.params).toEqual(['2', 2])
   })
 
+  it('defaults list routes to 20 rows', async () => {
+    const { request, fake } = testApp(() => [rows.provider])
+    const res = await request('/v1/calibration/providers')
+    expect(res.status).toBe(200)
+    expect(fake.queries[0]?.params).toEqual([21])
+  })
+
   it.each(DATA_ROUTES)('GET %s', async (path, row) => {
     const { request } = testApp(() => [row])
     const res = await request(path)

@@ -238,7 +238,7 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
     },
     {
       instructions:
-        'Read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails and session keys. Every data tool takes a `network` (calibration or mainnet). Ids and block numbers are decimal strings. Token amounts are exact decimal strings in token units, such as 0.312 USDFC; a rail with `decimals: null` is in a token the API does not know, and its amounts stay in base units. Rail rates are per epoch: an epoch is 30 seconds, 2,880 a day. Times are ISO 8601. Addresses are lowercase. A field the indexer has no value for is null. Paginate with `cursor` from `nextCursor`. `search_docs` searches the Filecoin docs at docs.filecoin.io.',
+        'Read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails and session keys. Every data tool takes a `network` (calibration or mainnet). Ids and block numbers are decimal strings. Token amounts are exact decimal strings in token units, such as 0.312 USDFC; a rail with `decimals: null` is in a token the API does not know, and its amounts stay in base units. Rail rates are per epoch: an epoch is 30 seconds, 2,880 a day. Times are ISO 8601. Addresses are lowercase. A field the indexer has no value for is null. List tools return 20 rows by default; pass `limit` (up to 200) for more and paginate with `cursor` from `nextCursor`. `search_docs` searches the Filecoin docs at docs.filecoin.io.',
       logger: ctx.logger ?? mcpLogger(ctx.requestId),
     }
   )

@@ -20,7 +20,7 @@ describe('rate limits', () => {
     })
     const res = await request('/mcp', { method: 'POST', body: '{}' })
     expect(res.status).toBe(429)
-    expect(res.headers.get('ratelimit-policy')).toBe('"mcp";q=60;w=60')
+    expect(res.headers.get('ratelimit-policy')).toBe('"mcp";q=120;w=60')
   })
 
   it('sends the policy on allowed REST, health and retrieval requests', async () => {
@@ -49,7 +49,7 @@ describe('rate limits', () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
     })
     expect(res.status).toBe(200)
-    expect(res.headers.get('ratelimit-policy')).toBe('"mcp";q=60;w=60')
+    expect(res.headers.get('ratelimit-policy')).toBe('"mcp";q=120;w=60')
   })
 
   it('exposes the policy to browsers', async () => {
