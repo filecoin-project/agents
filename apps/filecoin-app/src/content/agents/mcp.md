@@ -60,4 +60,4 @@ The server offers one read-only tool for each [API](/docs/api) data route, plus 
 | `list_session_keys`, `list_session_key_events`     | Session keys and their history                                                                                      |
 | `search_docs`                                      | Page excerpts from the [Filecoin docs](https://docs.filecoin.io) that match a `query`. Takes `query`, not `network` |
 
-The server allows 60 requests a minute per IP. [Limits](/docs/api#limits) describes the response over the limit.
+List tools return 20 rows by default. Pass `limit` (up to 200) for more, and pass `cursor` from `nextCursor` to read the next page. The server allows 120 requests a minute per IP. [Limits](/docs/api#limits) describes the response over the limit.

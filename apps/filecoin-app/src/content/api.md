@@ -31,7 +31,7 @@ The API uses these conventions:
 - **Token amounts** are exact decimal strings in token units, such as `0.312` USDFC. When a rail or settlement has `decimals: null`, the API doesn't know its token, and its amounts stay in base units.
 - **Payment rates** are per epoch. An epoch is 30 seconds, so a day has 2,880 epochs.
 - **Times** are ISO 8601 strings in UTC, such as `2026-12-01T20:31:00.000Z`.
-- **Pagination** uses `limit` and an opaque `cursor`. `limit` is from 1 to 200, and the default is 50. Each response has the shape `{ data, nextCursor }`.
+- **Pagination** uses `limit` and an opaque `cursor`. `limit` is from 1 to 200, and the default is 20. Each response has the shape `{ data, nextCursor }`.
 - **Errors** have the shape `{ error: { code, message } }`.
 - **Operation IDs**, such as `listDataSets` and `retrieve`, name every operation in the OpenAPI document. Function calling and generated clients use them.
 
@@ -68,6 +68,6 @@ When several providers store the content, the route prefers endorsed providers, 
 
 ## Limits
 
-- **Rate limits.** The API allows 120 requests a minute per IP, and the MCP server allows 60. Responses send the limit in a `RateLimit-Policy` header, such as `"api";q=120;w=60`. Over the limit, requests get `429` with a `Retry-After` header.
+- **Rate limits.** The API and the MCP server each allow 120 requests a minute per IP. Responses send the limit in a `RateLimit-Policy` header, such as `"api";q=120;w=60`. Over the limit, requests get `429` with a `Retry-After` header.
 - **Caching.** Browsers do not cache data reads. filecoin-api can reuse a query result for up to 5 seconds, so a read can be up to 5 seconds behind the indexer.
 - **No authentication.** Every route is public and read-only.
