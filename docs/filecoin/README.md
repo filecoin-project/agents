@@ -115,7 +115,7 @@ Each fact has one owner, and the others link to it. The skill owns the agent's w
 ### REST API and MCP server
 
 - **Agents cannot store data through MCP.** Neither the REST API nor the MCP server can store, delete, or sign. A remote MCP server cannot read files from the agent's machine, so uploads need a different design.
-- **No authentication.** The only control is a per-IP rate limit of 120 requests a minute for the REST API and 60 for MCP. Responses state the limit in a `RateLimit-Policy` header, but not how many requests remain, because Workers Rate Limiting doesn't report it.
+- **No authentication.** The only control is a per-IP rate limit of 120 requests a minute for the REST API and 120 for MCP. Responses state the limit in a `RateLimit-Policy` header, but not how many requests remain, because Workers Rate Limiting doesn't report it.
 - **Data trails the chain.** The REST API and the MCP server return what the indexer has stored so far. `/health` reports the latest indexed block.
 - **`/get` trusts IPNI for content the indexer lacks.** When the indexer has no copy, `/get/{cid}` redirects to a provider that cid.contact lists, including servers outside FWSS that nobody vetted. Clients that check the bytes against the CID are safe. cid.contact can also list a provider until it processes Curio's withdrawal of a removed piece ([retrieval](retrieval.md#how-the-route-uses-cidcontact)).
 - **Docs search depends on GitBook.** `search_docs` forwards to the `searchDocumentation` tool of docs.filecoin.io's GitBook MCP server, which GitBook doesn't document as a stable API. If GitBook changes or removes it, the tool returns `docs_unavailable` until cached results expire. Results are cached for an hour, so docs edits take up to an hour to show up.
