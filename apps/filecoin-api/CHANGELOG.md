@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.9.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.8.0...filecoin-api-v0.9.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **filecoin-api:** v1 responses and query parameters change in place. Rename `cid` to `pieceCid`, `rawSize` (string) to `size` (number), `owner` to `payer`, `identity` to `rootAddress`, `signer` to `sessionAddress`, `expiry` to `expiresAt` (ISO or null), and `lockupFixed` to `fixedLockup`. Read rail and settlement amounts as token units unless `decimals` is null, and read times as ISO 8601 strings. Send camelCase filters: `providerId`, `withCdn`, `pieceCid`, `rootCid`, `payer`, `rootAddress`, `sessionAddress`.
+
+### Features
+
+* **filecoin-api:** align field names and units across REST and MCP ([de921bb](https://github.com/filecoin-project/agents/commit/de921bb387e197fd0fac77465db8a84b8cf5ec23))
+* **filecoin-api:** redirect browser retrieval links to filecoin.page ([4817bf8](https://github.com/filecoin-project/agents/commit/4817bf80ec71789c4f4379289efc69d4cd764b21))
+
+
+### Bug Fixes
+
+* **filecoin-api:** keep null session key expiries for revoked keys only ([0e06551](https://github.com/filecoin-project/agents/commit/0e06551b7d699afbb8acac9fcc96178e930a2e77))
+* **filecoin-api:** redirect Warm Storage PieceCIDs to /public/{cid} ([38940a8](https://github.com/filecoin-project/agents/commit/38940a8db50c2bf67d67e2c2c9ca43a0fc72476e)), closes [#199](https://github.com/filecoin-project/agents/issues/199)
+
+
+### Dependencies
+
+* **filecoin-api:** update @modelcontextprotocol/server and vite ([0993988](https://github.com/filecoin-project/agents/commit/0993988f8c20ddae6d00e9b86f55dd3e433b1f43))
+* **filecoin-api:** update minor and patch dependencies ([317b3b6](https://github.com/filecoin-project/agents/commit/317b3b6998866ec0e6c0d609d4686bcb72fe22ff))
+* **filecoin-api:** update postgres to 4.3.0 ([139b39b](https://github.com/filecoin-project/agents/commit/139b39b1457b442bc0971d82bc4300e2bfbd9001))
+
 ## [0.8.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.7.2...filecoin-api-v0.8.0) (2026-11-25)
 
 
