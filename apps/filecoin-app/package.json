@@ -20,7 +20,7 @@
     "@base-ui/react": "catalog:",
     "@filecoin-project/api-client": "workspace:*",
     "@filoz/synapse-core": "catalog:",
-    "@filoz/synapse-react": "0.6.2",
+    "@filoz/synapse-react": "0.6.3",
     "@fontsource-variable/inter": "catalog:",
     "@tanstack/query-core": "5.108.7",
     "@tanstack/react-form": "1.33.6",
