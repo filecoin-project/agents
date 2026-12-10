@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.5.0...filecoin-plugin-v0.6.0) (2026-12-10)
+
+
+### Features
+
+* **filecoin-plugin:** say that filecoin get decrypts encrypted uploads and takes --no-decrypt ([c86f342](https://github.com/filecoin-project/agents/commit/c86f3423c3450d5320ffc426bfee8344003b8975))
+* **filecoin-plugin:** teach filecoin grants ls, request, and import ([dcc9927](https://github.com/filecoin-project/agents/commit/dcc99271c52eff10be0e0e2a56c737679c1b8338))
+* **filecoin-plugin:** teach filecoin share and #v1/ share links in filecoin get ([c271b06](https://github.com/filecoin-project/agents/commit/c271b0659a73688b8f121d1ad3812038ca548b63))
+* **filecoin-plugin:** tell agents to report what a put adds to the cost ([f77649b](https://github.com/filecoin-project/agents/commit/f77649b9e4c7aec53e9a8367d6b11af4e78e2d9e))
+
 ## [0.5.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.4.0...filecoin-plugin-v0.5.0) (2026-12-06)
 
 
