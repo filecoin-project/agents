@@ -34,7 +34,7 @@ import type { AppEnv } from './types.ts'
  *
  * @see https://github.com/googleapis/release-please/blob/main/docs/customizing.md#updating-arbitrary-files
  */
-export const VERSION = '0.9.0' // x-release-please-version
+export const VERSION = '0.10.0' // x-release-please-version
 
 /**
  * Version of the REST data routes, the first segment of their paths, such as

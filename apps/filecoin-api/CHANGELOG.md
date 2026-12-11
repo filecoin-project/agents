@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.9.0...filecoin-api-v0.10.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **filecoin-api:** The default `limit` for list endpoints and MCP list tools changed from 50 to 20. Callers that expect 50 rows per page must pass `limit=50` explicitly.
+
+### Features
+
+* **filecoin-api:** lower default page size to 20 and raise MCP rate limit ([8f64ad0](https://github.com/filecoin-project/agents/commit/8f64ad090c1e3d01578ab8a76c9dece242b58d56)), closes [#249](https://github.com/filecoin-project/agents/issues/249)
+* **filecoin-api:** serve CLI install.sh and cached latest.json manifest ([e0a4995](https://github.com/filecoin-project/agents/commit/e0a4995b6d031f081c30826dff0f59c47177d06d))
+
+
+### Dependencies
+
+* **filecoin-api:** replace multiformats with @filecoin-project/unixfs ([c3c0b9d](https://github.com/filecoin-project/agents/commit/c3c0b9de610d21022adf2b18b37e02f195b4a689))
+
 ## [0.9.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.8.0...filecoin-api-v0.9.0) (2026-12-10)
 
 
