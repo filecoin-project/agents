@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.6.0...filecoin-plugin-v0.6.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **filecoin-plugin:** document --access-key-file in the filecoin skill ([13d3772](https://github.com/filecoin-project/agents/commit/13d377282958ad945a0db93850c08820f81a0983))
+
 ## [0.6.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.5.0...filecoin-plugin-v0.6.0) (2026-12-10)
 
 
