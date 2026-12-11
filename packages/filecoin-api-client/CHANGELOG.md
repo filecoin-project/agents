@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/filecoin-project/agents/compare/filecoin-api-client-v0.5.0...filecoin-api-client-v0.6.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **filecoin-api-client:** the response and query types follow filecoin-api: `pieceCid`, `rootCid`, and numeric `size` on pieces; `payer` on data sets and pieces; `rootAddress`, `sessionAddress`, and `expiresAt` on session keys; token-unit amounts with `decimals` and `fixedLockup` on rails; ISO 8601 times; camelCase query parameters.
+
+### Features
+
+* **filecoin-api-client:** regenerate types for the renamed API fields ([e84578a](https://github.com/filecoin-project/agents/commit/e84578a0b34e4c916d9afe05219d6b3edff308ed))
+
 ## [0.5.0](https://github.com/filecoin-project/agents/compare/filecoin-api-client-v0.4.1...filecoin-api-client-v0.5.0) (2026-11-25)
 
 
