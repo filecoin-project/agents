@@ -1,7 +1,7 @@
 {
   "name": "filecoin-page",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "filecoin.page: a verifying IPFS gateway and encrypted share viewer that runs in a service worker",
   "scripts": {

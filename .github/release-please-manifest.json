@@ -6,6 +6,6 @@
   "packages/unixfs": "0.3.0",
   "apps/filecoin-api": "0.10.0",
   "apps/filecoin-app": "0.12.0",
-  "apps/filecoin-page": "0.2.0",
+  "apps/filecoin-page": "0.2.1",
   "plugins/filecoin": "0.6.0"
 }

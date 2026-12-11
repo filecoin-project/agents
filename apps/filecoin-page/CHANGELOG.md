@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.1](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.2.0...filecoin-page-v0.2.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **filecoin-page:** send the renamed filecoin-api query parameters ([2d78022](https://github.com/filecoin-project/agents/commit/2d780227d04cf0387115c1c772dce91081237e5e))
+
+
+### Performance Improvements
+
+* **filecoin-page:** lazy-load share decryption and drop viem wallet client ([65bff7d](https://github.com/filecoin-project/agents/commit/65bff7dab6cc2c68e4fe438407ff937bee62418a))
+
+
+### Dependencies
+
+* **filecoin-page:** replace multiformats with @filecoin-project/unixfs ([f605c10](https://github.com/filecoin-project/agents/commit/f605c1018de23602113449f43a5aa0687998164c))
+* **filecoin-page:** update minor and patch dependencies ([9cca748](https://github.com/filecoin-project/agents/commit/9cca7485700103aab84a475eb6ec4c18ccdeef72))
+* **filecoin-page:** update minor and patch dependencies ([f75d45c](https://github.com/filecoin-project/agents/commit/f75d45c1c900e5846d5ccbae7362aecd29cdfc8a))
+
 ## [0.2.0](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.1.0...filecoin-page-v0.2.0) (2026-12-06)
 
 
