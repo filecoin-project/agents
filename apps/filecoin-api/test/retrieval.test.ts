@@ -1,6 +1,5 @@
+import { createCidV1, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { calculate } from '@filoz/synapse-core/piece'
-import { CID } from 'multiformats/cid'
-import { create } from 'multiformats/hashes/digest'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { httpsOrigin, IPNI_MAX_PROVIDERS } from '../src/ipni.ts'
 import { NETWORK_NAMES } from '../src/networks.ts'
@@ -91,7 +90,7 @@ function fakeIpni(
 function uniqueIpfsCid() {
   const bytes = new Uint8Array(32)
   crypto.getRandomValues(bytes)
-  return CID.createV1(0x55, create(0x12, bytes)).toString()
+  return createCidV1(RAW_CODEC, bytes).toString()
 }
 
 describe('GET /get/{cid}', () => {

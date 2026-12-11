@@ -17,12 +17,12 @@
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
+    "@filecoin-project/unixfs": "workspace:*",
     "@filoz/synapse-core": "catalog:",
     "@hono/zod-openapi": "1.6.4",
     "@modelcontextprotocol/server": "2.5.0",
     "@scalar/hono-api-reference": "0.12.30",
     "hono": "4.13.23",
-    "multiformats": "catalog:",
     "postgres": "4.3.0",
     "viem": "catalog:",
     "zod": "catalog:"

@@ -1,8 +1,8 @@
+import { type Cid, parseCid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import {
   MULTIHASH_CODE as PIECE_MULTIHASH_CODE,
   tryFrom as tryPieceCid,
 } from '@filoz/synapse-core/piece'
-import { CID } from 'multiformats/cid'
 
 /** `fil-commitment-unsealed` codec of legacy v1 PieceCIDs (`baga…`). */
 const LEGACY_PIECE_CODEC = 0xf101
@@ -28,9 +28,9 @@ export interface RetrievalCid {
  * @see https://github.com/multiformats/multicodec/blob/master/table.csv
  */
 export function parseRetrievalCid(value: string): RetrievalCid {
-  let cid: CID
+  let cid: Cid
   try {
-    cid = CID.parse(value)
+    cid = parseCid(value)
   } catch {
     throw new RangeError('Expected a CID')
   }
@@ -38,11 +38,11 @@ export function parseRetrievalCid(value: string): RetrievalCid {
     throw new RangeError('Legacy v1 PieceCIDs are not supported, use v2')
   }
   if (cid.multihash.code === PIECE_MULTIHASH_CODE) {
-    const piece = tryPieceCid(cid)
+    const piece = tryPieceCid(cid.bytes)
     if (!piece) throw new RangeError('Invalid PieceCID')
     return { kind: 'piece', cid: piece.toString() }
   }
-  return { kind: 'ipfs', cid: cid.toV1().toString() }
+  return { kind: 'ipfs', cid: toCidV1(cid).toString() }
 }
 
 /**
@@ -54,9 +54,9 @@ export function parseRetrievalCid(value: string): RetrievalCid {
  * @see https://github.com/multiformats/cid#cidv0
  */
 export function parseIpfsRootCid(value: string): string {
-  let cid: CID
+  let cid: Cid
   try {
-    cid = CID.parse(value)
+    cid = parseCid(value)
   } catch {
     throw new RangeError('Expected a CID')
   }
@@ -66,7 +66,7 @@ export function parseIpfsRootCid(value: string): string {
   ) {
     throw new RangeError('Expected an IPFS root CID, not a PieceCID')
   }
-  return cid.toV1().toString()
+  return toCidV1(cid).toString()
 }
 
 /**
@@ -81,7 +81,7 @@ export function parsePieceCid(value: string): string {
   if (piece) return piece.toString()
   let legacy = false
   try {
-    legacy = CID.parse(value).code === LEGACY_PIECE_CODEC
+    legacy = parseCid(value).code === LEGACY_PIECE_CODEC
   } catch {
     // Not a CID either; fall through to the generic message.
   }
