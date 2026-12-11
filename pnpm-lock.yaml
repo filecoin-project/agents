@@ -60,9 +60,6 @@ catalogs:
     lucide-react:
       specifier: 1.89.0
       version: 1.89.0
-    multiformats:
-      specifier: ^14.0.8
-      version: 14.0.8
     playwright-test:
       specifier: 16.0.0
       version: 16.0.0
@@ -125,6 +122,9 @@ importers:
 
   apps/filecoin-api:
     dependencies:
+      '@filecoin-project/unixfs':
+        specifier: workspace:*
+        version: link:../../packages/unixfs
       '@filoz/synapse-core':
         specifier: 'catalog:'
         version: 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
@@ -140,9 +140,6 @@ importers:
       hono:
         specifier: 4.13.23
         version: 4.13.23
-      multiformats:
-        specifier: 'catalog:'
-        version: 14.0.8
       postgres:
         specifier: 4.3.0
         version: 4.3.0
@@ -337,9 +334,6 @@ importers:
       lucide-react:
         specifier: 'catalog:'
         version: 1.89.0(@types/react@19.3.3)(react@19.3.1)
-      multiformats:
-        specifier: 'catalog:'
-        version: 14.0.8
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438
@@ -429,9 +423,6 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
-      multiformats:
-        specifier: 'catalog:'
-        version: 14.0.8
       playwright-test:
         specifier: 'catalog:'
         version: 16.0.0(cf@1.0.0(@types/node@26.6.11))
@@ -453,9 +444,6 @@ importers:
       filecoin-encryption-envelope:
         specifier: ^0.1.2
         version: 0.1.2
-      multiformats:
-        specifier: 'catalog:'
-        version: 14.0.8
     devDependencies:
       '@ipld/car':
         specifier: 'catalog:'
@@ -524,9 +512,6 @@ importers:
       msw:
         specifier: 3.0.10
         version: 3.0.10(@types/node@26.6.11)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-      multiformats:
-        specifier: 'catalog:'
-        version: 14.0.8
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -554,9 +539,6 @@ importers:
       ipfs-unixfs-importer:
         specifier: 'catalog:'
         version: 17.1.1(supports-color@10.2.2)
-      multiformats:
-        specifier: 'catalog:'
-        version: 14.0.8
       playwright-test:
         specifier: 'catalog:'
         version: 16.0.0(cf@1.0.0(@types/node@26.6.11))
