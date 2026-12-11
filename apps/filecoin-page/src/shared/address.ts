@@ -8,7 +8,11 @@
  * @module
  */
 
-import { CID } from 'multiformats/cid'
+import {
+  type Cid,
+  parseCid as parseUnixfsCid,
+  toCidV1,
+} from '@filecoin-project/unixfs/cid'
 import { isDomain } from '../ipfs/dnslink.ts'
 import {
   BAD_CID_ADDRESS_MESSAGE,
@@ -44,7 +48,7 @@ const MAX_LABEL = 63
 /** A content origin: the root CID in its first DNS label, and the gateway's own host. */
 interface ContentHost {
   /** The root CID. */
-  cid: CID
+  cid: Cid
   /** The rest of the host, such as `filecoin.page` or `localhost:5173`. */
   base: string
 }
@@ -55,9 +59,9 @@ interface ContentHost {
  *
  * @param text - The text to parse.
  */
-export function parseCid(text: string): CID | undefined {
+export function parseCid(text: string): Cid | undefined {
   try {
-    return CID.parse(text)
+    return parseUnixfsCid(text)
   } catch {
     return undefined
   }
@@ -69,8 +73,8 @@ export function parseCid(text: string): CID | undefined {
  *
  * @param cid - The root CID.
  */
-export function cidLabel(cid: CID): string | undefined {
-  const label = cid.toV1().toString()
+export function cidLabel(cid: Cid): string | undefined {
+  const label = toCidV1(cid).toString()
   return label.length <= MAX_LABEL ? label : undefined
 }
 
@@ -98,9 +102,9 @@ export function parseContentHost(host: string): ContentHost | undefined {
 
 /** What a host of the gateway serves: a root CID, the content a DNSLink name points at, or a piece. */
 export type Site =
-  | { kind: 'cid'; cid: CID; base: string }
+  | { kind: 'cid'; cid: Cid; base: string }
   | { kind: 'dnslink'; domain: string; base: string }
-  | { kind: 'piece'; piece: CID; base: string }
+  | { kind: 'piece'; piece: Cid; base: string }
 
 /**
  * The DNS label of a DNSLink name: each `-` doubled, then each `.` turned
@@ -183,7 +187,7 @@ export function dnslinkUrl(
  * @throws {RangeError} When the CID does not fit in a DNS label.
  */
 export function contentUrl(
-  cid: CID,
+  cid: Cid,
   base: string,
   protocol: string,
   rest = '/'
@@ -205,7 +209,7 @@ export function contentUrl(
  * @throws {RangeError} When the CID does not fit in a DNS label.
  */
 export function originUrl(
-  cid: CID,
+  cid: Cid,
   base: string,
   protocol: string,
   rest = '/'
@@ -217,15 +221,15 @@ export function originUrl(
 
 /** What a user typed or pasted into the address box. */
 export type AddressInput =
-  | { kind: 'content'; cid: CID; rest: string }
-  | { kind: 'share'; cid: CID; fragment: string }
+  | { kind: 'content'; cid: Cid; rest: string }
+  | { kind: 'share'; cid: Cid; fragment: string }
   | { kind: 'dnslink'; domain: string; rest: string }
-  | { kind: 'piece'; cid: CID; rest: string }
+  | { kind: 'piece'; cid: Cid; rest: string }
   /** A PieceCID v1, which the gateway cannot check and so does not open. */
   | { kind: 'legacy-piece' }
 
 /** A CID read from an address: a piece, a legacy piece, or stored content. */
-function cidInput(cid: CID, rest: string): AddressInput {
+function cidInput(cid: Cid, rest: string): AddressInput {
   if (parsePiece(cid) != null) return { kind: 'piece', cid, rest }
   if (isLegacyPiece(cid)) return { kind: 'legacy-piece' }
   return { kind: 'content', cid, rest }

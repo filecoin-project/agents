@@ -15,9 +15,8 @@
  * @module
  */
 
-import { sha256 } from '@filecoin-project/unixfs/cid'
+import { type Cid, sha256 } from '@filecoin-project/unixfs/cid'
 import { create as createHasher } from '@hugomrdias/commp-wasm'
-import type { CID } from 'multiformats/cid'
 import { RetrievalError } from '../ipfs/errors.ts'
 import { type ByteStore, blockKey } from '../ipfs/network.ts'
 import { equalBytes, inlineBytes } from '../ipfs/verify.ts'
@@ -196,7 +195,7 @@ export class VerifiedPiece {
   /** A CAR with one root, or one file. */
   readonly kind: 'car' | 'file'
   /** The CAR's root. */
-  readonly root: CID | undefined
+  readonly root: Cid | undefined
   /** A file's content type, guessed from its first bytes. */
   readonly type: string
   /** Whether a file's first bytes look like a Filecoin Encryption Envelope. */

@@ -11,7 +11,7 @@
  * @module
  */
 
-import type { CID } from 'multiformats/cid'
+import type { Cid } from '@filecoin-project/unixfs/cid'
 import { type PeerRecord, peerOrigins, providersUrl } from '../ipfs/routing.ts'
 
 /** The Filecoin networks a piece can be stored on. */
@@ -98,7 +98,7 @@ export function providerBase(
 function providerSource(
   via: PieceSource['via'],
   base: string,
-  piece: CID
+  piece: Cid
 ): PieceSource {
   return {
     via,
@@ -117,7 +117,7 @@ function providerSource(
  * @param options - The API, the networks, the routers, and the hint.
  */
 export async function* pieceSources(
-  piece: CID,
+  piece: Cid,
   options: LookupOptions
 ): AsyncGenerator<PieceSource, void, undefined> {
   const run = options.fetch ?? fetch

@@ -7,7 +7,7 @@
  */
 
 import '../styles.css'
-import type { CID } from 'multiformats/cid'
+import { type Cid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import type { ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Wordmark } from '@/components/logo'
@@ -50,8 +50,8 @@ export function helpUrl(section?: string): string {
  *
  * @param cid - The upload's root CID.
  */
-export function unlockUrl(cid: CID): string {
-  return `${homeUrl().slice(0, -1)}${UNLOCK_PATH}/${cid.toV1().toString()}`
+export function unlockUrl(cid: Cid): string {
+  return `${homeUrl().slice(0, -1)}${UNLOCK_PATH}/${toCidV1(cid).toString()}`
 }
 
 /**

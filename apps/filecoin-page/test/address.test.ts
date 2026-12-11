@@ -1,5 +1,4 @@
-import { base36 } from 'multiformats/bases/base36'
-import { CID } from 'multiformats/cid'
+import { formatCid, parseCid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import { describe, expect, it } from 'vitest'
 import {
   cidLabel,
@@ -29,12 +28,12 @@ describe('content hosts', () => {
 
   it('reads a short CID and a base36 label, as cidLabel writes them', () => {
     // The identity CID of `hello` has a 16-character label.
-    const short = CID.parse('bafkqablimvwgy3y')
+    const short = parseCid('bafkqablimvwgy3y')
     expect(cidLabel(short)).toBe('bafkqablimvwgy3y')
     expect(
       parseContentHost(`${cidLabel(short)}.filecoin.page`)?.cid.toString()
     ).toBe(short.toString())
-    const b36 = CID.parse(V1).toString(base36)
+    const b36 = formatCid(parseCid(V1), 'base36')
     expect(parseContentHost(`${b36}.filecoin.page`)?.cid.toString()).toBe(V1)
   })
 
@@ -44,10 +43,10 @@ describe('content hosts', () => {
   })
 
   it('writes a CIDv0 as a CIDv1 label, and refuses a label over 63 characters', () => {
-    expect(contentUrl(CID.parse(V0), 'filecoin.page', 'https:', '/a?b#c')).toBe(
-      `https://${CID.parse(V0).toV1()}.filecoin.page/a?b#c`
+    expect(contentUrl(parseCid(V0), 'filecoin.page', 'https:', '/a?b#c')).toBe(
+      `https://${toCidV1(parseCid(V0))}.filecoin.page/a?b#c`
     )
-    const long = CID.parse(
+    const long = parseCid(
       'bafkrgqhhyivzstcz3hhswshfjgy6ertgmnqeleynhwt4dlfsthi4hn7zgh4uvlsb5xncykzapi3ocd4lzogukir6ksdy6wzrnz6ohnv4aglcs'
     )
     expect(cidLabel(long)).toBe(undefined)

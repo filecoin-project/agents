@@ -13,8 +13,8 @@ import {
   parseShareLink,
 } from '@filecoin-project/encryption/share'
 import { ENCRYPTED_FILE_NAME } from '@filecoin-project/encryption/utils'
+import { type Cid, equalCidBytes } from '@filecoin-project/unixfs/cid'
 import { Download, LockKeyhole, Wallet } from 'lucide-react'
-import type { CID } from 'multiformats/cid'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -201,7 +201,7 @@ function askAccessKey(share: ParsedShare, note = ''): void {
  * @param cid - This origin's root CID.
  * @param link - The share link as text. Its key is in this text and not in the address bar.
  */
-export async function openShare(cid: CID, link: string): Promise<void> {
+export async function openShare(cid: Cid, link: string): Promise<void> {
   let share: ParsedShare
   try {
     share = parseShareLink(link)
@@ -216,7 +216,7 @@ export async function openShare(cid: CID, link: string): Promise<void> {
     )
     return
   }
-  if (!share.rootCid.equals(cid)) {
+  if (!equalCidBytes(share.rootCid, cid)) {
     // The link names other content. Its own origin opens it.
     const base = parseSiteHost(location.host)?.base ?? location.host
     location.replace(
@@ -256,7 +256,7 @@ export async function openShare(cid: CID, link: string): Promise<void> {
  * @param envelopePath - Where the envelope is: the root, or a file in the root folder.
  */
 export function showUnlock(
-  cid: CID,
+  cid: Cid,
   envelopePath = '/',
   options: { wallet?: boolean } = {}
 ): void {
@@ -298,7 +298,7 @@ export function showUnlock(
         onAnswer={(value) => {
           try {
             const share = parseShareLink(value)
-            if (!share.rootCid.equals(cid))
+            if (!equalCidBytes(share.rootCid, cid))
               return 'That link is for other content.'
             // The pasted link goes to the reader as text. Its key never enters the address bar.
             openShare(cid, value.replace(/\s+/g, '')).catch(

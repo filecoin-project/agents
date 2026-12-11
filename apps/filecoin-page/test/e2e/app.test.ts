@@ -16,7 +16,7 @@
  */
 
 import { readFile } from 'node:fs/promises'
-import { CID } from 'multiformats/cid'
+import { parseCid } from '@filecoin-project/unixfs/cid'
 import { type Browser, chromium, type Page } from 'playwright'
 import { privateKeyToAccount } from 'viem/accounts'
 import { afterAll, beforeAll, expect, inject, test } from 'vitest'
@@ -963,6 +963,6 @@ scenario('the apex and the address box open pieces', async (page) => {
   await page.click('button[type="submit"]')
   await showsCode(page, 'not on chain yet')
   expect(new URL(page.url()).host.split('.')[0]).toBe(
-    pieceLabel(CID.parse(content.pieces.unknown.cid))
+    pieceLabel(parseCid(content.pieces.unknown.cid))
   )
 })

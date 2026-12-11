@@ -13,11 +13,15 @@ import {
   type OwnerSigner,
   planInnerCar,
 } from '@filecoin-project/encryption'
-import type { Cid } from '@filecoin-project/unixfs'
+import {
+  type Cid,
+  decodeCid,
+  parseCid,
+  toCidV1,
+} from '@filecoin-project/unixfs'
 import { CarWriter } from '@ipld/car'
 import { importer } from 'ipfs-unixfs-importer'
 import { fixedSize } from 'ipfs-unixfs-importer/chunker'
-import { CID } from 'multiformats/cid'
 import type { Retrieval } from '../../src/ipfs/network.ts'
 import {
   type DirectoryNode,
@@ -28,7 +32,7 @@ import {
 
 /** A DAG in memory. */
 export interface Dag {
-  root: CID
+  root: Cid
   blocks: Map<string, Uint8Array>
 }
 
@@ -56,18 +60,18 @@ export async function buildDag(
 ): Promise<Dag> {
   const blocks = new Map<string, Uint8Array>()
   const blockstore = {
-    async put(cid: CID, bytes: Uint8Array) {
+    async put(cid: Cid, bytes: Uint8Array) {
       blocks.set(cid.toString(), bytes)
       return cid
     },
-    async *get(cid: CID) {
+    async *get(cid: Cid) {
       yield blocks.get(cid.toString()) as Uint8Array
     },
-    async has(cid: CID) {
+    async has(cid: Cid) {
       return blocks.has(cid.toString())
     },
   }
-  let root: CID | undefined
+  let root: Cid | undefined
   const source = Object.entries(files).map(([path, content]) => ({
     path,
     content:
@@ -88,7 +92,7 @@ export async function buildDag(
       }),
     } as never
   )) {
-    root = entry.cid
+    root = decodeCid(entry.cid.bytes)
   }
   if (root == null) throw new Error('The importer wrote no root')
   return { root, blocks }
@@ -101,14 +105,14 @@ export async function buildDag(
  * @param dag - The DAG.
  * @param name - The entry's name.
  */
-export async function childOf(dag: Dag, name: string): Promise<CID> {
+export async function childOf(dag: Dag, name: string): Promise<Cid> {
   const node = decodeNode(
     dag.root,
     dag.blocks.get(dag.root.toString()) as Uint8Array
   )
   const child = await lookup(reader(dag.blocks), node as DirectoryNode, name)
   if (child == null) throw new Error(`The DAG has no ${name}`)
-  return CID.decode(child.bytes)
+  return child
 }
 
 /** The encrypted envelope and metadata produced by {@link sealFiles}. */
@@ -234,8 +238,7 @@ const reader = (blocks: Map<string, Uint8Array>): Retrieval =>
     hint() {},
     async get(cid: Cid) {
       const bytes =
-        blocks.get(cid.toString()) ??
-        blocks.get(CID.decode(cid.bytes).toV1().toString())
+        blocks.get(cid.toString()) ?? blocks.get(toCidV1(cid).toString())
       if (bytes == null) throw new Error(`missing ${cid}`)
       return bytes
     },
@@ -247,17 +250,17 @@ const reader = (blocks: Map<string, Uint8Array>): Retrieval =>
  */
 async function carBlocks(
   blocks: Map<string, Uint8Array>,
-  cid: CID,
+  cid: Cid,
   path: string[],
   scope: string,
   range: [number, number] | undefined
-): Promise<{ cid: CID; bytes: Uint8Array }[] | undefined> {
+): Promise<{ cid: Cid; bytes: Uint8Array }[] | undefined> {
   const get = reader(blocks)
   const block = async (id: Cid) => ({
-    cid: CID.decode(id.bytes),
+    cid: id,
     bytes: await get.get(id),
   })
-  const out: { cid: CID; bytes: Uint8Array }[] = []
+  const out: { cid: Cid; bytes: Uint8Array }[] = []
   let node: Node = decodeNode(cid, await get.get(cid))
   out.push(await block(cid))
   for (const name of path) {
@@ -365,9 +368,9 @@ export function fakeWeb(
       throw new TypeError('fetch failed')
     }
     const [, , cidText, ...rest] = url.pathname.split('/')
-    const cid = CID.parse(cidText ?? '')
+    const cid = parseCid(cidText ?? '')
     const path = rest.filter((part) => part !== '').map(decodeURIComponent)
-    if (!blocks.has(cid.toString()) && !blocks.has(cid.toV1().toString())) {
+    if (!blocks.has(cid.toString()) && !blocks.has(toCidV1(cid).toString())) {
       served(404)
       return new Response('not found', { status: 404 })
     }
@@ -385,7 +388,7 @@ export function fakeWeb(
     }
     if (kind === 'raw') {
       const bytes = (blocks.get(cid.toString()) ??
-        blocks.get(cid.toV1().toString())) as Uint8Array
+        blocks.get(toCidV1(cid).toString())) as Uint8Array
       served(200)
       return new Response(
         (behavior.corrupt === true ? damage(bytes) : bytes) as BodyInit,
@@ -420,13 +423,13 @@ export function fakeWeb(
       served(404)
       return new Response('path not found', { status: 404 })
     }
-    const { writer, out } = CarWriter.create([cid])
+    const { writer, out } = CarWriter.create([cid as never])
     void (async () => {
       let sent = 0
       for (const block of sequence) {
         if (behavior.cutAfter != null && sent++ >= behavior.cutAfter) break
         await writer.put({
-          cid: block.cid,
+          cid: block.cid as never,
           bytes: behavior.corrupt === true ? damage(block.bytes) : block.bytes,
         })
       }

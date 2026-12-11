@@ -5,6 +5,7 @@
  * @module
  */
 
+import { parseCid } from '@filecoin-project/unixfs/cid'
 import {
   Check,
   ChevronDown,
@@ -14,7 +15,6 @@ import {
   LockKeyhole,
   ShieldCheck,
 } from 'lucide-react'
-import { CID } from 'multiformats/cid'
 import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -85,7 +85,7 @@ export function Trust(props: { source: Source; current: Stat | undefined }) {
   const rootUrl =
     rootListed && base != null
       ? contentUrl(
-          CID.parse(source.cid),
+          parseCid(source.cid),
           base,
           location.protocol,
           location.pathname

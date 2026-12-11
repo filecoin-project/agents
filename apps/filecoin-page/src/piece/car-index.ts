@@ -9,7 +9,7 @@
  */
 
 import { CarIndexer as BaseCarIndexer } from '@filecoin-project/car/indexer'
-import { CID } from 'multiformats/cid'
+import type { Cid } from '@filecoin-project/unixfs/cid'
 import { MAX_SECTION_BYTES } from '../ipfs/car.ts'
 import { blockKey } from '../ipfs/network.ts'
 
@@ -19,7 +19,7 @@ export type BlockPlace = readonly [offset: number, length: number]
 /** Indexes the blocks of a CARv1 stream. */
 export class CarIndexer {
   /** The roots of the header, once it has been read. */
-  roots: CID[] | undefined
+  roots: Cid[] | undefined
   /** Where each block is, by {@link blockKey}. The first copy of a block counts. */
   readonly index = new Map<string, BlockPlace>()
 
@@ -48,7 +48,7 @@ export class CarIndexer {
       if (!this.index.has(key)) this.index.set(key, [offset, length])
     })
     if (this.roots == null && this.#inner.roots !== undefined) {
-      this.roots = this.#inner.roots.map((root) => CID.decode(root.bytes))
+      this.roots = [...this.#inner.roots]
     }
   }
 }

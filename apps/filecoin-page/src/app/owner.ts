@@ -29,7 +29,7 @@ import {
 } from '@filecoin-project/encryption/group-key'
 import { createShare } from '@filecoin-project/encryption/share'
 import { ENCRYPTED_FILE_NAME } from '@filecoin-project/encryption/utils'
-import type { CID } from 'multiformats/cid'
+import type { Cid } from '@filecoin-project/unixfs/cid'
 import type { Gateway, TreeEntry } from '../ipfs/gateway.ts'
 import { cachedEnvelopeSource, type EnvelopeSource } from './envelope-source.ts'
 import type { RememberingSigner } from './wallet.ts'
@@ -72,7 +72,7 @@ export class UnlockError extends Error {
 /** An encrypted upload found under a root CID, ready for the wallet. */
 export interface OwnedUpload {
   /** The root CID. */
-  cid: CID
+  cid: Cid
   /** Where the envelope is under the root: `[]` for the root itself, or `['encrypted.fee']`. */
   path: string[]
   /** The envelope's public header. Unauthenticated until the key opens the upload. */
@@ -87,7 +87,7 @@ export interface OwnedUpload {
  */
 async function gatewaySource(
   gateway: Gateway,
-  cid: CID,
+  cid: Cid,
   path: string[],
   size: number
 ): Promise<{ source: EnvelopeSource; head: Uint8Array }> {
@@ -116,7 +116,7 @@ async function gatewaySource(
  */
 export async function findUpload(
   gateway: Gateway,
-  cid: CID,
+  cid: Cid,
   signal?: AbortSignal
 ): Promise<OwnedUpload> {
   let path: string[] = []
