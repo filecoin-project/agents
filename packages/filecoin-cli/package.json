@@ -24,8 +24,10 @@
     "README.md"
   ],
   "scripts": {
-    "clean": "rm -rf dist skills",
+    "clean": "rm -rf dist dist-bin skills",
     "build": "node scripts/build.ts",
+    "compile": "node scripts/compile.ts",
+    "smoke": "node scripts/smoke.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test 'test/**/*.test.ts'",
     "lint": "biome check .",
