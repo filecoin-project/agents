@@ -333,7 +333,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
   )
   const stored = {
     // A CAR whose root no router lists, written root last as `filecoin put` writes it.
-    folder: pieceOf(await carOf(pieceFolder, true)),
+    folder: pieceOf(carOf(pieceFolder, true)),
     // One file, on calibration only.
     file: pieceOf(
       new TextEncoder().encode(
@@ -341,8 +341,8 @@ export default async function setup(project: TestProject): Promise<() => void> {
       )
     ),
     // A CAR whose root has an IPFS origin: the stored website of the other tests.
-    indexed: pieceOf(await carOf(site)),
-    envelope: pieceOf(await carOf(pieceEnvelopeDag)),
+    indexed: pieceOf(carOf(site)),
+    envelope: pieceOf(carOf(pieceEnvelopeDag)),
     tampered: pieceOf(pattern(70_000, 11)),
     large: pieceOf(pattern(MAX_PIECE_BYTES + 1, 13)),
     // In no index: only a link that names the provider finds it.
