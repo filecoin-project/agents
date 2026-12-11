@@ -34,8 +34,13 @@ The CLI never sends a chain transaction itself. It signs typed data and reads ch
 ```text
 packages/filecoin-cli/
 ├── bin/filecoin.js            entry shim: enables the compile cache, imports dist/main.js
-├── scripts/build.ts      esbuild bundle: one entry, one chunk per handler; copies plugins/filecoin/skills/
-├── skills/               gitignored build copy of plugins/filecoin/skills/, installed by `filecoin skills install`
+├── dist-bin/                  gitignored standalone Bun 1.5 AOT executables, excluded from npm `files`
+├── scripts/
+│   ├── build.ts               esbuild bundle: one entry, one chunk per handler; copies plugins/filecoin/skills/
+│   ├── compile.ts             Bun 1.5 AOT compile (`bun compile --trim --asset ./skills`) into dist-bin/
+│   ├── smoke.ts               offline smoke checks against a compiled standalone executable
+│   └── binary-path.ts         default host binary path under dist-bin/
+├── skills/                    gitignored build copy of plugins/filecoin/skills/, installed by `filecoin skills install`
 └── src/
     ├── main.ts           cli.run()
     ├── cli.ts            defineCli: name, version, globals, store, commands, skills, update, mapError
@@ -565,6 +570,8 @@ The tests use the Node test runner and need no network. msw replaces `fetch` for
 | `datasets.test.ts`    | `datasets ls` and `datasets inspect` in process against filecoin-api responses mocked with [msw](https://mswjs.io/), which fails on any request without a handler. It covers the query each flag sends, the mapping of `null` fields and a zero `pdpEndEpoch`, pieces linked to local resources, `not_found` for an unknown data set and another wallet's data set, `rate_limited` for 429, and `service_unavailable` for 503 and a network failure                                                                                                                                                                                                                                                                                                                                            |
 | `delete.test.ts`      | `delete` in process against filecoin-api and chain RPC responses mocked with msw. It covers how each target form finds its copies, with `--dry-run` and `--provider`, a local copy newer than the index, a root CID of several PieceCIDs, copies already removed or scheduled, `not_found`, and the confirmation for each target form                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `config.test.ts`      | Network resolution, the `0700` folder clipact creates, a relative `FILECOIN_CONFIG_DIR`, and a corrupt `config.json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+`scripts/smoke.ts` (`pnpm --filter filecoin smoke`) tests a compiled standalone executable built by `scripts/compile.ts` (`pnpm turbo run compile --filter=filecoin`). It runs offline against a local stub RPC server and checks `--version`, `--help`, `schema --list`, `schema put`, `doctor --json` (`node:sqlite` state migration and `installMethod: "standalone"`), `skills status`, `skills install`, `skills uninstall`, `upgrade --dry-run`, and a rejected flag under `--disallow-code-generation-from-strings`. CI compiles and smoke-tests all five native targets (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `windows-x64`) when CLI inputs change.
 
 ### Calibration run on 2026-09-29
 
