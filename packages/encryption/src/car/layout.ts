@@ -29,6 +29,7 @@
 import { encodeCarHeader } from '@filecoin-project/car/header'
 import { carSectionLength } from '@filecoin-project/car/section'
 import {
+  type Cid,
   DAG_PB_CODEC,
   RAW_CODEC,
   SHA256_CODE,
@@ -40,13 +41,12 @@ import {
   type UnixFSData,
 } from '@filecoin-project/unixfs/unixfs'
 import { varintLength } from '@filecoin-project/unixfs/varint'
-import { CID } from 'multiformats/cid'
 import { InnerCarError } from '../internal/error-classes.ts'
 
 /** A dag-pb node of the inner CAR, with its bytes. */
 export interface MetadataNode {
   /** The node's CID. */
-  cid: CID
+  cid: Cid
   /** The node's encoded bytes. */
   bytes: Uint8Array
 }
@@ -62,7 +62,7 @@ export interface LeafTarget {
 /** Where one raw leaf sits in the CAR, and where its bytes go. */
 export interface LeafPlacement {
   /** The leaf's CID. */
-  cid: CID
+  cid: Cid
   /** The leaf's length in bytes. */
   len: number
   /** Byte offset of the section (its varint prefix) inside the CAR. */
@@ -96,7 +96,7 @@ export interface CarLayout {
   /** The CAR header bytes, varint prefix included. */
   header: Uint8Array
   /** Every dag-pb node, in CAR order. */
-  metadata: { cid: CID; offset: number; len: number }[]
+  metadata: { cid: Cid; offset: number; len: number }[]
   /** Every raw leaf, in CAR order. */
   leaves: LeafPlacement[]
   /** Wrapper-relative file paths, in tree order, with their sizes and leaves. */
@@ -251,7 +251,7 @@ const utf8 = new TextEncoder()
 const byteLength = (text: string): number => utf8.encode(text).length
 
 interface DecodedNode {
-  links: { hash: CID; name?: string | undefined; tsize?: bigint | undefined }[]
+  links: readonly PBLink[]
   unixfs: UnixFSData | undefined
 }
 
@@ -269,7 +269,7 @@ const SHA256_BYTES = 32
  * @throws {RangeError} When a limit option is not a whole number of at least 0.
  */
 export function layout(
-  root: CID,
+  root: Cid,
   nodes: ReadonlyMap<string, MetadataNode>,
   options: LayoutOptions = {}
 ): CarLayout {
@@ -302,7 +302,7 @@ export function layout(
   }
   const decoded = new Map<string, DecodedNode>()
   // The profile writes CIDv1 with a 32-byte sha2-256 digest, so every section's CID is 36 bytes.
-  const checkCid = (cid: CID): void => {
+  const checkCid = (cid: Cid): void => {
     if (cid.version !== 1)
       throw new InnerCarError(
         'not-unixfs',
@@ -317,7 +317,7 @@ export function layout(
         'The inner CAR links a block with another hash than sha2-256'
       )
   }
-  const raw = (cid: CID): MetadataNode => {
+  const raw = (cid: Cid): MetadataNode => {
     checkCid(cid)
     const found = nodes.get(cid.toString())
     if (found == null)
@@ -327,7 +327,7 @@ export function layout(
       )
     return found
   }
-  const node = (cid: CID): DecodedNode => {
+  const node = (cid: Cid): DecodedNode => {
     const key = cid.toString()
     const cached = decoded.get(key)
     if (cached != null) return cached
@@ -335,11 +335,7 @@ export function layout(
     try {
       const pb = decodeDagPb(raw(cid).bytes)
       value = {
-        links: pb.links.map((link: PBLink) => ({
-          hash: CID.decode(link.hash.bytes),
-          name: link.name,
-          tsize: link.tsize,
-        })),
+        links: pb.links,
         unixfs: pb.data == null ? undefined : decodeUnixfs(pb.data),
       }
     } catch (error) {
@@ -362,7 +358,7 @@ export function layout(
   const seen = new Set<string>()
   const queue = [root]
   for (let i = 0; i < queue.length; i++) {
-    const cid = queue[i] as CID
+    const cid = queue[i] as Cid
     const key = cid.toString()
     if (seen.has(key)) continue
     seen.add(key)
@@ -383,7 +379,7 @@ export function layout(
     new InnerCarError('bad-tree', message)
 
   const leaf = (
-    cid: CID,
+    cid: Cid,
     size: number,
     path: string,
     fileOffset: number
@@ -416,7 +412,7 @@ export function layout(
 
   // Returns the subtree's byte length, so the caller can advance the file offset.
   const fileTree = (
-    cid: CID,
+    cid: Cid,
     size: number,
     path: string,
     fileOffset: number,
@@ -464,7 +460,7 @@ export function layout(
   let entries = 0
   let pathBytes = 0
   const entry = (
-    cid: CID,
+    cid: Cid,
     tsize: number,
     path: string,
     depth: number
@@ -511,7 +507,7 @@ export function layout(
 
   const named = (
     name: string,
-    child: CID,
+    child: Cid,
     tsize: number,
     path: string,
     depth: number
@@ -527,7 +523,7 @@ export function layout(
   }
 
   // HAMT shards nest: a link named with only its 2-character bucket prefix is a sub-shard of the same directory.
-  const shard = (cid: CID, path: string, depth: number): void => {
+  const shard = (cid: Cid, path: string, depth: number): void => {
     visit()
     const below = descend(depth)
     if (cid.code !== DAG_PB_CODEC)
@@ -542,7 +538,7 @@ export function layout(
     }
   }
 
-  const dir = (cid: CID, path: string, depth: number): void => {
+  const dir = (cid: Cid, path: string, depth: number): void => {
     visit()
     const below = descend(depth)
     const { links, unixfs } = node(cid)

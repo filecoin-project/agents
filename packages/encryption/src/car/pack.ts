@@ -23,6 +23,7 @@
  */
 
 import {
+  type Cid,
   DAG_PB_CODEC,
   equalBytes,
   SHA256_CODE,
@@ -35,7 +36,6 @@ import {
   type WritableBlockstore,
 } from '@filecoin-project/unixfs/importer'
 import { encodeVarint } from '@filecoin-project/unixfs/varint'
-import { CID } from 'multiformats/cid'
 import { errorCode } from '../errors.ts'
 import {
   CHUNK_SIZE,
@@ -171,9 +171,9 @@ export interface PlanOptions extends NameOptions {
 /** The result of pass 1: everything pass 2 needs, and the exact plaintext length. */
 export interface InnerCarPlan {
   /** The inner root: the wrapping directory's CID. Keep it private: it is the plaintext root CID. */
-  root: CID
+  root: Cid
   /** The CID of the input itself, the wrapper's one link. It matches a plain put of the same input. */
-  entryCid: CID
+  entryCid: Cid
   /** The input's own name, the wrapper's one entry. */
   name: string
   /** Whether the input is a directory. */
@@ -358,8 +358,7 @@ export async function planInnerCar(
   const blockstore: WritableBlockstore = {
     put(cid, bytes) {
       if (cid.code === DAG_PB_CODEC) {
-        const ours = CID.decode(cid.bytes)
-        nodes.set(ours.toString(), { cid: ours, bytes })
+        nodes.set(cid.toString(), { cid, bytes })
       }
     },
   }
@@ -412,15 +411,15 @@ export async function planInnerCar(
     fileImportConcurrency: FILE_CONCURRENCY,
     signal: abort.signal,
   }
-  let root: CID | undefined
-  let entryCid: CID | undefined
+  let root: Cid | undefined
+  let entryCid: Cid | undefined
   try {
     for await (const imported of importUnixfs(
       candidates(),
       blockstore,
       importerOptions
     )) {
-      const cid = CID.decode(imported.cid.bytes)
+      const { cid } = imported
       if (imported.path === name) entryCid = cid
       root = cid
     }

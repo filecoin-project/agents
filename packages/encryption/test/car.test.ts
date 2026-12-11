@@ -2,19 +2,21 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { encodeCarHeader } from '@filecoin-project/car/header'
 import {
+  type Cid,
+  createCidV1,
   DAG_PB_CODEC,
   decodeDagPb,
   decodeUnixfs,
   encodeDagPb,
   encodeUnixfs,
   encodeVarint,
+  hashBlock,
+  IDENTITY_CODE,
   type PBNodeInput,
   RAW_CODEC,
+  sha256,
 } from '@filecoin-project/unixfs'
 import { decode as cborDecode, encode as cborEncode } from '@ipld/dag-cbor'
-import { CID } from 'multiformats/cid'
-import { identity } from 'multiformats/hashes/identity'
-import { sha256 } from 'multiformats/hashes/sha2'
 import {
   DEFAULT_MAX_METADATA_BYTES,
   emitInnerCar,
@@ -41,10 +43,10 @@ import {
 } from './helpers.ts'
 
 const MiB = 1024 * 1024
-type Block = { cid: CID; bytes: Uint8Array }
+type Block = { cid: Cid; bytes: Uint8Array }
 
 /** A CARv1 of `blocks` in the given order. */
-function car(root: CID | CID[], blocks: readonly Block[]): Uint8Array {
+function car(root: Cid | Cid[], blocks: readonly Block[]): Uint8Array {
   const parts: Uint8Array[] = [
     Array.isArray(root) ? multiRootHeader(root) : encodeCarHeader([root]),
   ]
@@ -54,7 +56,7 @@ function car(root: CID | CID[], blocks: readonly Block[]): Uint8Array {
 }
 
 /** A CARv1 header with several roots, which the inner CAR never has. */
-function multiRootHeader(roots: CID[]): Uint8Array {
+function multiRootHeader(roots: Cid[]): Uint8Array {
   const body = cborEncode({ roots, version: 1 })
   return concat([encodeVarint(body.length), body])
 }
@@ -86,12 +88,12 @@ const filled = (size: number, seed: number): Uint8Array =>
 /** A dag-pb block. */
 async function pbBlock(node: PBNodeInput): Promise<Block> {
   const bytes = encodeDagPb(node)
-  return { cid: CID.createV1(DAG_PB_CODEC, await sha256.digest(bytes)), bytes }
+  return { cid: await hashBlock(bytes, DAG_PB_CODEC), bytes }
 }
 
 /** A raw block. */
 async function rawBlock(bytes: Uint8Array): Promise<Block> {
-  return { cid: CID.createV1(RAW_CODEC, await sha256.digest(bytes)), bytes }
+  return { cid: await hashBlock(bytes, RAW_CODEC), bytes }
 }
 
 const dirData = encodeUnixfs({ type: 'directory' })
@@ -429,10 +431,7 @@ describe('planInnerCar and emitInnerCar', () => {
     assert.equal(again.total, bytes.length)
     for (const leaf of again.leaves) {
       const block = bytes.slice(leaf.dataOffset, leaf.dataOffset + leaf.len)
-      assert.deepEqual(
-        (await sha256.digest(block)).digest,
-        leaf.cid.multihash.digest
-      )
+      assert.deepEqual(await sha256(block), leaf.cid.multihash.digest)
     }
   })
 })
@@ -585,15 +584,14 @@ describe('unpackInnerCar', () => {
       'secret/a': filled(1.5 * MiB, 1),
       'secret/b': filled(1.5 * MiB, 2),
     })
-    const get = (cid: CID): Block => blocks.get(cid.toString()) as Block
+    const get = (cid: Cid): Block => blocks.get(cid.toString()) as Block
     // Each node right before its children, as dfs-car.ts writes it.
     const dfs: Block[] = []
-    const walk = (cid: CID): void => {
+    const walk = (cid: Cid): void => {
       const block = get(cid)
       dfs.push(block)
       if (cid.code === DAG_PB_CODEC)
-        for (const link of decodeDagPb(block.bytes).links)
-          walk(CID.decode(link.hash.bytes))
+        for (const link of decodeDagPb(block.bytes).links) walk(link.hash)
     }
     walk(plan.root)
     await refuses(car(plan.root, dfs), 'not-metadata-first')
@@ -692,9 +690,10 @@ describe('unpackInnerCar', () => {
     })
     await refuses(car(two.cid, [two, a]), 'not-one-entry')
     await refuses(car([two.cid, a.cid], [two, a]), 'bad-roots')
-    const inline = CID.createV1(
+    const inline = createCidV1(
       RAW_CODEC,
-      identity.digest(new TextEncoder().encode('a'))
+      new TextEncoder().encode('a'),
+      IDENTITY_CODE
     )
     const wrapsInline = await pbBlock({
       data: dirData,
@@ -903,7 +902,7 @@ describe('pass 2 checks every place a leaf is used', () => {
     const { bytes } = await packed({ f: 'abc' })
     const [length, size] = readVarint(bytes, 0) ?? [0, 0]
     const header = cborDecode(bytes.subarray(size, size + length)) as {
-      roots: CID[]
+      roots: Cid[]
     }
     const body = cborEncode({ extra: 1, roots: header.roots, version: 1 })
     await refuses(
@@ -1034,7 +1033,7 @@ describe('reader limits', () => {
   /** The dag-pb nodes and the leaves of a packed tree, in CAR order. */
   async function parts(tree: MemoryTree) {
     const { plan, blocks, bytes } = await packed(tree)
-    const get = (cid: CID): Block => blocks.get(cid.toString()) as Block
+    const get = (cid: Cid): Block => blocks.get(cid.toString()) as Block
     return {
       plan,
       bytes,
@@ -1199,7 +1198,7 @@ describe('round 2 reader checks', () => {
 
   test('refuse dag-pb nodes in another order than the layout, as openArchive does', async () => {
     const { plan, blocks } = await packed({ d: null, 'd/a': null, 'd/b': 'b' })
-    const get = (cid: CID): Block => blocks.get(cid.toString()) as Block
+    const get = (cid: Cid): Block => blocks.get(cid.toString()) as Block
     const nodes = plan.layout.metadata.map(({ cid }) => get(cid))
     const leaves = plan.layout.leaves.map(({ cid }) => get(cid))
     assert.ok(nodes.length >= 3)

@@ -54,8 +54,7 @@
     "@filecoin-project/car": "workspace:^",
     "@filecoin-project/unixfs": "workspace:^",
     "@filoz/keysmith": "^0.3.0",
-    "filecoin-encryption-envelope": "^0.1.2",
-    "multiformats": "catalog:"
+    "filecoin-encryption-envelope": "^0.1.2"
   },
   "peerDependencies": {
     "viem": "^2.58.8"

@@ -1,13 +1,20 @@
 /**
  * Share link grammar: formatting and parsing `#v1/` links. Imports only
- * `multiformats/cid` and zero-dependency helpers — no `viem`, Keysmith, FEE,
- * `@noble/*`, or `cborg`.
+ * `@filecoin-project/unixfs/cid` and zero-dependency helpers — no `viem`,
+ * Keysmith, FEE, `@noble/*`, or `cborg`.
  *
  * @see https://github.com/FilOzone/filecoin-encryption-viewer/blob/main/src/fragment.ts
  * @module
  */
 
-import { CID } from 'multiformats/cid'
+import {
+  type Cid,
+  type CidInput,
+  decodeCid,
+  parseCid,
+  toCidBytes,
+  toCidV1,
+} from '@filecoin-project/unixfs/cid'
 import type { Hex } from 'viem'
 import { toBase64url } from '../internal/bytes.ts'
 import { ShareLinkError } from '../internal/error-classes.ts'
@@ -29,7 +36,7 @@ export type ShareMode = 'open' | 'restricted'
 /** A parsed share link. */
 export interface ParsedShare {
   /** The encrypted root CID: the outer CAR's root. */
-  rootCid: CID
+  rootCid: Cid
   /** A Keysmith piece Grant or Delivery, as CBOR. */
   payload: Uint8Array
   /** T's private key, when the link carries it (an open link). Absent from a restricted link. */
@@ -57,14 +64,15 @@ const FRAGMENT =
  */
 export function formatShareLink(
   viewer: string,
-  rootCid: CID,
+  rootCid: CidInput,
   payload: Uint8Array,
   accessKey?: Hex
 ): string {
   const base = normalizeViewerUrl(viewer)
   if (payload.length === 0)
     throw new ShareLinkError('bad-part', 'The share payload is empty')
-  let fragment = `${SHARE_FRAGMENT_PREFIX}${rootCid.toV1().toString()}&d=${toBase64url(payload)}`
+  const v1Root = toCidV1(decodeCid(toCidBytes(rootCid))).toString()
+  let fragment = `${SHARE_FRAGMENT_PREFIX}${v1Root}&d=${toBase64url(payload)}`
   if (accessKey != null) {
     // accessKeyText runs the checks a reader runs: 32 bytes, and a valid secp256k1 key.
     fragment += `&k=${accessKeyText(accessKey)}`
@@ -134,9 +142,9 @@ export function parseShareLink(text: string): ParsedShare {
     )
   }
   const [, cidText, d, k] = match
-  let rootCid: CID
+  let rootCid: Cid
   try {
-    rootCid = CID.parse(cidText ?? '')
+    rootCid = parseCid(cidText ?? '')
   } catch {
     throw new ShareLinkError(
       'bad-cid',

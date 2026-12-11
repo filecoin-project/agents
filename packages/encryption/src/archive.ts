@@ -22,12 +22,14 @@
 
 import { encodeCarSectionHeader } from '@filecoin-project/car/section'
 import {
+  type Cid,
   DAG_PB_CODEC,
+  decodeCidPrefix,
   equalBytes,
+  equalCidBytes,
   RAW_CODEC,
 } from '@filecoin-project/unixfs/cid'
 import * as fee from 'filecoin-encryption-envelope'
-import { CID } from 'multiformats/cid'
 import {
   type CarLayout,
   DEFAULT_MAX_METADATA_BYTES,
@@ -215,11 +217,11 @@ const toArchiveError = (error: unknown): DecryptError =>
 
 /** The inner CAR read up to its first raw leaf. */
 interface Prefix {
-  root?: CID
+  root?: Cid
   headerLength: number
   pos: number
   nodes: Map<string, MetadataNode>
-  sections: { cid: CID; offset: number; len: number }[]
+  sections: { cid: Cid; offset: number; len: number }[]
 }
 
 const notMetadataFirst = (): InnerCarError =>
@@ -251,7 +253,7 @@ async function readLayout(
       const section = prefix.sections[i]
       return (
         section != null &&
-        node.cid.equals(section.cid) &&
+        equalCidBytes(node.cid, section.cid) &&
         node.offset === section.offset &&
         node.len === section.len
       )
@@ -353,10 +355,13 @@ async function parseSections(
     // Only metadata counts: the header and every dag-pb section so far, this one included.
     if (start + len > maxBytes) throw overBudget(maxBytes)
     if (buffer.length < at + len) return false
-    let cid: CID
+    let cid: Cid
     let bytes: Uint8Array
     try {
-      ;[cid, bytes] = CID.decodeFirst(buffer.slice(at, at + len))
+      const slice = buffer.slice(at, at + len)
+      const decoded = decodeCidPrefix(slice)
+      cid = decoded.cid
+      bytes = slice.subarray(decoded.nextOffset)
     } catch {
       throw notMetadataFirst()
     }
