@@ -59,7 +59,7 @@ const dag = await buildDag({
   'docs/readme.md': '# Read me\n',
   'data.bin': pattern(90_000, 3),
 })
-const car = pieceOf(await carOf(dag, true))
+const car = pieceOf(carOf(dag, true))
 const png = new Uint8Array(40_000)
 png.set(pattern(40_000, 5))
 png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -359,7 +359,7 @@ describe('piece lookup', () => {
 describe('CAR index', () => {
   it('keys blocks by blockKey and keeps the first copy of duplicate CIDs', async () => {
     const tiny = await buildDag({ 'a.txt': 'hello' })
-    const baseCar = await carOf(tiny)
+    const baseCar = carOf(tiny)
     const rootBytes = tiny.blocks.get(tiny.root.toString()) as Uint8Array
     const sectionLen = tiny.root.bytes.length + rootBytes.length
     const withDup = new Uint8Array(baseCar.length + 1 + sectionLen)
