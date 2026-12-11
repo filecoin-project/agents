@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.12.0](https://github.com/filecoin-project/agents/compare/filecoin-app-v0.11.0...filecoin-app-v0.12.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **filecoin-app:** WebMCP read tool inputs and results are renamed. `list_data_sets` takes and returns `payer` instead of `owner`. `list_session_keys` takes and returns `rootAddress` instead of `owner`, and returns `sessionAddress` instead of `signer`. Pieces return `pieceCid` instead of `cid`, `size` (number) instead of `rawSize`, and `payer` instead of `owner`. `lookup_piece` takes `pieceCid`.
+
+### Features
+
+* **filecoin-app:** use filecoin-api field names in WebMCP read tools ([3c0f6b1](https://github.com/filecoin-project/agents/commit/3c0f6b1bda2412ef70ef1557a4aca0929635da8a))
+
+
+### Bug Fixes
+
+* **filecoin-app:** read the renamed filecoin-api fields and units ([40859b5](https://github.com/filecoin-project/agents/commit/40859b5220d608f472ceff73b5913495e9b38ca8))
+* **filecoin-app:** say what the session key can spend and explain the lockup ([f8d1823](https://github.com/filecoin-project/agents/commit/f8d1823097d6e7971a499a63805c021364c44bef)), closes [#251](https://github.com/filecoin-project/agents/issues/251)
+* **filecoin-app:** update agent setup guide and align site docs with code ([#237](https://github.com/filecoin-project/agents/issues/237)) ([0772129](https://github.com/filecoin-project/agents/commit/07721292301d594f8e40128744f5258c7059ed34))
+
+
+### Dependencies
+
+* **filecoin-app:** update minor and patch dependencies ([7cc5122](https://github.com/filecoin-project/agents/commit/7cc5122565506318ecbd2507a7d1cb021b476768))
+* **filecoin-app:** update minor and patch dependencies ([a5974c5](https://github.com/filecoin-project/agents/commit/a5974c5af951fe24cf307f60dc0f7c9681538941))
+* **filecoin-app:** update synapse-react to 0.6.2 and viem to 2.58.8 ([9d4bf09](https://github.com/filecoin-project/agents/commit/9d4bf093607ecc3d17b41736dd509e1638d359ff))
+* **filecoin-app:** update synapse-react to 0.6.3 ([0027da7](https://github.com/filecoin-project/agents/commit/0027da701fe7856cc357cf231e1a93ec77a78c28))
+* **filecoin-app:** update synapse-react to 0.7.0 ([#269](https://github.com/filecoin-project/agents/issues/269)) ([e661bcc](https://github.com/filecoin-project/agents/commit/e661bcc2069022391a089748a33746a50373c2bc))
+
 ## [0.11.0](https://github.com/filecoin-project/agents/compare/filecoin-app-v0.10.0...filecoin-app-v0.11.0) (2026-11-28)
 
 
