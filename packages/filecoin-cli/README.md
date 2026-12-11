@@ -7,7 +7,7 @@
 Install the standalone binary on macOS or Linux without Node.js (verifies SHA-256 against `https://api.filecoin.io/latest.json` and installs atomically into `~/.local/bin/filecoin`; set `FILECOIN_INSTALL_DIR` or `FILECOIN_VERSION` to override):
 
 ```sh
-curl -fsSL https://api.filecoin.io/install.sh | sh
+curl -fsSL https://api.filecoin.io/install | sh
 filecoin --help
 ```
 
