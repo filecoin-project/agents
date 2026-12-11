@@ -71,3 +71,84 @@ jobs:
 
       - name: Run the browser and end-to-end tests
         run: pnpm test:browser
+
+  cli-changes:
+    name: Detect CLI changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether CLI binary inputs changed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            files="$(git diff --name-only "$BASE_SHA...HEAD")"
+          elif [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            files="$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")"
+          fi
+          if grep -Eq '^(packages/(filecoin-cli|filecoin-api-client|car|encryption|unixfs)/|plugins/filecoin/skills/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # bun compile (AOT) does not cross-compile, so each release target builds and
+  # smoke-tests its own native executable.
+  cli-binaries:
+    name: Compile and smoke-test CLI (${{ matrix.target }})
+    needs: cli-changes
+    if: needs.cli-changes.outputs.run == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: windows-x64
+            runner: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm, Node.js, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          require-lockfile: true
+
+      # bun compile AOT requires Bun 1.5; pin a 1.5.x release once stable ships.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+
+      - name: Compile standalone executable
+        run: pnpm turbo run compile --filter=filecoin
+
+      - name: Smoke-test compiled executable
+        run: pnpm --filter filecoin smoke
