@@ -22,8 +22,6 @@ catalog:
   "@filoz/synapse-core": 0.13.0
   "@fontsource-variable/inter": 5.3.1
   "@hugomrdias/vite-plugin-agent-skills": 0.1.0
-  "@ipld/car": 6.2.1
-  "@ipld/dag-cbor": 11.0.0
   "@tailwindcss/typography": 0.5.20
   "@tailwindcss/vite": 4.3.5
   "@types/node": 26.6.11
@@ -33,7 +31,6 @@ catalog:
   cf: 1.0.0
   class-variance-authority: 0.7.1
   cn: 0.5.2
-  ipfs-unixfs-importer: 17.1.1
   lucide-react: 1.89.0
   playwright-test: 16.0.0
   react: 19.3.1
