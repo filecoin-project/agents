@@ -73,6 +73,11 @@ export type PackOptions = WalkOptions & {
    * soon as the imported blocks pass it.
    */
   maxSize?: number | undefined
+  /**
+   * Override the UnixFS directory HAMT shard split threshold in bytes.
+   * Defaults to the `unixfs-v1-2025` profile threshold (256 KiB).
+   */
+  shardSplitThresholdBytes?: number | undefined
   /** Stops reading and hashing the input. */
   signal?: AbortSignal | undefined
 }
@@ -207,6 +212,9 @@ async function plan(
   let rootCid: Cid | undefined
   for await (const entry of importUnixfs(candidates, blockstore, {
     ...IMPORTER_OPTIONS,
+    ...(options.shardSplitThresholdBytes === undefined
+      ? {}
+      : { shardSplitThresholdBytes: options.shardSplitThresholdBytes }),
     ...(options.signal ? { signal: options.signal } : {}),
   })) {
     const path = paths.get(entry.path)

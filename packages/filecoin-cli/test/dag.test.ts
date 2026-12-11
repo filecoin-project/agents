@@ -131,13 +131,21 @@ test('downloadDag extracts a HAMT-sharded directory', async () => {
   const root = await tempDir()
   const dir = join(root, 'many')
   await mkdir(dir)
-  // Past the importer's 256 KiB shard threshold for directory links.
-  const count = 5000
-  for (let i = 0; i < count; i++) {
-    await writeFile(join(dir, `a-longer-file-name-${i}.txt`), `content ${i}`)
-  }
+  // 120 files with a lowered shard threshold produces a multi-level HAMT
+  // without writing thousands of files to disk.
+  const count = 120
+  await Promise.all(
+    Array.from({ length: count }, (_, i) =>
+      writeFile(
+        join(dir, `file-${String(i).padStart(3, '0')}.txt`),
+        `content ${i}`
+      )
+    )
+  )
   const car = join(root, 'many.car')
-  const { rootCid } = await packDirectory(dir, car)
+  const { rootCid } = await packDirectory(dir, car, {
+    shardSplitThresholdBytes: 512,
+  })
   const [first] = await storedBlocks(car)
   assert.ok(first && equalCidBytes(first.cid, rootCid))
   const unixfs = decodeUnixfs(decodeDagPb(first.bytes).data ?? new Uint8Array())
@@ -153,8 +161,8 @@ test('downloadDag extracts a HAMT-sharded directory', async () => {
   assert.equal(result.files, count)
   assert.equal((await readdir(output)).length, count)
   assert.equal(
-    await readFile(join(output, 'a-longer-file-name-1234.txt'), 'utf8'),
-    'content 1234'
+    await readFile(join(output, 'file-077.txt'), 'utf8'),
+    'content 77'
   )
 })
 

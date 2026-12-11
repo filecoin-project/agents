@@ -8,7 +8,12 @@ import { after } from 'node:test'
 import { Conf } from 'iso-conf'
 import { ConfigSchema } from '../src/config.ts'
 import { type DownloadDagResult, downloadDag } from '../src/storage/dag.ts'
-import { type DfsCar, planDirectory, planFile } from '../src/storage/dfs-car.ts'
+import {
+  type DfsCar,
+  type PackOptions,
+  planDirectory,
+  planFile,
+} from '../src/storage/dfs-car.ts'
 import { carFetch } from './dfs-car.ts'
 
 /**
@@ -47,9 +52,10 @@ export async function writeCar(car: DfsCar, path: string): Promise<Buffer> {
 /** Plan the folder `dir`, write its CAR to `carPath`, and return the plan. */
 export async function packDirectory(
   dir: string,
-  carPath: string
+  carPath: string,
+  options?: PackOptions
 ): Promise<DfsCar> {
-  const car = await planDirectory(dir)
+  const car = await planDirectory(dir, options)
   await writeCar(car, carPath)
   return car
 }
