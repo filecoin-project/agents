@@ -129,7 +129,7 @@ export function integrationsJson(
         setup: [
           'Run `filecoin login`. It makes a session key on the machine and returns a Filecoin Pay console approval link, which the wallet owner opens to approve the key with their wallet. The CLI finds the approval on chain.',
           'For CI or a cloud agent, create and authorize a key on the Filecoin Pay console session keys page instead. Set `FILECOIN_SESSION_KEY` to its `SESSION_KEY` value and `FILECOIN_ROOT_ADDRESS` to its `WALLET_ADDRESS` value.',
-          'The key signs storage requests. It cannot move funds, and it expires.',
+          'The key signs storage requests until it expires or the owner revokes it. It cannot withdraw or transfer funds, but it can spend the Filecoin Pay deposit on storage fees and lockups.',
         ].join('\n\n'),
         fields: {
           sessionKey: {

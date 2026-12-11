@@ -159,7 +159,7 @@ export function SessionKeyStep(props: {
 
   return (
     <SetupStep
-      description="Lets the tool sign storage actions for this wallet until it expires. It can never move your funds, and you can revoke it from Session keys."
+      description="Lets the tool sign storage actions and spend your Filecoin Pay deposit on storage fees and lockups until it expires. It cannot withdraw or transfer funds, and you can revoke it from Session keys."
       number={props.number}
       status={grantStatus(grant)}
       title="Authorize a session key"
