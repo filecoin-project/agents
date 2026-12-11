@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.10.0...filecoin-cli-v0.10.1) (2026-12-11)
+
+
+### Dependencies
+
+* **filecoin-cli:** update clipact to 0.8.1 and trim duplicate access-key help ([00ff9a8](https://github.com/filecoin-project/agents/commit/00ff9a8fc78ace4ec157812b73fbb0fdfb9a4449))
+
 ## [0.10.0](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.9.0...filecoin-cli-v0.10.0) (2026-12-11)
 
 
