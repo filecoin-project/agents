@@ -1,10 +1,6 @@
-import {
-  type Cid,
-  DAG_PB_CODEC,
-  decodeCid,
-  decodeDagPb,
-} from '@filecoin-project/unixfs'
-import { CarIndexedReader, CarWriter } from '@ipld/car'
+import { readFile } from 'node:fs/promises'
+import { decodeCar, writeCar } from '@filecoin-project/car'
+import { type Cid, DAG_PB_CODEC, decodeDagPb } from '@filecoin-project/unixfs'
 
 /** A block of a CAR stream. */
 export type Block = { cid: Cid; bytes: Uint8Array }
@@ -22,28 +18,28 @@ export async function* dfsBlocks(
   carPath: string,
   { dups = true }: { dups?: boolean } = {}
 ): AsyncGenerator<Block> {
-  const reader = await CarIndexedReader.fromFile(carPath)
-  try {
-    const [root] = await reader.getRoots()
-    if (!root) throw new Error('CAR has no root.')
-    const stack = [decodeCid(root.bytes)]
-    const seen = new Set<string>()
-    for (let cid = stack.pop(); cid; cid = stack.pop()) {
-      // A repeat's children are repeats too, so the whole subtree is skipped.
-      if (!dups && seen.has(cid.toString())) continue
-      seen.add(cid.toString())
-      const block = await reader.get(cid as never)
-      if (!block) throw new Error(`Block ${cid} missing from CAR.`)
-      yield { cid, bytes: block.bytes }
-      if (cid.code === DAG_PB_CODEC) {
-        const links = decodeDagPb(block.bytes).links
-        for (const link of [...links].reverse()) {
-          stack.push(link.hash)
-        }
+  const { roots, blocks } = decodeCar(await readFile(carPath))
+  const [root] = roots
+  if (!root) throw new Error('CAR has no root.')
+  const byCid = new Map<string, Uint8Array>()
+  for (const block of blocks) {
+    byCid.set(block.cid.toString(), block.bytes)
+  }
+  const stack = [root]
+  const seen = new Set<string>()
+  for (let cid = stack.pop(); cid; cid = stack.pop()) {
+    // A repeat's children are repeats too, so the whole subtree is skipped.
+    if (!dups && seen.has(cid.toString())) continue
+    seen.add(cid.toString())
+    const bytes = byCid.get(cid.toString())
+    if (!bytes) throw new Error(`Block ${cid} missing from CAR.`)
+    yield { cid, bytes }
+    if (cid.code === DAG_PB_CODEC) {
+      const links = decodeDagPb(bytes).links
+      for (const link of [...links].reverse()) {
+        stack.push(link.hash)
       }
     }
-  } finally {
-    await reader.close()
   }
 }
 
@@ -52,13 +48,7 @@ export async function* carStream(
   root: Cid,
   blocks: AsyncIterable<Block> | Iterable<Block>
 ): AsyncGenerator<Uint8Array> {
-  const { writer, out } = CarWriter.create([root as never])
-  const writing = (async () => {
-    for await (const block of blocks) await writer.put(block as never)
-    await writer.close()
-  })()
-  yield* out
-  await writing
+  yield* writeCar([root], blocks)
 }
 
 /**

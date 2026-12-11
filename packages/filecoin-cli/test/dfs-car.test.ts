@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { carHeaderLength, openCar, readCar } from '@filecoin-project/car'
 import {
   type Cid,
   DAG_PB_CODEC,
@@ -15,8 +16,6 @@ import {
   RAW_CODEC,
   varintLength,
 } from '@filecoin-project/unixfs'
-import { CarBlockIterator } from '@ipld/car'
-import * as CarBufferWriter from '@ipld/car/buffer-writer'
 import { type DfsCar, planDirectory, planFile } from '../src/storage/dfs-car.ts'
 import {
   directoryCandidates,
@@ -60,7 +59,7 @@ async function importReference(
     if (entry.path === name) root = entry.cid
   }
   assert.ok(root)
-  let size = CarBufferWriter.headerLength({ roots: [root as never] })
+  let size = carHeaderLength([root])
   for (const length of blocks.values()) size += length
   return { rootCid: root.toString(), blocks: [...blocks.keys()].sort(), size }
 }
@@ -71,27 +70,30 @@ async function importReference(
  * block before it. Returns the CIDs in order.
  */
 async function assertDfs(path: string, rootCid: string): Promise<string[]> {
-  const blocks = await CarBlockIterator.fromIterable(createReadStream(path))
-  const roots = await blocks.getRoots()
-  assert.deepEqual(
-    roots.map((root) => root.toString()),
-    [rootCid]
-  )
-  const order: string[] = []
-  const linked = new Set<string>([rootCid])
-  for await (const { cid, bytes } of blocks) {
-    const key = cid.toString()
-    assert.ok(!order.includes(key), `block ${key} is written twice`)
-    assert.ok(linked.has(key), `block ${key} comes before any parent`)
-    order.push(key)
-    if (cid.code === DAG_PB_CODEC) {
-      for (const link of decodeDagPb(bytes).links) {
-        linked.add(link.hash.toString())
+  const reader = await openCar(createReadStream(path))
+  try {
+    assert.deepEqual(
+      reader.roots.map((root) => root.toString()),
+      [rootCid]
+    )
+    const order: string[] = []
+    const linked = new Set<string>([rootCid])
+    for await (const { cid, bytes } of reader.blocks()) {
+      const key = cid.toString()
+      assert.ok(!order.includes(key), `block ${key} is written twice`)
+      assert.ok(linked.has(key), `block ${key} comes before any parent`)
+      order.push(key)
+      if (cid.code === DAG_PB_CODEC) {
+        for (const link of decodeDagPb(bytes).links) {
+          linked.add(link.hash.toString())
+        }
       }
     }
+    assert.equal(order[0], rootCid)
+    return order
+  } finally {
+    await reader.close()
   }
-  assert.equal(order[0], rootCid)
-  return order
 }
 
 /**
@@ -211,8 +213,7 @@ test('a folder past the shard threshold writes its HAMT before entries', async (
 
 /** The bytes of block `cid` in the CAR at `path`. */
 async function readBlock(path: string, cid: string): Promise<Uint8Array> {
-  const blocks = await CarBlockIterator.fromIterable(createReadStream(path))
-  for await (const block of blocks) {
+  for await (const block of readCar(createReadStream(path))) {
     if (block.cid.toString() === cid) return block.bytes
   }
   throw new Error(`no block ${cid}`)

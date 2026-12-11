@@ -31,6 +31,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, test } from 'node:test'
+import { encodeCar, writeCar } from '@filecoin-project/car'
 import { readEnvelopeHeader } from '@filecoin-project/encryption/envelope'
 import {
   accessKeyText,
@@ -46,7 +47,6 @@ import {
   toCidV0,
 } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
-import { CarWriter } from '@ipld/car'
 import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
@@ -555,35 +555,39 @@ describe('filecoin share', () => {
     let blocksSent = 0
     server.use(
       http.get(`${SP}/ipfs/:cid`, () => {
+        let cancelled = false
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
-            const { writer, out } = CarWriter.create([
-              parseCid(bigUpload.rootCid) as never,
-            ])
-            const pumping = (async () => {
-              for await (const chunk of out) {
-                try {
-                  controller.enqueue(chunk)
-                } catch {
-                  return
+            async function* paced(): AsyncGenerator<Block> {
+              for (const block of blocks) {
+                if (cancelled) return
+                if (blocksSent >= 2) {
+                  // Pause briefly so the client's abort after block 2 arrives.
+                  await new Promise((r) => setTimeout(r, 40))
                 }
+                if (cancelled) return
+                blocksSent++
+                yield block
               }
-              try {
-                controller.close()
-              } catch {
-                // Cancelled after prefix verified.
-              }
-            })()
-            for (const block of blocks) {
-              if (blocksSent >= 2) {
-                // Pause briefly so the client's abort after block 2 arrives.
-                await new Promise((r) => setTimeout(r, 40))
-              }
-              blocksSent++
-              await writer.put(block as never)
             }
-            await writer.close()
-            await pumping
+            for await (const chunk of writeCar(
+              [parseCid(bigUpload.rootCid)],
+              paced()
+            )) {
+              try {
+                controller.enqueue(chunk)
+              } catch {
+                return
+              }
+            }
+            try {
+              controller.close()
+            } catch {
+              // Cancelled after prefix verified.
+            }
+          },
+          cancel() {
+            cancelled = true
           },
         })
         return new HttpResponse(body, {
@@ -763,16 +767,9 @@ describe('filecoin share', () => {
       0x0a, 0x05, 0x08, 0x04, 0x12, 0x01, 0x61,
     ])
     const symlinkCid = await hashBlock(symlinkBlock, DAG_PB_CODEC)
-    const { writer, out } = CarWriter.create([symlinkCid as never])
-    const chunks: Uint8Array[] = []
-    const reading = (async () => {
-      for await (const chunk of out) chunks.push(chunk)
-    })()
-    await writer.put({ cid: symlinkCid as never, bytes: symlinkBlock })
-    await writer.close()
-    await reading
-    const carBytes = new Uint8Array(
-      await new Blob(chunks as BlobPart[]).arrayBuffer()
+    const carBytes = encodeCar(
+      [symlinkCid],
+      [{ cid: symlinkCid, bytes: symlinkBlock }]
     )
     const hasher = Piece.hasher()
     hasher.write(carBytes)
@@ -787,12 +784,12 @@ describe('filecoin share', () => {
         return HttpResponse.redirect(`${SP}/ipfs/${cid}`, 302)
       }),
       http.get(`${SP}/ipfs/:cid`, () => {
-        return new HttpResponse(new Blob([carBytes]), {
+        return new HttpResponse(new Blob([carBytes as BlobPart]), {
           headers: { 'content-type': DFS_CAR_ACCEPT },
         })
       }),
       http.get(`${SP}/public/:pieceCid`, () => {
-        return new HttpResponse(new Blob([carBytes]), {
+        return new HttpResponse(new Blob([carBytes as BlobPart]), {
           headers: { 'content-type': 'application/octet-stream' },
         })
       })
