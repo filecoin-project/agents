@@ -57,6 +57,6 @@ minimumReleaseAgeExclude:
   - "@filoz/synapse-core@0.13.1"
   - "@filoz/synapse-react@0.7.0"
   - cf@1.0.0
-  - clipact@0.8.0
+  - clipact@0.8.1
   - miniflare@5.20261207.0 || 5.20261207.1
   - postgres@4.3.0

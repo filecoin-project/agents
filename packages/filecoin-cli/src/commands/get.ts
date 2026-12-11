@@ -17,7 +17,7 @@ import {
  * encrypted upload is decrypted with the session's Grants, whichever of the
  * three names it, unless `--no-decrypt` keeps the ciphertext. A `#v1/` share
  * link decrypts without a session key or Grant, reading `FILECOIN_ACCESS_KEY`
- * for a restricted link.
+ * or `--access-key-file` for a restricted link.
  *
  * @see ../../../../docs/filecoin/architecture.md#the-get-flow
  */
@@ -54,9 +54,7 @@ export const get = defineCommand({
     accessKey: z
       .string()
       .optional()
-      .describe(
-        'Access key (fak1_…) for a restricted #v1/ share link; read from FILECOIN_ACCESS_KEY or --access-key-file'
-      ),
+      .describe('Access key (fak1_…) for a restricted #v1/ share link'),
     ...account,
     ...encryptionAccount,
   }),

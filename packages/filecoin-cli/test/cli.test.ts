@@ -332,6 +332,24 @@ test('sessionKey can be read from --session-key-file or stdin and stays redacted
   assert.ok(fromStdin.stderr.includes('stdin'))
 })
 
+test('command help uses <path> for --input and secretFiles without repeating Environment', async () => {
+  const getHelp = (await invoke(cli, ['get', '--help'])).stdout
+  assert.match(
+    getHelp,
+    /--access-key-file <path> +Access key \(fak1_…\) for a restricted #v1\/ share link \(secret; file or - for stdin; env: FILECOIN_ACCESS_KEY\)/
+  )
+  assert.match(
+    getHelp,
+    /--session-key-file <path> +Session key for CI, instead of the one saved by filecoin login \(secret; file or - for stdin; env: FILECOIN_SESSION_KEY\)/
+  )
+  assert.match(
+    getHelp,
+    /--input <path> +Read input fields as a JSON object from a file, or - for stdin/
+  )
+  assert.doesNotMatch(getHelp, /\nEnvironment:\n/)
+  assert.doesNotMatch(getHelp, /<file\|->/)
+})
+
 test('login rejects unknown scopes and environment credentials', async () => {
   assert.equal(
     code((await run(['login', '--scopes', 'nope'])).json),

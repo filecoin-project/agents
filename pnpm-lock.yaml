@@ -477,8 +477,8 @@ importers:
         specifier: 'catalog:'
         version: 26.6.11
       clipact:
-        specifier: 0.8.0
-        version: 0.8.0
+        specifier: 0.8.1
+        version: 0.8.1
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -2676,8 +2676,8 @@ packages:
     resolution: {integrity: sha512-ouuZd4/dm2Sw5Gmqy6bGyNNNe1qt9RpmxveLSO7KcgsTnU7RXfsw+/bukWGo1abgBiMAic068rclZsO4IWmmxQ==}
     engines: {node: '>= 12'}
 
-  clipact@0.8.0:
-    resolution: {integrity: sha512-8l4AkYL25ulTI6pPZ198UT+qOPM8kJW2wJ57kvJ5Hf06kZEClrIbEMkjcX7szjjaWkRMJ1bq1i4uE7GuF82THw==}
+  clipact@0.8.1:
+    resolution: {integrity: sha512-rCdRv/OWQmkoUs/9eZ1v2Dq8Ml4dWhKYfFvYShY+U7BzVZkngLxs+Dkhs83ib2jh53MGQVgCf9sLMUS23uauAg==}
     engines: {node: '>=24'}
 
   cliui@9.0.1:
@@ -6582,7 +6582,7 @@ snapshots:
 
   cli-width@4.1.0: {}
 
-  clipact@0.8.0:
+  clipact@0.8.1:
     dependencies:
       '@standard-schema/spec': 1.1.0
       iso-conf: 1.0.0
