@@ -98,11 +98,28 @@ detect_arch() {
   esac
 }
 
+check_linux_libc() {
+  if command -v ldd >/dev/null 2>&1; then
+    if (ldd --version 2>&1 || true) | grep -qi musl; then
+      fail "musl Linux (such as Alpine) is not supported by standalone binaries yet; install via npm instead (npm install --global filecoin)"
+    fi
+    return
+  fi
+  for loader in /lib/ld-musl-*.so*; do
+    if [ -e "$loader" ]; then
+      fail "musl Linux (such as Alpine) is not supported by standalone binaries yet; install via npm instead (npm install --global filecoin)"
+    fi
+  done
+}
+
 need_cmd curl
 need_cmd awk
 need_cmd mktemp
 
 os="$(detect_os)"
+if [ "$os" = "linux" ]; then
+  check_linux_libc
+fi
 arch="$(detect_arch "$os")"
 target="${os}-${arch}"
 binary_name="filecoin-${target}"
