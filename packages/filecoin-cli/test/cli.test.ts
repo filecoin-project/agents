@@ -84,7 +84,9 @@ test('schemas cover every command and mark credential inputs as secrets', () => 
     'skills status',
     'skills uninstall',
     'status',
+    'upgrade',
   ])
+  const noSessionKeyFile = new Set(['login', 'grants request', 'grants import'])
   for (const [command, schema] of Object.entries(all)) {
     const props = Object.keys(
       (schema.input as { properties?: Record<string, unknown> }).properties ??
@@ -97,6 +99,18 @@ test('schemas cover every command and mark credential inputs as secrets', () => 
       ? (schema.secrets as string[])
       : []
     assert.deepEqual([...declared].sort(), expected, `${command} secrets`)
+    const expectedFiles: Record<string, string> = {}
+    if (props.includes('sessionKey') && !noSessionKeyFile.has(command)) {
+      expectedFiles.sessionKey = '--session-key-file'
+    }
+    if (props.includes('accessKey')) {
+      expectedFiles.accessKey = '--access-key-file'
+    }
+    assert.deepEqual(
+      schema.secretFiles ?? {},
+      expectedFiles,
+      `${command} secretFiles`
+    )
   }
 })
 
@@ -110,6 +124,8 @@ test('root help and schema list the globals', async () => {
     'FILECOIN_OUTPUT',
     'FILECOIN_AGENT',
     'FILECOIN_CONFIG_DIR',
+    'NO_UPDATE_NOTIFIER',
+    'FILECOIN_NO_UPDATE_NOTIFIER',
   ]) {
     assert.ok(environment.includes(variable), `${variable} not in help`)
   }
@@ -147,6 +163,37 @@ test('doctor reports where each global came from', async () => {
     source: 'env',
     variable: 'FILECOIN_CONFIG_DIR',
   })
+  const update = data.update as Record<string, unknown>
+  assert.equal(update.version, cli.options.version)
+  assert.equal(typeof update.installMethod, 'string')
+  assert.equal(update.updateAvailable, false)
+})
+
+test('doctor reports cached update status without network calls', async () => {
+  const dir = await tempDir()
+  await writeFile(
+    join(dir, 'update-check.json'),
+    JSON.stringify({
+      latestVersion: '99.0.0',
+      lastAttemptedAt: '2026-12-11T00:00:00.000Z',
+      lastSuccessfulAt: '2026-12-11T00:00:00.000Z',
+    })
+  )
+  const result = await invoke(cli, ['doctor'], {
+    env: {
+      FILECOIN_CONFIG_DIR: dir,
+      FILECOIN_RPC_URL: 'http://127.0.0.1:1',
+      FILECOIN_NO_UPDATE_NOTIFIER: '1',
+    },
+  })
+  const { update } = assertContract(result).data as {
+    update: Record<string, unknown>
+  }
+  assert.equal(update.version, cli.options.version)
+  assert.equal(update.updateAvailable, true)
+  assert.equal(update.latestVersion, '99.0.0')
+  assert.equal(update.notifierDisabled, true)
+  assert.equal(update.disabledBy, 'FILECOIN_NO_UPDATE_NOTIFIER')
 })
 
 test('doctor reports the platform folder when FILECOIN_CONFIG_DIR is unset', async () => {
@@ -216,11 +263,17 @@ test('put --dry-run counts hidden files only with --include-hidden', async () =>
 test('delete needs --yes when no human can confirm', async () => {
   const { json } = await run(['delete', 'res_x'])
   assert.equal(code(json), 'confirmation_required')
+  const reason = (json.error as { details: { reason: string } }).details.reason
+  assert.match(reason, /cannot be undone/)
   assert.deepEqual(json.next, [
     {
       by: 'user',
+      description: `Approve: ${reason}`,
+    },
+    {
+      by: 'agent',
       command: 'filecoin delete res_x --yes',
-      description: 'Approve this action, then run it with --yes',
+      description: 'Run after the user agrees',
     },
   ])
   assert.equal(
@@ -247,6 +300,36 @@ test('secrets are rejected as flags', async () => {
   const { json } = await run(['ls', '--session-key', SESSION_KEY])
   assert.equal(code(json), 'invalid_input')
   assert.ok(!JSON.stringify(json).includes(SESSION_KEY.slice(2)))
+})
+
+test('sessionKey can be read from --session-key-file or stdin and stays redacted', async () => {
+  const dir = await tempDir()
+  const keyFile = join(dir, 'session.key')
+  await writeFile(keyFile, `${SESSION_KEY}\n`)
+
+  const fromFile = await run(
+    ['operations', 'ls', '--session-key-file', keyFile, '--debug'],
+    { FILECOIN_ROOT_ADDRESS: ROOT }
+  )
+  assert.deepEqual(fromFile.json, {
+    data: { network: 'calibration', operations: [] },
+  })
+  assert.ok(!fromFile.stderr.includes(SESSION_KEY.slice(2)))
+  assert.ok(fromFile.stderr.includes(`file:${keyFile}`))
+
+  const fromStdin = await invoke(
+    cli,
+    ['operations', 'ls', '--session-key-file', '-', '--debug'],
+    {
+      env: { ...globalsEnv, FILECOIN_ROOT_ADDRESS: ROOT },
+      stdin: `${SESSION_KEY}\n`,
+    }
+  )
+  assert.deepEqual(assertContract(fromStdin), {
+    data: { network: 'calibration', operations: [] },
+  })
+  assert.ok(!fromStdin.stderr.includes(SESSION_KEY.slice(2)))
+  assert.ok(fromStdin.stderr.includes('stdin'))
 })
 
 test('login rejects unknown scopes and environment credentials', async () => {

@@ -22,7 +22,7 @@ const RPC_TIMEOUT = 10_000
  */
 export default defineHandler(doctor, async (ctx) => {
   const app = await appFor(ctx, { create: false })
-  const storage = await ctx.storage()
+  const [storage, update] = await Promise.all([ctx.storage(), ctx.update()])
   const checks: { name: string; ok: boolean; message: string }[] = []
 
   let credentials: 'env' | 'config' | 'pending' | 'none' = 'none'
@@ -76,6 +76,7 @@ export default defineHandler(doctor, async (ctx) => {
 
   const rpcUrl = app.rpcUrl ?? app.chain.rpcUrls.default.http[0] ?? ''
   return ctx.ok({
+    update,
     network: {
       value: app.network,
       source: ctx.input.network

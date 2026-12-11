@@ -24,7 +24,9 @@ export const account = {
     .string()
     .regex(/^0x[0-9a-fA-F]{40}$/, 'Expected a 20-byte hex address')
     .optional()
-    .describe('Wallet that authorized FILECOIN_SESSION_KEY'),
+    .describe(
+      'Wallet that authorized the session key (FILECOIN_SESSION_KEY or --session-key-file)'
+    ),
 }
 
 /** Environment variables for {@link account}; `sessionKey` is a secret. */

@@ -11,6 +11,36 @@ const setting = z.object({
     .describe('input means --network or FILECOIN_NETWORK'),
 })
 
+/** Running version, detected install method, and cached update status. */
+const updateStatus = z
+  .object({
+    version: z.string().describe('Running CLI version'),
+    installMethod: z.enum(['homebrew', 'standalone', 'ephemeral', 'npm']),
+    packageManager: z.enum(['npm', 'pnpm', 'yarn', 'bun']).optional(),
+    updateAvailable: z.boolean(),
+    latestVersion: z.string().optional(),
+    lastAttemptedAt: z.string().optional(),
+    lastSuccessfulAt: z.string().optional(),
+    notifierDisabled: z.boolean(),
+    disabledBy: z.string().optional(),
+  })
+  .describe(
+    'Running version, detected install method, and cached update status from update-check.json'
+  )
+
+/** Formats {@link updateStatus} for human mode. */
+function formatUpdate(update: z.infer<typeof updateStatus>): string {
+  const via = update.packageManager
+    ? `${update.installMethod}/${update.packageManager}`
+    : update.installMethod
+  const latest = update.latestVersion
+    ? update.updateAvailable
+      ? `, latest ${update.latestVersion} available`
+      : ', up to date'
+    : ''
+  return `version: ${update.version} (${via}${latest})`
+}
+
 /**
  * `filecoin doctor`: resolved settings with their sources, and quick checks of the
  * state database and the RPC endpoint.
@@ -24,7 +54,9 @@ export const doctor = defineCommand({
   input: z.strictObject(account),
   env: accountEnv,
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
+    update: updateStatus,
     network: setting,
     rpcUrl: setting,
     consoleUrl: setting,
@@ -47,6 +79,7 @@ export const doctor = defineCommand({
   readOnly: true,
   human: (data) =>
     [
+      formatUpdate(data.update),
       `network: ${data.network.value} (${data.network.source})`,
       `rpc: ${data.rpcUrl.value} (${data.rpcUrl.source})`,
       `console: ${data.consoleUrl.value} (${data.consoleUrl.source})`,

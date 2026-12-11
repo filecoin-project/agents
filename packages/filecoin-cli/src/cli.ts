@@ -21,6 +21,7 @@ export const cli = defineCli({
   store,
   commands,
   skills: new URL('../skills/', import.meta.url),
+  update: { npm: 'filecoin' },
   mapError: () => import('./map-error.ts'),
   errors,
 })

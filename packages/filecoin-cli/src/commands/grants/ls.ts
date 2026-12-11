@@ -29,6 +29,7 @@ export const ls = defineCommand({
   }),
   env: { ...accountEnv, ...encryptionAccountEnv },
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     network: z.string(),
     sessionAddress: z.string().describe('Session key address, lowercase'),

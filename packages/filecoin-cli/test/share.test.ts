@@ -323,6 +323,46 @@ describe('filecoin share', () => {
     assert.equal(got.output, out)
     assert.ok(!JSON.stringify(fetched.json).includes('memo.txt'))
     assert.equal(await readFile(out, 'utf8'), 'private memo content')
+
+    // Restricted link also works with --access-key-file (path and stdin) and stays redacted in --debug.
+    const keyFile = join(work, 'access.key')
+    await writeFile(keyFile, `${String(data.accessKey)}\n`)
+    const outFromFile = join(cwd, 'restored-file.txt')
+    const fromFile = await run(
+      [
+        'get',
+        String(data.url),
+        '--access-key-file',
+        keyFile,
+        '--output',
+        outFromFile,
+        '--debug',
+      ],
+      anonEnv()
+    )
+    assert.ok(fromFile.json.data, JSON.stringify(fromFile.json))
+    assert.equal(await readFile(outFromFile, 'utf8'), 'private memo content')
+    assert.ok(!fromFile.stderr.includes(String(data.accessKey)))
+    assert.ok(fromFile.stderr.includes(`file:${keyFile}`))
+
+    const outFromStdin = join(cwd, 'restored-stdin.txt')
+    const fromStdin = await invoke(
+      cli,
+      [
+        'get',
+        String(data.url),
+        '--access-key-file',
+        '-',
+        '--output',
+        outFromStdin,
+        '--debug',
+      ],
+      { env: anonEnv(), stdin: `${String(data.accessKey)}\n` }
+    )
+    assert.ok(assertContract(fromStdin).data, fromStdin.stdout)
+    assert.equal(await readFile(outFromStdin, 'utf8'), 'private memo content')
+    assert.ok(!fromStdin.stderr.includes(String(data.accessKey)))
+    assert.ok(fromStdin.stderr.includes('stdin'))
   })
 
   test('respects FILECOIN_VIEWER_URL and --viewer-url override', async () => {

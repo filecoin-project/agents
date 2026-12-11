@@ -25,6 +25,7 @@ export const resume = defineCommand({
   positionals: ['id'],
   env: accountEnv,
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.discriminatedUnion('state', [
     z.object(putResult),
     z.object(removeResult),

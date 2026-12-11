@@ -179,6 +179,7 @@ export const put = defineCommand({
   positionals: ['path'],
   env: { ...accountEnv, ...encryptionAccountEnv },
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     dryRun: z.boolean(),
     operationId: putResult.operationId

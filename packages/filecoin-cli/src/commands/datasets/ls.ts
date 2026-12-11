@@ -25,6 +25,7 @@ export const ls = defineCommand({
   }),
   env: accountEnv,
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     network: z.string(),
     dataSets: z.array(dataSet),
