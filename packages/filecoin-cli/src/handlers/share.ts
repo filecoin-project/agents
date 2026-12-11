@@ -1,8 +1,8 @@
 import type { EnvelopeHeader } from '@filecoin-project/encryption/envelope'
 import { createShare } from '@filecoin-project/encryption/share'
+import { parseCid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CliError, defineHandler } from 'clipact'
-import { CID } from 'multiformats/cid'
 import type { App } from '../app.ts'
 import { type GetGrants, grantsForGet } from '../auth/grants.ts'
 import { share } from '../commands/share.ts'
@@ -136,7 +136,7 @@ export default defineHandler(share, async (ctx) => {
         details: { reason: 'not-encrypted' },
       })
     }
-    rootCid = CID.parse(resource.rootCid).toV1().toString()
+    rootCid = toCidV1(parseCid(resource.rootCid)).toString()
     if (match.byPieceCid) {
       labels = await readManagedPieceLabels(
         resource,
@@ -190,7 +190,7 @@ export default defineHandler(share, async (ctx) => {
       }))
     } else {
       try {
-        rootCid = CID.parse(target).toV1().toString()
+        rootCid = toCidV1(parseCid(target)).toString()
       } catch {
         throw unknownTarget(target)
       }
@@ -217,7 +217,7 @@ export default defineHandler(share, async (ctx) => {
   try {
     const created = await createShare({
       sender: { session: grants.session },
-      rootCid: CID.parse(rootCid),
+      rootCid: parseCid(rootCid),
       labels,
       mode,
       viewer: input.viewerUrl,

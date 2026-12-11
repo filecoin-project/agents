@@ -5,18 +5,22 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
+  createCidV1,
   DAG_PB_CODEC,
+  decodeCid,
   decodeDagPb,
   decodeUnixfs,
   encodeDagPb,
   encodeUnixfs,
+  equalCidBytes,
+  hashBlock,
+  parseCid,
+  RAW_CODEC,
+  SHA256_CODE,
+  toCidV0,
 } from '@filecoin-project/unixfs'
 import { CarBlockIterator } from '@ipld/car'
 import { CliError } from 'clipact'
-import { CID } from 'multiformats/cid'
-import * as Raw from 'multiformats/codecs/raw'
-import * as Digest from 'multiformats/hashes/digest'
-import { sha256 } from 'multiformats/hashes/sha2'
 import {
   DFS_CAR_ACCEPT,
   downloadDag,
@@ -57,7 +61,7 @@ async function storedBlocks(car: string): Promise<Block[]> {
   const blocks: Block[] = []
   const iterator = await CarBlockIterator.fromIterable(createReadStream(car))
   for await (const block of iterator) {
-    blocks.push({ cid: CID.decode(block.cid.bytes), bytes: block.bytes })
+    blocks.push({ cid: decodeCid(block.cid.bytes), bytes: block.bytes })
   }
   return blocks
 }
@@ -141,7 +145,7 @@ test('downloadDag extracts a HAMT-sharded directory', async () => {
   const car = join(root, 'many.car')
   const { rootCid } = await packDirectory(dir, car)
   const [first] = await storedBlocks(car)
-  assert.ok(first?.cid.equals(rootCid))
+  assert.ok(first && equalCidBytes(first.cid, rootCid))
   const unixfs = decodeUnixfs(decodeDagPb(first.bytes).data ?? new Uint8Array())
   assert.equal(unixfs.type, 'hamt-sharded-directory')
 
@@ -226,11 +230,7 @@ test('downloadDag rejects a truncated stream and another root', async () => {
     }),
     'verification_failed'
   )
-  const other = CID.create(
-    1,
-    Raw.code,
-    await sha256.digest(new Uint8Array([1]))
-  )
+  const other = await hashBlock(new Uint8Array([1]), RAW_CODEC)
   await rejectsWith(
     downloadDag({
       url: SP_URL,
@@ -245,12 +245,12 @@ test('downloadDag rejects a truncated stream and another root', async () => {
 test('downloadDag refuses entry names that leave the output', async () => {
   const root = await tempDir()
   const leaf = new TextEncoder().encode('owned')
-  const leafCid = CID.create(1, Raw.code, await sha256.digest(leaf))
+  const leafCid = await hashBlock(leaf, RAW_CODEC)
   const dirBytes = encodeDagPb({
     data: encodeUnixfs({ type: 'directory' }),
     links: [{ hash: leafCid, name: '..', tsize: leaf.length }],
   })
-  const dirCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(dirBytes))
+  const dirCid = await hashBlock(dirBytes, DAG_PB_CODEC)
   const blocks = [
     { cid: dirCid, bytes: dirBytes },
     { cid: leafCid, bytes: leaf },
@@ -280,7 +280,7 @@ test('downloadDag maps a 404 and checks the response type', async () => {
       fetch: carFetch(
         () =>
           carStream(
-            CID.parse(
+            parseCid(
               'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'
             ),
             []
@@ -356,7 +356,7 @@ test('downloadDag accepts a CIDv1 answer to a CIDv0 root', async () => {
   const { car, rootCid, fetch } = await served(root, dir)
   const result = await downloadDag({
     url: SP_URL,
-    rootCid: rootCid.toV0().toString(),
+    rootCid: toCidV0(rootCid).toString(),
     output: join(root, 'out'),
     fetch,
   })
@@ -625,13 +625,9 @@ test('concurrent plain downloadDag calls stage separately and never overwrite ea
 })
 
 test('describe prints short CIDs verbatim and summarizes CIDs over 128 bytes', () => {
-  const normal = CID.parse(RAW_ROOT)
+  const normal = parseCid(RAW_ROOT)
   assert.equal(describeCid(normal), RAW_ROOT)
-  const oversized = CID.create(
-    1,
-    Raw.code,
-    Digest.create(sha256.code, new Uint8Array(200))
-  )
+  const oversized = createCidV1(RAW_CODEC, new Uint8Array(200), SHA256_CODE)
   assert.equal(
     describeCid(oversized),
     `a ${oversized.bytes.length}-byte CID with codec 0x55`
@@ -641,7 +637,7 @@ test('describe prints short CIDs verbatim and summarizes CIDs over 128 bytes', (
 test('downloadDag refuses a file whose link count and blockSizes length differ', async () => {
   const root = await tempDir()
   const leafBytes = new Uint8Array([1, 2])
-  const leafCid = CID.create(1, Raw.code, await sha256.digest(leafBytes))
+  const leafCid = await hashBlock(leafBytes, RAW_CODEC)
   const fileBytes = encodeDagPb({
     data: encodeUnixfs({
       type: 'file',
@@ -650,7 +646,7 @@ test('downloadDag refuses a file whose link count and blockSizes length differ',
     }),
     links: [{ hash: leafCid, name: '', tsize: 2n }],
   })
-  const fileCid = CID.create(1, DAG_PB_CODEC, await sha256.digest(fileBytes))
+  const fileCid = await hashBlock(fileBytes, DAG_PB_CODEC)
   const output = join(root, 'out')
   await rejectsWith(
     downloadDag({

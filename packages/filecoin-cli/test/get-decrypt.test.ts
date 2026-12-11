@@ -26,12 +26,10 @@ import {
   ENVELOPE_PROBE_BYTES,
   isEnvelope,
 } from '@filecoin-project/encryption/envelope'
+import { hashBlock, parseCid, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { CarWriter } from '@ipld/car'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
-import { CID } from 'multiformats/cid'
-import * as Raw from 'multiformats/codecs/raw'
-import { sha256 } from 'multiformats/hashes/sha2'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { openDatabase } from '../src/state/db.ts'
@@ -406,7 +404,7 @@ describe('get stages decrypted output', () => {
   test('until the download ends cleanly: a failure after the envelope publishes nothing', async () => {
     const bytes = randomBytes(64)
     const extra: Block = {
-      cid: CID.create(1, Raw.code, await sha256.digest(bytes)),
+      cid: await hashBlock(bytes, RAW_CODEC),
       bytes,
     }
     // The whole envelope, then a block the DAG doesn't have.
@@ -417,10 +415,7 @@ describe('get stages decrypted output', () => {
     server.use(
       http.get(`${SP}/ipfs/:cid`, async () => {
         const chunks: Uint8Array[] = []
-        for await (const chunk of carStream(
-          CID.parse(memo.rootCid),
-          blocks()
-        )) {
+        for await (const chunk of carStream(parseCid(memo.rootCid), blocks())) {
           chunks.push(chunk)
         }
         return new HttpResponse(new Blob(chunks as BlobPart[]), {
@@ -475,7 +470,7 @@ describe('get refuses to decrypt', () => {
       http.get(`${SP}/ipfs/:cid`, async () => {
         const chunks: Uint8Array[] = []
         for await (const chunk of carStream(
-          CID.parse(plans.rootCid),
+          parseCid(plans.rootCid),
           dfsBlocks(plans.car)
         )) {
           chunks.push(chunk)
@@ -741,7 +736,7 @@ describe('get decrypts a PieceCID', () => {
     const car = asPiece(plain.bytes)
     // A CAR whose root is DAG-CBOR, which the UnixFS walk can't read.
     const node = new TextEncoder().encode('not UnixFS')
-    const cborRoot = CID.create(1, 0x71, await sha256.digest(node))
+    const cborRoot = await hashBlock(node, 0x71)
     const chunks: Uint8Array[] = []
     for await (const chunk of carStream(cborRoot, [
       { cid: cborRoot, bytes: node },
@@ -791,14 +786,17 @@ describe('get decrypts a PieceCID', () => {
     const blocks: Block[] = []
     for await (const block of dfsBlocks(memo.car)) blocks.push(block)
     const other = new TextEncoder().encode('another root')
-    const otherCid = CID.create(1, Raw.code, await sha256.digest(other))
-    const writer = CarWriter.create([CID.parse(memo.rootCid), otherCid])
+    const otherCid = await hashBlock(other, RAW_CODEC)
+    const writer = CarWriter.create([
+      parseCid(memo.rootCid) as never,
+      otherCid as never,
+    ])
     const chunks: Uint8Array[] = []
     const reading = (async () => {
       for await (const chunk of writer.out) chunks.push(chunk)
     })()
     for (const block of [...blocks, { cid: otherCid, bytes: other }]) {
-      await writer.writer.put(block)
+      await writer.writer.put(block as never)
     }
     await writer.writer.close()
     await reading
@@ -918,7 +916,7 @@ describe('decryptPieceCar', () => {
         car: plans.car,
         blocks: new Map(),
         complete: true,
-        root: CID.parse(plans.rootCid),
+        root: parseCid(plans.rootCid),
         decrypt: {
           mode: 'detect',
           open: () => Promise.reject(new Error('Not reached.')),

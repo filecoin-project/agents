@@ -7,9 +7,9 @@ import {
   shareKey,
   shareOwner,
 } from '@filecoin-project/encryption/share'
+import { parseCid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CliError, defineHandler } from 'clipact'
-import { CID } from 'multiformats/cid'
 import type { Hex } from 'viem'
 import type { App } from '../app.ts'
 import { type GetGrants, grantsForGet } from '../auth/grants.ts'
@@ -168,7 +168,7 @@ export default defineHandler(get, async (ctx) => {
         'decrypt'
       )
     }
-    const rootCid = parsed.rootCid.toV1().toString()
+    const rootCid = toCidV1(parsed.rootCid).toString()
     const destination = input.output ?? rootCid
     const output = resolve(destination)
     await claimOutput(output, destination)
@@ -270,7 +270,7 @@ export default defineHandler(get, async (ctx) => {
     let rootCid: string
     try {
       // filecoin-api and Curio name roots in CIDv1.
-      rootCid = CID.parse(target).toV1().toString()
+      rootCid = toCidV1(parseCid(target)).toString()
     } catch {
       throw unknownTarget(target)
     }

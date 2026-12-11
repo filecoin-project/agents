@@ -12,6 +12,7 @@ import type {
   DataSet,
   PieceWithDataSet,
 } from '@filecoin-project/api-client'
+import { toCidV1 } from '@filecoin-project/unixfs/cid'
 import { invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
 import { cli } from '../src/cli.ts'
@@ -201,7 +202,7 @@ test('inspect <rootCid> searches the ipfsRootCID metadata in CIDv1', async () =>
     apiPiece('140', '0', { pieceCid: a, metadata }),
     apiPiece('141', '0', { pieceCid: a, metadata }),
   ])
-  const json = await run(['inspect', root.toV1().toString()])
+  const json = await run(['inspect', toCidV1(root).toString()])
   assert.deepEqual(seen, [
     { payer: ROOT, limit: '200', rootCid: root.toString() },
   ])

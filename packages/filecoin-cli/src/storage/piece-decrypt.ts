@@ -1,10 +1,9 @@
 import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { CarIndexer } from '@filecoin-project/car'
-import { type Cid, sameCid, toCidV1 } from '@filecoin-project/unixfs'
+import { type Cid, parseCid, sameCid, toCidV1 } from '@filecoin-project/unixfs'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CliError } from 'clipact'
-import { CID } from 'multiformats/cid'
 import { ErrorCodes, notFound } from '../errors.ts'
 import {
   carBlockKey,
@@ -79,7 +78,7 @@ function invalid(message: string): CliError {
 
 /** Check a CAR's root against the root local state records, if any. */
 function checkRoot(root: Cid, expected: string | undefined): void {
-  if (expected && !sameCid(root, CID.parse(expected))) {
+  if (expected && !sameCid(root, parseCid(expected))) {
     throw invalid(`The CAR root is ${describe(root)}, expected ${expected}.`)
   }
 }

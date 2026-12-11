@@ -10,14 +10,13 @@ import {
   decodeDagPb,
   decodeUnixfs,
   type FileCandidate,
+  hashBlock,
   importUnixfs,
+  RAW_CODEC,
+  varintLength,
 } from '@filecoin-project/unixfs'
 import { CarBlockIterator } from '@ipld/car'
 import * as CarBufferWriter from '@ipld/car/buffer-writer'
-import { varint } from 'multiformats'
-import { CID } from 'multiformats/cid'
-import * as raw from 'multiformats/codecs/raw'
-import { sha256 } from 'multiformats/hashes/sha2'
 import { type DfsCar, planDirectory, planFile } from '../src/storage/dfs-car.ts'
 import {
   directoryCandidates,
@@ -48,20 +47,20 @@ async function importReference(
   const blockstore = {
     put(cid: Cid, bytes: Uint8Array) {
       const length = cid.bytes.length + bytes.length
-      blocks.set(cid.toString(), varint.encodingLength(length) + length)
+      blocks.set(cid.toString(), varintLength(length) + length)
       return cid
     },
   }
-  let root: CID | undefined
+  let root: Cid | undefined
   for await (const entry of importUnixfs(
     candidates,
     blockstore,
     IMPORTER_OPTIONS
   )) {
-    if (entry.path === name) root = CID.decode(entry.cid.bytes)
+    if (entry.path === name) root = entry.cid
   }
   assert.ok(root)
-  let size = CarBufferWriter.headerLength({ roots: [root] })
+  let size = CarBufferWriter.headerLength({ roots: [root as never] })
   for (const length of blocks.values()) size += length
   return { rootCid: root.toString(), blocks: [...blocks.keys()].sort(), size }
 }
@@ -128,7 +127,7 @@ test('a one-chunk file is a raw root written alone', async () => {
   const path = join(root, 'note.bin')
   await writeFile(path, data)
   const { car, out } = await roundTrip(root, path, 'file')
-  const expected = CID.create(1, raw.code, await sha256.digest(data))
+  const expected = await hashBlock(data, RAW_CODEC)
   assert.equal(car.rootCid.toString(), expected.toString())
   assert.equal(car.blocks, 1)
   assert.ok(data.equals(await readFile(out)))

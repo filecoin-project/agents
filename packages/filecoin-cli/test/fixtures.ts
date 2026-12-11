@@ -8,10 +8,10 @@ import {
   issueGrant,
   keyAgreementParams,
 } from '@filecoin-project/encryption/grant'
+import { parseCid } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
-import { CID } from 'multiformats/cid'
 import type { Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { cli } from '../src/cli.ts'
@@ -208,7 +208,7 @@ export async function rearranged(
   }
   const chunks: Uint8Array[] = []
   for await (const chunk of carStream(
-    CID.parse(upload.rootCid),
+    parseCid(upload.rootCid),
     order(blocks)
   )) {
     chunks.push(chunk)
@@ -249,7 +249,7 @@ export function providerHandlers(
       if (!upload) return new HttpResponse(null, { status: 404 })
       const chunks: Uint8Array[] = []
       for await (const chunk of carStream(
-        CID.parse(upload.rootCid),
+        parseCid(upload.rootCid),
         dfsBlocks(upload.car)
       )) {
         chunks.push(chunk)

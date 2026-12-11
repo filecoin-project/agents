@@ -3,9 +3,9 @@ import {
   type PieceWithDataSet,
   unwrap,
 } from '@filecoin-project/api-client'
+import { parseCid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CliError } from 'clipact'
-import { CID } from 'multiformats/cid'
 import { apiClientFor, optionalApi } from '../api.ts'
 import type { App } from '../app.ts'
 import { invalidInput } from '../errors.ts'
@@ -36,7 +36,7 @@ export function parseTarget(target: string): Target {
   const pieceCid = Piece.tryFrom(target)?.toString()
   if (pieceCid) return { kind: 'pieceCid', pieceCid }
   try {
-    return { kind: 'rootCid', rootCid: CID.parse(target).toV1().toString() }
+    return { kind: 'rootCid', rootCid: toCidV1(parseCid(target)).toString() }
   } catch {
     throw invalidInput(
       `${target} is not a resource ref, PieceCID, root CID, or <dataSetId>/<pieceId>.`,
