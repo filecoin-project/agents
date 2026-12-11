@@ -4,7 +4,7 @@
 
 `filecoin` calls [synapse-core](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) directly. It uses [clipact](https://github.com/hugomrdias/agents/blob/main/packages/clipact/README.md) for the agent output contract, its folder, and its configuration store. The design follows the [CLI guidelines for agents](https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/guidelines.md). The [architecture](../../docs/filecoin/architecture.md) describes the modules and flows.
 
-Install the standalone binary on macOS or Linux without Node.js (verifies SHA-256 against `https://api.filecoin.io/latest.json` and installs atomically into `~/.local/bin/filecoin`; set `FILECOIN_INSTALL_DIR` or `FILECOIN_VERSION` to override):
+Install the standalone binary on macOS or glibc Linux without Node.js (verifies SHA-256 against `https://api.filecoin.io/latest.json` and installs atomically into `~/.local/bin/filecoin`; set `FILECOIN_INSTALL_DIR` or `FILECOIN_VERSION` to override; on musl Linux such as Alpine, use npm):
 
 ```sh
 curl -fsSL https://api.filecoin.io/install | sh
@@ -285,4 +285,4 @@ Each command has a definition in `src/commands/` and a handler in `src/handlers/
 
 `pnpm turbo run compile --filter=filecoin` compiles `src/main.ts` into a standalone Bun 1.5 AOT executable under `dist-bin/` with `skills/` embedded from the plugin. Set `BUN` to point at a specific Bun binary (such as Bun 1.5 canary). `dist-bin/` is gitignored and left out of npm's `files`, so npm still ships only the JS bundle. `scripts/release-manifest.ts` hashes compiled release binaries into `checksums.txt` and `latest.json` for `.github/workflows/release.yml`.
 
-Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process. `pnpm --filter filecoin smoke` runs offline smoke tests against the compiled executable in `dist-bin/`.
+Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process. `pnpm --filter filecoin smoke` runs smoke tests against the compiled executable in `dist-bin/`. Update notices and `filecoin upgrade` read `https://api.filecoin.io/latest.json` for both standalone and npm installs so updates wait until every release channel is ready.
