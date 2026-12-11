@@ -70,7 +70,11 @@ export const doctor = defineCommand({
           .describe('FILECOIN_CONFIG_DIR, or XDG_DATA_HOME on Linux'),
       })
       .describe('Folder of config.json, state.db, and staged input'),
-    credentials: z.enum(['env', 'config', 'pending', 'none']),
+    credentials: z
+      .enum(['env', 'config', 'pending', 'none'])
+      .describe(
+        'env means supplied via FILECOIN_SESSION_KEY or --session-key-file'
+      ),
     checks: z.array(
       z.object({ name: z.string(), ok: z.boolean(), message: z.string() })
     ),

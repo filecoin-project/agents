@@ -102,13 +102,13 @@ export function resolveCredentials(app: App): SessionCredentials | undefined {
     // and that a mixed-case address has a valid checksum.
     if (!sessionKey) {
       throw invalidInput(
-        'FILECOIN_SESSION_KEY must be a 32-byte hex private key.',
+        'The session key (FILECOIN_SESSION_KEY or --session-key-file) must be a 32-byte hex private key.',
         'sessionKey'
       )
     }
     if (!(rootAddress && isAddress(rootAddress))) {
       throw invalidInput(
-        'FILECOIN_ROOT_ADDRESS must be the wallet that authorized FILECOIN_SESSION_KEY.',
+        'FILECOIN_ROOT_ADDRESS must be the wallet that authorized the session key (FILECOIN_SESSION_KEY or --session-key-file).',
         'rootAddress'
       )
     }
@@ -314,7 +314,7 @@ export function scopesMissing(options: ScopesMissingOptions): CliError {
       ? [
           {
             by: 'user',
-            description: `Have the wallet owner authorize the key in FILECOIN_SESSION_KEY for ${missing.join(', ')}, or set FILECOIN_SESSION_KEY and FILECOIN_ROOT_ADDRESS to a key that has them`,
+            description: `Have the wallet owner authorize the supplied session key for ${missing.join(', ')}, or pass a key with those scopes via FILECOIN_SESSION_KEY or --session-key-file and FILECOIN_ROOT_ADDRESS`,
           },
         ]
       : [
