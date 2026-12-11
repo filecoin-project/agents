@@ -4,7 +4,14 @@
 
 `filecoin` calls [synapse-core](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) directly. It uses [clipact](https://github.com/hugomrdias/agents/blob/main/packages/clipact/README.md) for the agent output contract, its folder, and its configuration store. The design follows the [CLI guidelines for agents](https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/guidelines.md). The [architecture](../../docs/filecoin/architecture.md) describes the modules and flows.
 
-Releases publish to npm as [`filecoin`](https://www.npmjs.com/package/filecoin). It needs Node.js 24 or newer. Install it, or run it without installing with `npx -y filecoin`:
+Install the standalone binary on macOS or Linux without Node.js (verifies SHA-256 against `https://api.filecoin.io/latest.json` and installs atomically into `~/.local/bin/filecoin`; set `FILECOIN_INSTALL_DIR` or `FILECOIN_VERSION` to override):
+
+```sh
+curl -fsSL https://api.filecoin.io/install.sh | sh
+filecoin --help
+```
+
+Releases also publish to npm as [`filecoin`](https://www.npmjs.com/package/filecoin), which needs Node.js 24 or newer. Install it, or run it without installing with `npx -y filecoin`:
 
 ```sh
 npm install --global filecoin
@@ -276,6 +283,6 @@ Each command has a definition in `src/commands/` and a handler in `src/handlers/
 
 `pnpm build` bundles the CLI with esbuild into `dist/`, with one chunk per handler. `bin/filecoin.js` turns on Node's compile cache, then loads the bundle.
 
-`pnpm turbo run compile --filter=filecoin` compiles `src/main.ts` into a standalone Bun 1.5 AOT executable under `dist-bin/` with `skills/` embedded from the plugin. Set `BUN` to point at a specific Bun binary (such as Bun 1.5 canary). `dist-bin/` is gitignored and left out of npm's `files`, so npm still ships only the JS bundle.
+`pnpm turbo run compile --filter=filecoin` compiles `src/main.ts` into a standalone Bun 1.5 AOT executable under `dist-bin/` with `skills/` embedded from the plugin. Set `BUN` to point at a specific Bun binary (such as Bun 1.5 canary). `dist-bin/` is gitignored and left out of npm's `files`, so npm still ships only the JS bundle. `scripts/release-manifest.ts` hashes compiled release binaries into `checksums.txt` and `latest.json` for `.github/workflows/release.yml`.
 
 Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process. `pnpm --filter filecoin smoke` runs offline smoke tests against the compiled executable in `dist-bin/`.

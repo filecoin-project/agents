@@ -300,11 +300,20 @@ try {
       env: baseEnv,
     })
     const json = assertContract(res) as {
+      data?: { installMethod: string; status: string }
       error?: { code: string }
     }
-    // Until `update.manifestUrl` is configured in src/cli.ts, standalone
-    // `upgrade --dry-run` returns `upgrade_unsupported` without network calls.
-    assert.equal(json.error?.code, 'upgrade_unsupported')
+    if (json.data) {
+      assert.equal(json.data.installMethod, 'standalone')
+      assert.ok(
+        json.data.status === 'dry_run' || json.data.status === 'up_to_date',
+        `unexpected upgrade status: ${json.data.status}`
+      )
+    } else {
+      // Offline runs or runs before the first manifest is published return
+      // `service_unavailable` from clipact's manifest fetch.
+      assert.equal(json.error?.code, 'service_unavailable')
+    }
   })
 
   await check('rejected flag (Zod without JIT)', async () => {
