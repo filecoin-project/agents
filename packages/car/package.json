@@ -50,8 +50,8 @@
     "@filecoin-project/unixfs": "workspace:^"
   },
   "devDependencies": {
-    "@ipld/car": "catalog:",
-    "@ipld/dag-cbor": "catalog:",
+    "@ipld/car": "6.2.1",
+    "@ipld/dag-cbor": "11.0.0",
     "@types/node": "catalog:",
     "playwright-test": "catalog:",
     "typescript": "catalog:"
