@@ -341,7 +341,7 @@ export function shareLinkError(
           {
             by: 'user' as const,
             description:
-              'Set FILECOIN_ACCESS_KEY to the Access key (fak1_…) the sender gave you, then run filecoin get again',
+              'Pass the Access key (fak1_…) the sender gave you via FILECOIN_ACCESS_KEY or --access-key-file, then run filecoin get again',
           },
         ]
       : error.code === 'wrong-access-key'
@@ -351,7 +351,7 @@ export function shareLinkError(
               description:
                 field === 'target'
                   ? 'Copy the share link again or ask the sender for a new one'
-                  : 'Check FILECOIN_ACCESS_KEY against the Access key (fak1_…) the sender gave you, then run filecoin get again',
+                  : 'Check FILECOIN_ACCESS_KEY or --access-key-file against the Access key (fak1_…) the sender gave you, then run filecoin get again',
             },
           ]
         : error.code === 'share-expired'
