@@ -704,7 +704,7 @@ test('downloadDag with decrypt required refuses a folder root', async () => {
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
       decrypt: {
-        mode: 'require',
+        mode: 'strict',
         open: () => assert.fail('A folder is not an envelope.'),
       },
       fetch,
@@ -729,7 +729,7 @@ test('downloadDag reports the decryption error when the decryption fails first',
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
       decrypt: {
-        mode: 'require',
+        mode: 'strict',
         open: async (envelope) => {
           // Read one chunk, then fail while the download goes on.
           const reader = envelope.getReader()

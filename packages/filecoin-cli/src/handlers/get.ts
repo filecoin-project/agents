@@ -78,7 +78,7 @@ function notIndexed(
 /**
  * How `get` decrypts a root that is an encrypted upload: into `--output`, or
  * into `./<name>` with the name the decryption reveals. `grants` is called
- * once the walk finds an envelope; with `require`, the caller has already
+ * once the walk finds an envelope; with `strict`, the caller has already
  * checked that the session holds Grants.
  */
 function decryptRoot(
@@ -218,7 +218,7 @@ export default defineHandler(get, async (ctx) => {
               ],
             }),
       decrypt: {
-        mode: 'require',
+        mode: 'strict',
         open: (envelope) =>
           decryptTo({
             envelope,
@@ -299,7 +299,7 @@ export default defineHandler(get, async (ctx) => {
     resource.encrypted && input.decrypt ? await grantsForGet(app) : undefined
   const decrypt =
     grants &&
-    decryptRoot('require', async () => grants, {
+    decryptRoot('strict', async () => grants, {
       app,
       output: input.output,
       signal: ctx.signal,

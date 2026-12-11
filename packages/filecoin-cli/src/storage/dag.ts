@@ -85,14 +85,14 @@ export type StagedDecryption = {
 
 /**
  * How {@link downloadDag} treats a root file that is an FEE envelope. With
- * `require`, the root must be one file and every byte of it goes to `open`,
+ * `strict`, the root must be one file and every byte of it goes to `open`,
  * for a resource that local state records as encrypted. With `detect`, the
  * walk holds the first {@link ENVELOPE_PROBE_BYTES} of a root file, or all of
  * a smaller one, and streams the file to `open` only when they parse as an
  * envelope; anything else is written as a plain download.
  */
 export type DecryptRoot = {
-  mode: 'require' | 'detect'
+  mode: 'strict' | 'detect'
   /**
    * Decrypt the envelope bytes as they arrive into a staged output, which
    * `downloadDag` publishes only once the CAR has ended and the walk has
@@ -774,7 +774,7 @@ async function withCarRootFile<T>(
  * and checks it against its CID. With `detect`, any root that is not one
  * envelope file throws {@link PlainRoot} before anything is written, even one
  * the walk cannot read, such as a DAG-CBOR root. Once the envelope is found,
- * and always with `require`, a failure is reported as it is.
+ * and always with `strict`, a failure is reported as it is.
  */
 export async function decryptPieceCar(
   options: DecryptPieceCarOptions
@@ -805,7 +805,7 @@ export async function decryptPieceCar(
 export async function readPieceCarPrefix<T>(
   options: ReadPieceCarPrefixOptions<T>
 ): Promise<T> {
-  return await withCarRootFile({ ...options, mode: 'require' }, options.read)
+  return await withCarRootFile({ ...options, mode: 'strict' }, options.read)
 }
 
 /** Options for {@link readRootFilePrefix}. */
@@ -1194,7 +1194,7 @@ class DagWalk {
     this.kind = kind
     const { decrypt } = this.#hooks
     if (kind === 'file' && decrypt) return
-    if (decrypt?.mode === 'require') {
+    if (decrypt?.mode === 'strict') {
       throw invalid('The encrypted upload is a folder, not one encrypted file.')
     }
     await this.#hooks.claim()
@@ -1235,7 +1235,7 @@ class DagWalk {
     const { decrypt } = this.#hooks
     let out: Out
     if (role.root && decrypt) {
-      if (decrypt.mode === 'require') {
+      if (decrypt.mode === 'strict') {
         out = this.#startDecrypt(decrypt)
       } else {
         out = probeOut(

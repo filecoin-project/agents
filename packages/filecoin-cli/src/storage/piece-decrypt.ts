@@ -34,7 +34,7 @@ type PieceSourceOptions = {
 export type GetPieceOptions = PieceSourceOptions & {
   /**
    * Where the piece goes when it is kept as stored. Temporary copies are staged
-   * beside it, or in the working directory when omitted (as with `require`,
+   * beside it, or in the working directory when omitted (as with `strict`,
    * which never keeps the piece).
    */
   output?: string | undefined
@@ -116,7 +116,7 @@ async function withStaging<T>(
  * `decrypt`, the verified piece is published at `output`. With `decrypt`, a
  * single-root CAR holding an encrypted upload is decrypted from the verified
  * staged copy regardless of block order, and any other piece is kept as stored
- * at `output` unless `decrypt.mode` is `require`.
+ * at `output` unless `decrypt.mode` is `strict`.
  */
 export async function getPiece(
   options: GetPieceOptions
@@ -131,7 +131,7 @@ export async function getPiece(
     if (!decrypt) return await keep(options, copy)
     const [root, ...more] = copy.indexer.roots ?? []
     if (!root || more.length > 0) {
-      if (decrypt.mode === 'require') {
+      if (decrypt.mode === 'strict') {
         throw invalid(
           `${options.pieceCid} is not a CAR with one root, so it holds no encrypted upload.`
         )
