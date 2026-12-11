@@ -15,6 +15,12 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Cap the CI .turbo directory so restored caches stay small and don't churn
+# through the repository's 10 GB GitHub Actions cache quota.
+env:
+  TURBO_CACHE_MAX_AGE: 24h
+  TURBO_CACHE_MAX_SIZE: 100MB
+
 jobs:
   check:
     name: Build and check
@@ -30,22 +36,22 @@ jobs:
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
 
-      # actions/cache never overwrites an existing key, so each commit saves
-      # under its own key and later runs restore the newest one by prefix.
-      - name: Cache Turborepo
-        uses: actions/cache@v6
+      # Restore the newest Turborepo cache saved on main. Only pushes to main
+      # save back, so pull requests and deploy workflows never bloat or shadow
+      # the shared cache.
+      - name: Restore Turborepo cache
+        id: turbo-cache
+        uses: actions/cache/restore@v6
         with:
           path: .turbo
-          key: turbo-${{ runner.os }}-${{ github.workflow }}-${{ github.sha }}
+          key: turbo-${{ runner.os }}-CI-${{ github.sha }}
           restore-keys: |
-            turbo-${{ runner.os }}-
+            turbo-${{ runner.os }}-CI-
 
-      - name: Build packages
-        run: pnpm build
-
-      - name: Run checks
-        run: pnpm check
+      - name: Build and run checks
+        run: pnpm turbo run build typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin
 
       # filecoin-page also has tests that need a browser. Each Playwright
       # version downloads its own Chromium build, so the version is the cache key.
@@ -60,17 +66,22 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
 
+      # ubuntu-latest already ships the shared libraries headless Chromium needs,
+      # so skip install-deps (which otherwise upgrades system packages and
+      # downloads font packs on every run).
       - name: Install Chromium
         if: steps.chromium.outputs.cache-hit != 'true'
-        run: pnpm --filter filecoin-page exec playwright install --with-deps chromium
-
-      # The cache holds the browser, not the system libraries it needs.
-      - name: Install Chromium's system libraries
-        if: steps.chromium.outputs.cache-hit == 'true'
-        run: pnpm --filter filecoin-page exec playwright install-deps chromium
+        run: pnpm --filter filecoin-page exec playwright install chromium
 
       - name: Run the browser and end-to-end tests
         run: pnpm test:browser
+
+      - name: Save Turborepo cache
+        if: github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-CI-${{ github.sha }}
 
   cli-changes:
     name: Detect CLI changes
@@ -78,6 +89,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.filter.outputs.run }}
+      matrix: ${{ steps.filter.outputs.matrix }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -94,12 +106,17 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          # Pull requests verify one target per OS (skipping the slower Intel
+          # macOS and ARM Linux runners); pushes to main verify all five.
           if [[ "$EVENT_NAME" == pull_request ]]; then
+            echo 'matrix=[{"target":"linux-x64","runner":"ubuntu-latest"},{"target":"darwin-arm64","runner":"macos-latest"},{"target":"windows-x64","runner":"windows-latest"}]' >> "$GITHUB_OUTPUT"
             files="$(git diff --name-only "$BASE_SHA...HEAD")"
-          elif [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
           else
+            echo 'matrix=[{"target":"linux-x64","runner":"ubuntu-latest"},{"target":"linux-arm64","runner":"ubuntu-24.04-arm"},{"target":"darwin-arm64","runner":"macos-latest"},{"target":"darwin-x64","runner":"macos-15-intel"},{"target":"windows-x64","runner":"windows-latest"}]' >> "$GITHUB_OUTPUT"
+            if [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             files="$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")"
           fi
           if grep -Eq '^(packages/(filecoin-cli|filecoin-api-client|car|encryption|unixfs)/|plugins/filecoin/skills/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
@@ -119,27 +136,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x64
-            runner: ubuntu-latest
-          - target: linux-arm64
-            runner: ubuntu-24.04-arm
-          - target: darwin-arm64
-            runner: macos-latest
-          - target: darwin-x64
-            runner: macos-15-intel
-          - target: windows-x64
-            runner: windows-latest
+        include: ${{ fromJson(needs.cli-changes.outputs.matrix) }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      - name: Set up pnpm and Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          # Build and check owns the full Linux-x64 store cache; avoid writing a
+          # partial store from a filtered install under the same lockfile key.
+          save-cache: ${{ matrix.target != 'linux-x64' }}
+          install: false
+
+      - name: Install CLI dependencies
+        run: pnpm install --frozen-lockfile --filter filecoin...
 
       # bun compile AOT requires Bun 1.5; pin a 1.5.x release once stable ships.
       - name: Set up Bun
@@ -147,8 +162,10 @@ jobs:
         with:
           bun-version: canary
 
-      - name: Compile standalone executable
-        run: pnpm turbo run compile --filter=filecoin
+      - name: Build workspace dependencies and compile executable
+        run: |
+          pnpm --filter filecoin... --filter '!filecoin' build
+          pnpm --filter filecoin compile
 
       - name: Smoke-test compiled executable
         run: pnpm --filter filecoin smoke
