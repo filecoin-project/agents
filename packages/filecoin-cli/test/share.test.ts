@@ -38,14 +38,18 @@ import {
   formatShareLink,
   parseShareLink,
 } from '@filecoin-project/encryption/share'
+import {
+  DAG_PB_CODEC,
+  formatCid,
+  hashBlock,
+  parseCid,
+  toCidV0,
+} from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CarWriter } from '@ipld/car'
 import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
-import { base58btc } from 'multiformats/bases/base58'
-import { CID } from 'multiformats/cid'
-import { sha256 } from 'multiformats/hashes/sha2'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { cli } from '../src/cli.ts'
@@ -440,7 +444,7 @@ describe('filecoin share', () => {
 
     // Equivalent CIDv0 of a managed dag-pb CIDv1 root also hits the /public fallback.
     seen.length = 0
-    const cidV0 = CID.parse(bigUpload.rootCid).toV0().toString()
+    const cidV0 = toCidV0(parseCid(bigUpload.rootCid)).toString()
     const viaV0 = await run(['share', cidV0], envWith(grant))
     const v0Data = viaV0.json.data as Record<string, unknown>
     assert.ok(v0Data, JSON.stringify(viaV0.json))
@@ -554,7 +558,7 @@ describe('filecoin share', () => {
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
             const { writer, out } = CarWriter.create([
-              CID.parse(bigUpload.rootCid),
+              parseCid(bigUpload.rootCid) as never,
             ])
             const pumping = (async () => {
               for await (const chunk of out) {
@@ -576,7 +580,7 @@ describe('filecoin share', () => {
                 await new Promise((r) => setTimeout(r, 40))
               }
               blocksSent++
-              await writer.put(block)
+              await writer.put(block as never)
             }
             await writer.close()
             await pumping
@@ -758,13 +762,13 @@ describe('filecoin share', () => {
     const symlinkBlock = new Uint8Array([
       0x0a, 0x05, 0x08, 0x04, 0x12, 0x01, 0x61,
     ])
-    const symlinkCid = CID.createV1(0x70, await sha256.digest(symlinkBlock))
-    const { writer, out } = CarWriter.create([symlinkCid])
+    const symlinkCid = await hashBlock(symlinkBlock, DAG_PB_CODEC)
+    const { writer, out } = CarWriter.create([symlinkCid as never])
     const chunks: Uint8Array[] = []
     const reading = (async () => {
       for await (const chunk of out) chunks.push(chunk)
     })()
-    await writer.put({ cid: symlinkCid, bytes: symlinkBlock })
+    await writer.put({ cid: symlinkCid as never, bytes: symlinkBlock })
     await writer.close()
     await reading
     const carBytes = new Uint8Array(
@@ -807,7 +811,7 @@ describe('filecoin share', () => {
   })
 
   test('non-canonical PieceCID spelling routes managed get --no-decrypt and share to /public', async () => {
-    const b58Piece = CID.parse(secretFile.pieceCid).toString(base58btc)
+    const b58Piece = formatCid(parseCid(secretFile.pieceCid), 'base58btc')
     assert.notEqual(b58Piece, secretFile.pieceCid)
 
     // Make /ipfs fail with 503 so only the direct /public route can succeed.
@@ -875,7 +879,7 @@ describe('filecoin get <share-link>', () => {
 
     const validLink = formatShareLink(
       FILECOIN_VIEWER_URL,
-      CID.parse(goldenReport.rootCid),
+      parseCid(goldenReport.rootCid),
       VALID_DELIVERY,
       DELIVERY_T
     )
@@ -887,7 +891,7 @@ describe('filecoin get <share-link>', () => {
     seen.length = 0
     const expiredLink = formatShareLink(
       FILECOIN_VIEWER_URL,
-      CID.parse(goldenReport.rootCid),
+      parseCid(goldenReport.rootCid),
       EXPIRED_DELIVERY,
       DELIVERY_T
     )
@@ -958,7 +962,7 @@ describe('filecoin get <share-link>', () => {
     // Format 1 share link (CBOR map { 0: 1 }) -> decrypt_failed (format-1) before download
     const format1Link = formatShareLink(
       FILECOIN_VIEWER_URL,
-      CID.parse(secretFile.rootCid),
+      parseCid(secretFile.rootCid),
       new Uint8Array([0xa1, 0x00, 0x01]),
       generatePrivateKey()
     )
@@ -971,7 +975,7 @@ describe('filecoin get <share-link>', () => {
     // Tampered payload -> decrypt_failed (damaged-link) before download
     const damagedLink = formatShareLink(
       FILECOIN_VIEWER_URL,
-      CID.parse(secretFile.rootCid),
+      parseCid(secretFile.rootCid),
       new Uint8Array([0x01, 0x02, 0x03]),
       generatePrivateKey()
     )
@@ -988,7 +992,7 @@ describe('filecoin get <share-link>', () => {
     const parsedMemo = parseShareLink(restrictedUrl)
     const mismatchedLink = formatShareLink(
       FILECOIN_VIEWER_URL,
-      CID.parse(notes.rootCid),
+      parseCid(notes.rootCid),
       parsedMemo.payload
     )
     const mismatched = await run(
@@ -1064,7 +1068,7 @@ describe('filecoin get <share-link>', () => {
       http.get(`${SP}/ipfs/:cid`, async () => {
         const chunks: Uint8Array[] = []
         for await (const chunk of carStream(
-          CID.parse(secretFile.rootCid),
+          parseCid(secretFile.rootCid),
           dfsBlocks(secretFile.car)
         )) {
           chunks.push(chunk)

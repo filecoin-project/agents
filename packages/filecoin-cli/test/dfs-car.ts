@@ -1,9 +1,13 @@
-import { DAG_PB_CODEC, decodeDagPb } from '@filecoin-project/unixfs'
+import {
+  type Cid,
+  DAG_PB_CODEC,
+  decodeCid,
+  decodeDagPb,
+} from '@filecoin-project/unixfs'
 import { CarIndexedReader, CarWriter } from '@ipld/car'
-import { CID } from 'multiformats/cid'
 
 /** A block of a CAR stream. */
-export type Block = { cid: CID; bytes: Uint8Array }
+export type Block = { cid: Cid; bytes: Uint8Array }
 
 /**
  * Read the blocks of a CAR at `carPath` depth-first from the root, parent
@@ -22,19 +26,19 @@ export async function* dfsBlocks(
   try {
     const [root] = await reader.getRoots()
     if (!root) throw new Error('CAR has no root.')
-    const stack = [CID.decode(root.bytes)]
+    const stack = [decodeCid(root.bytes)]
     const seen = new Set<string>()
     for (let cid = stack.pop(); cid; cid = stack.pop()) {
       // A repeat's children are repeats too, so the whole subtree is skipped.
       if (!dups && seen.has(cid.toString())) continue
       seen.add(cid.toString())
-      const block = await reader.get(cid)
+      const block = await reader.get(cid as never)
       if (!block) throw new Error(`Block ${cid} missing from CAR.`)
       yield { cid, bytes: block.bytes }
       if (cid.code === DAG_PB_CODEC) {
         const links = decodeDagPb(block.bytes).links
         for (const link of [...links].reverse()) {
-          stack.push(CID.decode(link.hash.bytes))
+          stack.push(link.hash)
         }
       }
     }
@@ -45,12 +49,12 @@ export async function* dfsBlocks(
 
 /** Encode blocks as a CARv1 stream with `root` in its header. */
 export async function* carStream(
-  root: CID,
+  root: Cid,
   blocks: AsyncIterable<Block> | Iterable<Block>
 ): AsyncGenerator<Uint8Array> {
-  const { writer, out } = CarWriter.create([root])
+  const { writer, out } = CarWriter.create([root as never])
   const writing = (async () => {
-    for await (const block of blocks) await writer.put(block)
+    for await (const block of blocks) await writer.put(block as never)
     await writer.close()
   })()
   yield* out

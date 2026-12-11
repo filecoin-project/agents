@@ -7,12 +7,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before } from 'node:test'
 import type { PieceWithDataSet } from '@filecoin-project/api-client'
+import { type Cid, hashBlock, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { assertContract, invoke } from 'clipact/testing'
 import { setupServer } from 'msw/node'
-import { CID } from 'multiformats/cid'
-import * as raw from 'multiformats/codecs/raw'
-import { sha256 } from 'multiformats/hashes/sha2'
 import { cli } from '../src/cli.ts'
 import { openDatabase } from '../src/state/db.ts'
 import { type Resource, saveResource } from '../src/state/resources.ts'
@@ -137,10 +135,6 @@ export function pieceCidOf(text: string): string {
 }
 
 /** Compute a raw CIDv1 for `text` that is not a PieceCID, standing in for a root. */
-export async function rootCidOf(text: string): Promise<CID> {
-  return CID.create(
-    1,
-    raw.code,
-    await sha256.digest(new TextEncoder().encode(text))
-  )
+export function rootCidOf(text: string): Promise<Cid> {
+  return hashBlock(new TextEncoder().encode(text), RAW_CODEC)
 }

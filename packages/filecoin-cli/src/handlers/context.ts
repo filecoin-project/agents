@@ -1,5 +1,5 @@
+import { parseCid, toCidV1 } from '@filecoin-project/unixfs/cid'
 import type { CliError, Context, Mode } from 'clipact'
-import { CID } from 'multiformats/cid'
 import { type App, createApp } from '../app.ts'
 import type { ScopeId } from '../auth/scopes.ts'
 import {
@@ -169,7 +169,7 @@ export function findResourceByCid(
   }
   let v1: string
   try {
-    v1 = CID.parse(target).toV1().toString()
+    v1 = toCidV1(parseCid(target)).toString()
   } catch {
     return undefined
   }

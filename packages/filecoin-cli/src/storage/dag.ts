@@ -18,6 +18,7 @@ import {
   decodeUnixfsNode,
   hamtPrefixLength,
   IDENTITY_CODE,
+  parseCid,
   RAW_CODEC,
   sameCid,
   toCidV1,
@@ -25,7 +26,6 @@ import {
   type UnixFSNode,
 } from '@filecoin-project/unixfs'
 import { CliError } from 'clipact'
-import { CID } from 'multiformats/cid'
 import { ErrorCodes } from '../errors.ts'
 import { claimOutput, publishStaged, readFully, writeAll } from './files.ts'
 import { type FetchContentOptions, fetchContent } from './get.ts'
@@ -424,7 +424,7 @@ export async function downloadDag(
     if (decrypt) await prepare()
   }
   if (!decrypt) await claim()
-  const root = CID.parse(options.rootCid)
+  const root = parseCid(options.rootCid)
   // Aborted when the walk fails, so the provider stops sending: leaving the
   // block loop does not cancel the body under the CAR reader.
   const stop = new AbortController()
@@ -842,7 +842,7 @@ export type ReadRootPrefixOptions<T> = {
 export async function readRootFilePrefix<T>(
   options: ReadRootPrefixOptions<T>
 ): Promise<{ value: T; url: string }> {
-  const root = CID.parse(options.rootCid)
+  const root = parseCid(options.rootCid)
   const stop = new AbortController()
   const response = await fetchContent(options.url, {
     ...(options.requireCarType ? { accept: DFS_CAR_ACCEPT } : {}),

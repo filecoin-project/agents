@@ -22,7 +22,6 @@ import {
   SHA256_CODE,
   UNIXFS_V1_2025_CHUNK_SIZE,
 } from '@filecoin-project/unixfs'
-import { CID } from 'multiformats/cid'
 import { invalidInput, sourceChanged } from '../errors.ts'
 import { readFully } from './files.ts'
 import {
@@ -80,7 +79,7 @@ export type PackOptions = WalkOptions & {
 
 /** A CAR planned by {@link planDirectory} or {@link planFile}. */
 export type DfsCar = {
-  rootCid: CID
+  rootCid: Cid
   /** Exact CAR size in bytes, header included. */
   size: number
   /** Files in the folder; 1 for a file. */
@@ -205,14 +204,14 @@ async function plan(
   }
 
   const sources = new Map<string, string>()
-  let rootCid: CID | undefined
+  let rootCid: Cid | undefined
   for await (const entry of importUnixfs(candidates, blockstore, {
     ...IMPORTER_OPTIONS,
     ...(options.signal ? { signal: options.signal } : {}),
   })) {
     const path = paths.get(entry.path)
     if (path) sources.set(entry.cid.toString(), path)
-    if (entry.path === name) rootCid = CID.decode(entry.cid.bytes)
+    if (entry.path === name) rootCid = entry.cid
   }
   options.signal?.throwIfAborted()
   if (!rootCid) throw new Error(`Packing ${source} produced no root.`)
@@ -376,7 +375,7 @@ async function* writeDfs(
     return chunks
   }
 
-  pending.push(carHeader(dag.root as CID))
+  pending.push(carHeader(dag.root))
   pendingBytes += pending[0]?.length ?? 0
   for (const visit of walk(dag)) {
     signal?.throwIfAborted()
