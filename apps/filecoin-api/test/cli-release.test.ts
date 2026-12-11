@@ -21,9 +21,9 @@ const VALID_MANIFEST = {
 }
 
 describe('cli release routes', () => {
-  it('serves install.sh with shellscript content type and etag', async () => {
+  it('serves /install with shellscript content type and etag', async () => {
     const { request } = testApp()
-    const res = await request('/install.sh')
+    const res = await request('/install')
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toBe(
       'text/x-shellscript; charset=utf-8'
@@ -108,7 +108,7 @@ describe('cli release routes', () => {
     })
   })
 
-  it('does not expose install.sh or latest.json on MCP-only hosts', async () => {
+  it('does not expose /install or /latest.json on MCP-only hosts', async () => {
     const worker = withMcpHosts(createApp())
     const env = { MCP_HOSTS: 'mcp.filecoin.io' } as Parameters<
       typeof worker.fetch
@@ -119,7 +119,7 @@ describe('cli release routes', () => {
     } as unknown as ExecutionContext
 
     const installRes = await worker.fetch(
-      new Request('https://mcp.filecoin.io/install.sh'),
+      new Request('https://mcp.filecoin.io/install'),
       env,
       ctx
     )
