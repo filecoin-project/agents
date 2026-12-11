@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { decodeCarHeader } from '@filecoin-project/car/header'
 import { sha256 } from '@filecoin-project/unixfs/cid'
-import { CarBlockIterator } from '@ipld/car/iterator'
 import { emitInnerCar, planInnerCar } from '../src/car/index.ts'
 import {
   decrypt,
@@ -84,10 +84,8 @@ describe('filecoin-pin golden envelopes', () => {
       '055f73580b10983d35429f869533fa41074a23477646ad9d09264b8be2fcc936'
     )
     assert.deepEqual(content, bigInput())
-    const roots = await (
-      await CarBlockIterator.fromBytes(await innerCar(envelope))
-    ).getRoots()
-    assert.deepEqual(roots.map(String), [
+    const { header } = decodeCarHeader(await innerCar(envelope))
+    assert.deepEqual(header.roots.map(String), [
       'bafybeifi5o5cikl37er2zmvmbwgcsoh5df7q2q4soo6iwvlit7nstujohm',
     ])
   })

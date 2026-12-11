@@ -60,8 +60,6 @@
     "viem": "^2.58.8"
   },
   "devDependencies": {
-    "@ipld/car": "catalog:",
-    "@ipld/dag-cbor": "catalog:",
     "@types/node": "catalog:",
     "playwright-test": "catalog:",
     "typescript": "catalog:",
