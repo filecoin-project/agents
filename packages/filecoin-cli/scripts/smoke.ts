@@ -1,7 +1,10 @@
 /**
- * Runs offline smoke tests against a compiled standalone `filecoin` executable.
+ * Runs smoke tests against a compiled standalone `filecoin` executable.
  * Vitest and `node --test` exercise Node rather than the compiled binary, so CI
  * runs this script on each target platform after `compile.ts` builds it.
+ * All checks run locally against a stub RPC server except `upgrade --dry-run`,
+ * which probes `https://api.filecoin.io/latest.json` and accepts either a valid
+ * standalone result or `service_unavailable` when offline or unpublished.
  *
  * Pass the executable path as the first argument, or omit it to test the
  * default `dist-bin/filecoin-<os>-<arch>[.exe]` path.

@@ -8,12 +8,15 @@
     },
     "compile": {
       "dependsOn": ["^build"],
-      "passThroughEnv": ["BUN"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/plugins/filecoin/skills/**"],
-      "outputs": ["dist-bin/**", "skills/**"]
+      "cache": false,
+      "passThroughEnv": ["BUN"]
     },
     "test": {
-      "dependsOn": ["^build", "build"]
+      "dependsOn": ["^build", "build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/filecoin-api/src/install.sh"
+      ]
     }
   }
 }
