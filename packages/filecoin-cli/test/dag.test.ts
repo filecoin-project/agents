@@ -4,10 +4,10 @@ import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { readCar } from '@filecoin-project/car'
 import {
   createCidV1,
   DAG_PB_CODEC,
-  decodeCid,
   decodeDagPb,
   decodeUnixfs,
   encodeDagPb,
@@ -19,7 +19,6 @@ import {
   SHA256_CODE,
   toCidV0,
 } from '@filecoin-project/unixfs'
-import { CarBlockIterator } from '@ipld/car'
 import { CliError } from 'clipact'
 import {
   DFS_CAR_ACCEPT,
@@ -59,9 +58,8 @@ async function served(root: string, dir: string) {
 /** Blocks of a CAR in its stored order. */
 async function storedBlocks(car: string): Promise<Block[]> {
   const blocks: Block[] = []
-  const iterator = await CarBlockIterator.fromIterable(createReadStream(car))
-  for await (const block of iterator) {
-    blocks.push({ cid: decodeCid(block.cid.bytes), bytes: block.bytes })
+  for await (const block of readCar(createReadStream(car))) {
+    blocks.push(block)
   }
   return blocks
 }

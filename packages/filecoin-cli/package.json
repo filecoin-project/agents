@@ -37,7 +37,6 @@
     "@filecoin-project/encryption": "workspace:*",
     "@filecoin-project/unixfs": "workspace:*",
     "@filoz/synapse-core": "catalog:",
-    "@ipld/car": "catalog:",
     "@types/node": "catalog:",
     "clipact": "0.7.0",
     "esbuild": "0.28.2",

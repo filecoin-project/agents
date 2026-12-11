@@ -22,12 +22,12 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, describe, test } from 'node:test'
+import { encodeCar } from '@filecoin-project/car'
 import {
   ENVELOPE_PROBE_BYTES,
   isEnvelope,
 } from '@filecoin-project/encryption/envelope'
 import { hashBlock, parseCid, RAW_CODEC } from '@filecoin-project/unixfs/cid'
-import { CarWriter } from '@ipld/car'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
@@ -787,20 +787,12 @@ describe('get decrypts a PieceCID', () => {
     for await (const block of dfsBlocks(memo.car)) blocks.push(block)
     const other = new TextEncoder().encode('another root')
     const otherCid = await hashBlock(other, RAW_CODEC)
-    const writer = CarWriter.create([
-      parseCid(memo.rootCid) as never,
-      otherCid as never,
-    ])
-    const chunks: Uint8Array[] = []
-    const reading = (async () => {
-      for await (const chunk of writer.out) chunks.push(chunk)
-    })()
-    for (const block of [...blocks, { cid: otherCid, bytes: other }]) {
-      await writer.writer.put(block as never)
-    }
-    await writer.writer.close()
-    await reading
-    const piece = asPiece(new Uint8Array(Buffer.concat(chunks)))
+    const piece = asPiece(
+      encodeCar(
+        [parseCid(memo.rootCid), otherCid],
+        [...blocks, { cid: otherCid, bytes: other }]
+      )
+    )
     const seen: string[] = []
     server.use(...pieces([piece], seen))
     const result = await run(['get', piece.pieceCid], envWith(grant))

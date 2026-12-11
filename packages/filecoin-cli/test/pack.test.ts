@@ -7,7 +7,7 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { CarIndexer } from '@ipld/car'
+import { CarIndexer } from '@filecoin-project/car'
 import { planDirectory } from '../src/storage/dfs-car.ts'
 import { listEntries } from '../src/storage/pack.ts'
 import { extractCar, POSIX_ONLY, tempDir, writeCar } from './helpers.ts'
@@ -201,9 +201,14 @@ test(
 
 /** Count the blocks in a CAR file. */
 async function countBlocks(carPath: string): Promise<number> {
-  const indexer = await CarIndexer.fromIterable(createReadStream(carPath))
+  const indexer = new CarIndexer()
   let count = 0
-  for await (const _ of indexer) count++
+  for await (const chunk of createReadStream(carPath)) {
+    indexer.push(chunk as Uint8Array, () => {
+      count++
+    })
+  }
+  assert.ok(indexer.complete, indexer.error?.message)
   return count
 }
 
