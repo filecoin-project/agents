@@ -276,4 +276,6 @@ Each command has a definition in `src/commands/` and a handler in `src/handlers/
 
 `pnpm build` bundles the CLI with esbuild into `dist/`, with one chunk per handler. `bin/filecoin.js` turns on Node's compile cache, then loads the bundle.
 
-Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process.
+`pnpm turbo run compile --filter=filecoin` compiles `src/main.ts` into a standalone Bun 1.5 AOT executable under `dist-bin/` with `skills/` embedded from the plugin. Set `BUN` to point at a specific Bun binary (such as Bun 1.5 canary). `dist-bin/` is gitignored and left out of npm's `files`, so npm still ships only the JS bundle.
+
+Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process. `pnpm --filter filecoin smoke` runs offline smoke tests against the compiled executable in `dist-bin/`.
