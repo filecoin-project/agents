@@ -79,10 +79,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      - name: Set up pnpm and Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          save-cache: false
+          install: false
+
+      - name: Install package dependencies
+        run: pnpm install --frozen-lockfile --filter './packages/*' --filter .
+
+      # Restore the newest Turborepo cache from main (read-only) so package
+      # builds, typechecks, tests, and lints can hit CI's cached outputs.
+      - name: Restore Turborepo cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-CI-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-CI-
 
       - name: Build and check packages
         run: pnpm turbo run build typecheck test lint --filter='./packages/*'
@@ -140,10 +156,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      - name: Set up pnpm and Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          # CI's Build and check job owns the full Linux-x64 store cache; avoid
+          # writing a partial store from a filtered install under the same key.
+          save-cache: ${{ matrix.target != 'linux-x64' }}
+          install: false
+
+      - name: Install CLI dependencies
+        run: pnpm install --frozen-lockfile --filter filecoin...
 
       # bun compile AOT requires Bun 1.5; pin a 1.5.x release once stable ships.
       - name: Set up Bun
@@ -151,8 +175,10 @@ jobs:
         with:
           bun-version: canary
 
-      - name: Compile standalone executable
-        run: pnpm turbo run compile --filter=filecoin
+      - name: Build workspace dependencies and compile executable
+        run: |
+          pnpm --filter filecoin... --filter '!filecoin' build
+          pnpm --filter filecoin compile
 
       - name: Smoke-test compiled executable
         run: pnpm --filter filecoin smoke
@@ -195,10 +221,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      # release-manifest.ts uses only Node built-ins; skip workspace installs.
+      - name: Set up Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          save-cache: false
+          install: false
 
       - name: Download compiled binary artifacts
         uses: actions/download-artifact@v8

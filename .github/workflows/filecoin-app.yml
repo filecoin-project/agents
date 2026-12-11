@@ -55,19 +55,26 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      - name: Set up pnpm and Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          save-cache: false
+          install: false
 
-      # Restore the newest Turborepo cache from main, which CI saves on every push.
-      - name: Cache Turborepo
-        uses: actions/cache@v6
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter filecoin-app... --filter .
+
+      # Restore the newest Turborepo cache from main without writing back a
+      # partial deploy cache.
+      - name: Restore Turborepo cache
+        uses: actions/cache/restore@v6
         with:
           path: .turbo
-          key: turbo-${{ runner.os }}-${{ github.workflow }}-${{ github.sha }}
+          key: turbo-${{ runner.os }}-CI-${{ github.sha }}
           restore-keys: |
-            turbo-${{ runner.os }}-
+            turbo-${{ runner.os }}-CI-
 
       # A push that changes both apps deploys filecoin-api at the same time. Keep
       # the current app live until the routes the new one calls answer.
@@ -126,10 +133,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      - name: Set up pnpm and Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          save-cache: false
+          install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter filecoin-app...
 
       - name: Create or update preview
         id: preview
@@ -221,10 +234,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
+      - name: Set up pnpm and Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
+          cache: true
+          save-cache: false
+          install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --filter filecoin-app
 
       - name: Delete preview
         working-directory: apps/filecoin-app
