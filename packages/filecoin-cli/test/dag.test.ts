@@ -20,12 +20,8 @@ import {
   toCidV0,
 } from '@filecoin-project/unixfs'
 import { CliError } from 'clipact'
-import {
-  DFS_CAR_ACCEPT,
-  downloadDag,
-  OutOfOrder,
-  readRootFilePrefix,
-} from '../src/storage/dag.ts'
+import { DFS_CAR_ACCEPT, downloadDag } from '../src/storage/dag.ts'
+import { OutOfOrder, readRootFilePrefix } from '../src/storage/dag-root.ts'
 import { describe as describeCid } from '../src/storage/pack.ts'
 import { type Block, carFetch, carStream, dfsBlocks } from './dfs-car.ts'
 import { packDirectory, packFile, tempDir } from './helpers.ts'
