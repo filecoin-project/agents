@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  type Cid,
   createCidV1,
   DAG_PB_CODEC,
   hashBlock,
   IDENTITY_CODE,
+  parseCid,
   RAW_CODEC,
 } from '@filecoin-project/unixfs'
 import { CarReader as RefCarReader, CarWriter as RefCarWriter } from '@ipld/car'
 import { encode as refCborEncode } from '@ipld/dag-cbor'
-import { CID } from 'multiformats/cid'
 import {
   CarError,
   type CarIndexEntry,
@@ -59,13 +60,13 @@ function makePattern(length: number, seed: number): Uint8Array {
 }
 
 async function encodeWithRef(
-  roots: CID[],
-  blocks: { cid: CID; bytes: Uint8Array }[]
+  roots: Cid[],
+  blocks: { cid: Cid; bytes: Uint8Array }[]
 ): Promise<Uint8Array> {
-  const { writer, out } = RefCarWriter.create(roots)
+  const { writer, out } = RefCarWriter.create(roots as never)
   const reading = collect(out)
   for (const block of blocks) {
-    await writer.put(block)
+    await writer.put(block as never)
   }
   await writer.close()
   return reading
@@ -73,18 +74,12 @@ async function encodeWithRef(
 
 describe('CARv1 header codec', () => {
   it('matches @ipld/car and @ipld/dag-cbor byte-for-byte across 0, 1, 2, 25, and 300 roots', async () => {
-    const v0 = CID.parse('QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn')
-    const v1Raw = CID.decode(
-      (await hashBlock(Uint8Array.of(1), RAW_CODEC)).bytes
-    )
-    const v1Pb = CID.decode(
-      (await hashBlock(Uint8Array.of(2), DAG_PB_CODEC)).bytes
-    )
-    const idCid = CID.decode(
-      createCidV1(RAW_CODEC, Uint8Array.of(9, 8, 7), IDENTITY_CODE).bytes
-    )
+    const v0 = parseCid('QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn')
+    const v1Raw = await hashBlock(Uint8Array.of(1), RAW_CODEC)
+    const v1Pb = await hashBlock(Uint8Array.of(2), DAG_PB_CODEC)
+    const idCid = createCidV1(RAW_CODEC, Uint8Array.of(9, 8, 7), IDENTITY_CODE)
 
-    const rootSets: CID[][] = [
+    const rootSets: Cid[][] = [
       [],
       [v1Pb],
       [v0, v1Raw, idCid],
@@ -109,9 +104,7 @@ describe('CARv1 header codec', () => {
   })
 
   it('accepts version-before-roots key order and rejects invalid or CARv2 headers', async () => {
-    const root = CID.decode(
-      (await hashBlock(Uint8Array.of(1, 2), RAW_CODEC)).bytes
-    )
+    const root = await hashBlock(Uint8Array.of(1, 2), RAW_CODEC)
 
     // Non-canonical order: "version" before "roots" (valid CARv1).
     const bodyVersionFirst = new Uint8Array([
@@ -206,7 +199,7 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
           bytes,
           index === 0 ? DAG_PB_CODEC : RAW_CODEC
         )
-        return { cid: CID.decode(cid.bytes), bytes }
+        return { cid, bytes }
       })
     )
     const firstBlock = blocks[0]
