@@ -23,6 +23,7 @@ export const status = defineCommand({
   input: z.strictObject({ ...account, ...encryptionAccount }),
   env: { ...accountEnv, ...encryptionAccountEnv },
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     network: z.string(),
     session: z.object({

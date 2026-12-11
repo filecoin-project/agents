@@ -73,7 +73,7 @@ export default defineHandler(request, async (ctx) => {
     session: asking,
     url,
     asked: node,
-    prompt,
+    prompt: prompt ? ctx.prompt : undefined,
     requireFresh: true,
     signal: ctx.signal,
   })

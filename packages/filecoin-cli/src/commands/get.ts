@@ -55,7 +55,7 @@ export const get = defineCommand({
       .string()
       .optional()
       .describe(
-        'Access key (fak1_…) for a restricted #v1/ share link; read only from FILECOIN_ACCESS_KEY'
+        'Access key (fak1_…) for a restricted #v1/ share link; read from FILECOIN_ACCESS_KEY or --access-key-file'
       ),
     ...account,
     ...encryptionAccount,
@@ -67,6 +67,7 @@ export const get = defineCommand({
     accessKey: 'FILECOIN_ACCESS_KEY',
   },
   secrets: ['sessionKey', 'accessKey'],
+  secretFiles: ['sessionKey', 'accessKey'],
   output: z.object({
     kind: z.enum(['file', 'folder']),
     ref: z.string().optional(),

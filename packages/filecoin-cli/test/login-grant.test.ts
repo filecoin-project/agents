@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import {
   issueGrant,
   keyAgreementParams,
@@ -24,7 +24,6 @@ import {
   resolveGrants,
   widestNode,
 } from '../src/auth/grants.ts'
-import { prompts } from '../src/auth/prompt.ts'
 import { DEFAULT_SCOPES } from '../src/auth/scopes.ts'
 import { loginCommand } from '../src/auth/session.ts'
 import { cli } from '../src/cli.ts'
@@ -134,17 +133,36 @@ async function grantsCmd(
   return assertContract(result) as Result
 }
 
-/** Run an interactive `filecoin login` whose paste prompt runs `paste`. */
+/**
+ * Run an interactive `filecoin login` with `stdin` fed to the paste prompt.
+ * When `stdin` is a callback, it runs once `ctx.prompt` starts reading stdin,
+ * so tests can mutate the session store while the prompt is open.
+ */
 async function pasting(
-  paste: () => Promise<string | undefined>,
+  stdin: string | undefined | (() => Promise<string | undefined>),
   args: string[] = []
-): Promise<Result> {
-  prompts.grant = paste
-  const done = await invoke(cli, ['login', ...args, '--no-open', '--json'], {
+): Promise<{ result: Result; stderr: string }> {
+  if (typeof stdin !== 'function') {
+    const done = await invoke(cli, ['login', ...args, '--no-open', '--json'], {
+      env,
+      tty: true,
+      stdin: stdin ?? '',
+    })
+    return { result: assertContract(done) as Result, stderr: done.stderr }
+  }
+  const stream = new PassThrough()
+  const running = invoke(cli, ['login', ...args, '--no-open', '--json'], {
     env,
     tty: true,
+    stdin: stream,
   })
-  return assertContract(done) as Result
+  await new Promise<void>((resolve) => {
+    stream.once('resume', resolve)
+  })
+  const answer = await stdin()
+  stream.end(answer === undefined ? '' : `${answer}\n`)
+  const done = await running
+  return { result: assertContract(done) as Result, stderr: done.stderr }
 }
 
 /** The steps of a result, as `[by, command]` pairs. */
@@ -163,11 +181,6 @@ async function approved(args: string[] = []): Promise<StoredSession> {
   assert.equal((await login(['--check'])).error, undefined)
   return saved()
 }
-
-afterEach(() => {
-  prompts.grant = original
-})
-const original = prompts.grant
 
 describe('login --encrypt', () => {
   test('asks the console for a group key Grant with the setup link', async () => {
@@ -359,13 +372,9 @@ describe('login --encrypt', () => {
     const key = saved()
     approve(key.address, DEFAULT_SCOPES)
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    let asked = 0
-    const result = await pasting(() => {
-      asked += 1
-      return Promise.resolve(`  ${grant}\n`)
-    })
+    const { result, stderr } = await pasting(`  ${grant}\n`)
     assert.equal(result.error, undefined, String(result.error?.message))
-    assert.equal(asked, 1)
+    assert.match(stderr, /Paste the Grant/)
     assert.equal(result.data?.encryption?.groupKeyId, GROUP_KEY)
     assert.equal(saved().grants?.[0]?.text, grant)
     assert.equal(saved().grantRequest, undefined)
@@ -376,7 +385,7 @@ describe('login --encrypt', () => {
     const key = saved()
     approve(key.address, DEFAULT_SCOPES)
 
-    const first = await pasting(() => Promise.resolve(undefined), ['--encrypt'])
+    const { result: first } = await pasting(undefined, ['--encrypt'])
     assert.equal(first.error?.code, 'grant_pending')
     assert.equal(saved().rootAddress, OWNER)
     assert.deepEqual(steps(first), [
@@ -385,13 +394,11 @@ describe('login --encrypt', () => {
     ])
 
     const grant = await makeGrant({ sessionKey: key.privateKey as Hex })
-    let asked = 0
-    const second = await pasting(() => {
-      asked += 1
-      return Promise.resolve(grant)
-    }, ['--encrypt'])
+    const { result: second, stderr } = await pasting(`${grant}\n`, [
+      '--encrypt',
+    ])
     assert.equal(second.error, undefined, String(second.error?.message))
-    assert.equal(asked, 1)
+    assert.match(stderr, /Paste the Grant/)
     assert.equal(saved().grantRequest, undefined)
   })
 
@@ -403,7 +410,7 @@ describe('login --encrypt', () => {
       sessionKey: key.privateKey as Hex,
       group: 'docs',
     })
-    const result = await pasting(() => Promise.resolve(docs))
+    const { result } = await pasting(`${docs}\n`)
     assert.equal(result.error?.code, 'grant_pending')
     assert.match(result.error?.message ?? '', /group docs.*group photos/)
     assert.equal(saved().grants?.[0]?.node, 'group:docs')
@@ -417,7 +424,7 @@ describe('login --encrypt', () => {
     const firstGrant = await makeGrant({
       sessionKey: firstKey.privateKey as Hex,
     })
-    const replaced = await pasting(async () => {
+    const { result: replaced } = await pasting(async () => {
       await invoke(cli, ['logout', '--json'], { env })
       await login(['--encrypt'])
       return firstGrant
@@ -431,7 +438,7 @@ describe('login --encrypt', () => {
     const secondGrant = await makeGrant({
       sessionKey: secondKey.privateKey as Hex,
     })
-    const loggedOut = await pasting(async () => {
+    const { result: loggedOut } = await pasting(async () => {
       await invoke(cli, ['logout', '--json'], { env })
       return secondGrant
     })
@@ -505,17 +512,14 @@ describe('login --encrypt', () => {
         ?.code,
       'login_pending'
     )
-    const cancelled = await pasting(
-      () => Promise.resolve(undefined),
-      [
-        '--scopes',
-        'createDataSet',
-        '--scopes',
-        'addPieces',
-        '--group',
-        'photos',
-      ]
-    )
+    const { result: cancelled } = await pasting(undefined, [
+      '--scopes',
+      'createDataSet',
+      '--scopes',
+      'addPieces',
+      '--group',
+      'photos',
+    ])
     assert.equal(cancelled.error?.code, 'grant_pending')
     const url = new URL(String(cancelled.error?.details?.url))
     assert.equal(url.searchParams.get('scopes'), null)
@@ -527,10 +531,12 @@ describe('login --encrypt', () => {
       sessionKey: key.privateKey as Hex,
       group: 'photos',
     })
-    const done = await pasting(
-      () => Promise.resolve(grant),
-      ['--scopes', 'terminateService', '--group', 'photos']
-    )
+    const { result: done } = await pasting(`${grant}\n`, [
+      '--scopes',
+      'terminateService',
+      '--group',
+      'photos',
+    ])
     assert.equal(done.error, undefined, String(done.error?.message))
     assert.deepEqual(saved().scopes, [
       'createDataSet',
@@ -583,11 +589,10 @@ describe('filecoin grants request', () => {
       sessionKey: key.privateKey as Hex,
       group: 'photos',
     })
-    prompts.grant = () => Promise.resolve(grant)
     const done = await invoke(
       cli,
       ['grants', 'request', '--group', 'photos', '--no-open', '--json'],
-      { env, tty: true }
+      { env, tty: true, stdin: `${grant}\n` }
     )
     const result = assertContract(done) as Result
     assert.equal(result.error, undefined, String(result.error?.message))
@@ -607,11 +612,10 @@ describe('filecoin grants request', () => {
       sessionKey: key.privateKey as Hex,
       group: 'docs',
     })
-    prompts.grant = () => Promise.resolve(otherGrant)
     const done = await invoke(
       cli,
       ['grants', 'request', '--group', 'photos', '--no-open', '--json'],
-      { env, tty: true }
+      { env, tty: true, stdin: `${otherGrant}\n` }
     )
     const result = assertContract(done) as Result
     assert.equal(result.error?.code, 'grant_pending')
@@ -630,12 +634,11 @@ describe('filecoin grants request', () => {
     assert.equal((await grantsCmd(['import', oldGrant])).error, undefined)
 
     // Pasting the already-saved Grant stays grant_pending.
-    prompts.grant = () => Promise.resolve(oldGrant)
     const interactive = assertContract(
       await invoke(
         cli,
         ['grants', 'request', '--group', 'photos', '--no-open', '--json'],
-        { env, tty: true }
+        { env, tty: true, stdin: `${oldGrant}\n` }
       )
     ) as Result
     assert.equal(interactive.error?.code, 'grant_pending')
@@ -659,12 +662,11 @@ describe('filecoin grants request', () => {
       expires: NOW + 10 * 86_400,
     })
     assert.notEqual(reissued, oldGrant)
-    prompts.grant = () => Promise.resolve(reissued)
     const renewed = assertContract(
       await invoke(
         cli,
         ['grants', 'request', '--group', 'photos', '--no-open', '--json'],
-        { env, tty: true }
+        { env, tty: true, stdin: `${reissued}\n` }
       )
     ) as Result
     assert.equal(renewed.error, undefined, String(renewed.error?.message))
@@ -882,10 +884,10 @@ describe('filecoin grants import', () => {
     assert.equal(nonInteractive.error?.code, 'invalid_input')
     assert.equal(saved().grants, undefined)
 
-    prompts.grant = () => Promise.resolve(`  ${pasted}\n`)
     const done = await invoke(cli, ['grants', 'import', '--json'], {
       env: { ...env, FILECOIN_GRANT: ambient },
       tty: true,
+      stdin: `  ${pasted}\n`,
     })
     const result = assertContract(done) as Result
     assert.equal(result.error, undefined, String(result.error?.message))
@@ -894,9 +896,12 @@ describe('filecoin grants import', () => {
       ['group:photos']
     )
 
-    prompts.grant = () => Promise.resolve(undefined)
     const empty = assertContract(
-      await invoke(cli, ['grants', 'import', '--json'], { env, tty: true })
+      await invoke(cli, ['grants', 'import', '--json'], {
+        env,
+        tty: true,
+        stdin: '',
+      })
     ) as Result
     assert.equal(empty.error?.code, 'invalid_input')
   })
@@ -1101,13 +1106,17 @@ describe('filecoin grants import', () => {
   })
 
   test('rejects FILECOIN_SESSION_KEY before prompting', async () => {
-    prompts.grant = () => Promise.reject(new Error('should not prompt'))
+    const open = new PassThrough()
     const done = await invoke(cli, ['grants', 'import', '--json'], {
       env: { ...env, FILECOIN_SESSION_KEY: generatePrivateKey() },
       tty: true,
+      stdin: open,
     })
+    assert.notEqual(open.readableFlowing, true)
+    open.end()
     const res = assertContract(done) as Result
     assert.equal(res.error?.code, 'invalid_input')
+    assert.ok(!done.stderr.includes('Paste the Grant'))
   })
 
   test('concurrent Grant imports keep every Grant', async () => {
@@ -1316,40 +1325,6 @@ describe('Grants of a session', () => {
       'group:a'
     )
     assert.equal(widestNode(undefined), undefined)
-  })
-
-  test('the paste prompt reads a line, ends on EOF, and stops on abort', async () => {
-    const output = new PassThrough()
-    output.resume()
-    const line = new PassThrough()
-    const answer = prompts.grant(new AbortController().signal, {
-      input: line,
-      output,
-    })
-    line.end('fgr1_abc\n')
-    assert.equal(await answer, 'fgr1_abc')
-
-    const empty = new PassThrough()
-    const eof = prompts.grant(new AbortController().signal, {
-      input: empty,
-      output,
-    })
-    empty.end()
-    assert.equal(await eof, undefined)
-
-    const unended = new PassThrough()
-    const last = prompts.grant(new AbortController().signal, {
-      input: unended,
-      output,
-    })
-    unended.end('fgr1_no_newline')
-    assert.equal(await last, 'fgr1_no_newline')
-
-    const controller = new AbortController()
-    const open = new PassThrough()
-    const aborted = prompts.grant(controller.signal, { input: open, output })
-    controller.abort(new Error('stop'))
-    await assert.rejects(aborted)
   })
 
   /** An app for a session key from the environment and `--grant` / `FILECOIN_GRANT`. */

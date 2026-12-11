@@ -15,6 +15,7 @@ export const inspect = defineCommand({
   positionals: ['id'],
   env: accountEnv,
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     id: z.string(),
     action: z.enum(['put', 'delete']),

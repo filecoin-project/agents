@@ -1,5 +1,5 @@
 import { splitGrants } from '@filecoin-project/encryption/grant'
-import { CliError } from 'clipact'
+import { CliError, type PromptOptions } from 'clipact'
 import type { Address } from 'viem'
 import type { App } from '../app.ts'
 import type { StoredSession } from '../config.ts'
@@ -15,7 +15,6 @@ import {
   withGrants,
 } from './grants.ts'
 import type { ScopeGrants } from './login.ts'
-import { prompts } from './prompt.ts'
 import type { ScopeId } from './scopes.ts'
 import {
   grantImportCommand,
@@ -301,6 +300,9 @@ export async function saveGrants(
   return session
 }
 
+/** Prompt shown to an interactive human when pasting a Grant from the console. */
+export const GRANT_PROMPT = 'Paste the Grant (fgr1_…) the console shows: '
+
 /** Options for {@link awaitGrant}. */
 export type AwaitGrantOptions = {
   app: App
@@ -309,8 +311,16 @@ export type AwaitGrantOptions = {
   url: string
   /** The Grant node `url` asks for. */
   asked: string
-  /** Prompt for the Grant; otherwise throw `grant_pending` with the link. */
-  prompt: boolean
+  /**
+   * Prompt function (`ctx.prompt`) when the caller should prompt for the Grant;
+   * omit to throw `grant_pending` with the link without prompting.
+   */
+  prompt?:
+    | ((
+        message: string,
+        options?: PromptOptions
+      ) => Promise<string | undefined>)
+    | undefined
   /** Require the pasted Grant itself to answer `asked` (even if an older live Grant exists). */
   requireFresh?: boolean | undefined
   signal: AbortSignal
@@ -328,7 +338,7 @@ export async function awaitGrant(
   const { app, session, url, asked, requireFresh } = options
   const pending = () => grantPending(app.network, url)
   if (!options.prompt) throw pending()
-  const text = await prompts.grant(options.signal)
+  const text = await options.prompt(GRANT_PROMPT)
   if (text === undefined || text.trim() === '') throw pending()
   const texts = splitGrants(text)
   if (texts.length === 0) throw pending()

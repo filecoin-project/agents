@@ -20,13 +20,13 @@ function confirmReason(input: { target: string; provider?: string }): string {
   const on = input.provider ? ` on provider ${input.provider}` : ''
   const list = 'Run with --dry-run to list the copies.'
   if (input.target.startsWith('res_')) {
-    return `Schedules removal of every copy of ${input.target}${on}; the providers delete the stored data. ${list}`
+    return `Schedules removal of every copy of ${input.target}${on}; the providers delete the stored data and this cannot be undone. ${list}`
   }
   const pair = /^(\d+)\/(\d+)$/.exec(input.target)
   if (pair) {
-    return `Schedules removal of piece ${pair[2]} from data set ${pair[1]}; the provider deletes that copy.`
+    return `Schedules removal of piece ${pair[2]} from data set ${pair[1]}; the provider deletes that copy and this cannot be undone.`
   }
-  return `Schedules removal of every copy of ${input.target}${on} that this wallet pays for, in any data set, including data sets other tools created. ${list}`
+  return `Schedules removal of every copy of ${input.target}${on} that this wallet pays for, in any data set, including data sets other tools created; the providers delete the stored data and this cannot be undone. ${list}`
 }
 
 /**
@@ -57,6 +57,7 @@ export const remove = defineCommand({
   positionals: ['target'],
   env: accountEnv,
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     dryRun: z.boolean(),
     operationId: removeResult.operationId

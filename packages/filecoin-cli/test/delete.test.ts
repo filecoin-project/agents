@@ -366,18 +366,18 @@ test('delete confirms by target kind before reading anything', async () => {
     assert.equal(code(json), 'confirmation_required')
     return (json.error as { details: { reason: string } }).details.reason
   }
-  assert.match(
-    await reason('res_abc'),
-    /^Schedules removal of every copy of res_abc;/
-  )
+  const resReason = await reason('res_abc')
+  assert.match(resReason, /^Schedules removal of every copy of res_abc;/)
+  assert.match(resReason, /cannot be undone/)
   assert.equal(
     await reason('39723/0'),
-    'Schedules removal of piece 0 from data set 39723; the provider deletes that copy.'
+    'Schedules removal of piece 0 from data set 39723; the provider deletes that copy and this cannot be undone.'
   )
   const cid = pieceCidOf('confirm')
   const any = await reason(cid, '--provider', '9')
   assert.match(any, /on provider 9 that this wallet pays for, in any data set/)
   assert.match(any, /data sets other tools created/)
+  assert.match(any, /cannot be undone/)
   assert.match(any, /--dry-run/)
 })
 

@@ -257,7 +257,7 @@ export default defineHandler(login, async (ctx) => {
       session: approved,
       url,
       asked,
-      prompt: promptGrant,
+      prompt: promptGrant ? ctx.prompt : undefined,
       requireFresh,
       signal: ctx.signal,
     })
@@ -488,12 +488,7 @@ export default defineHandler(login, async (ctx) => {
       : `Approve the session key in your browser${walletHint}:\n  ${url}`
   )
   if (input.open && human) openBrowser(url)
-  if (asksGrant && human) {
-    // A progress event would stay on the status line under the paste prompt.
-    ctx.log('Waiting for approval on chain…')
-  } else {
-    ctx.progress({ phase: 'login', message: 'Waiting for approval on chain' })
-  }
+  ctx.progress({ phase: 'login', message: 'Waiting for approval on chain' })
   const state = await waitForAuthorization({
     client: app.client,
     root: pending.rootAddress ? getAddress(pending.rootAddress) : undefined,

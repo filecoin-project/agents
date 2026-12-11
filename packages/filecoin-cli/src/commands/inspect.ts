@@ -30,6 +30,7 @@ export const inspect = defineCommand({
   positionals: ['target'],
   env: accountEnv,
   secrets: ['sessionKey'],
+  secretFiles: ['sessionKey'],
   output: z.object({
     network: z.string(),
     resource: resource

@@ -1,12 +1,12 @@
 import { defineHandler } from 'clipact'
 import { parseInputGrants } from '../../auth/grants.ts'
-import { prompts } from '../../auth/prompt.ts'
 import {
   authorizeUrl,
   grantImportCommand,
   loginPending,
 } from '../../auth/session.ts'
 import {
+  GRANT_PROMPT,
   grantsResultOf,
   noKeyForGrant,
   saveGrants,
@@ -46,7 +46,7 @@ export default defineHandler(importGrant, async (ctx) => {
   if (input.grant !== undefined) {
     texts = parseInputGrants(input.grant) as string[]
   } else if (human) {
-    const pasted = await prompts.grant(ctx.signal)
+    const pasted = await ctx.prompt(GRANT_PROMPT)
     if (pasted === undefined || pasted.trim() === '') {
       throw invalidInput('No Grant was entered.', 'grant')
     }
