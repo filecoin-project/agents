@@ -16,6 +16,7 @@ import { rateLimit } from './middleware/rate-limit.ts'
 import { requestId } from './middleware/request-id.ts'
 import { requestTelemetry } from './middleware/telemetry.ts'
 import { NETWORK_NAMES } from './networks.ts'
+import { cliReleaseRoutes } from './routes/cli-release.ts'
 import { validationHook } from './routes/hook.ts'
 import { networkRoutes } from './routes/network.ts'
 import { retrievalRoutes } from './routes/retrieval.ts'
@@ -79,6 +80,8 @@ export interface AppOptions {
   docsFetch?: typeof fetch
   /** Fetch for `/get/{cid}`'s IPNI lookups; tests inject fakes. */
   ipniFetch?: typeof fetch
+  /** Fetch for `/latest.json`'s upstream manifest lookup; tests inject fakes. */
+  releaseFetch?: typeof fetch
 }
 
 /**
@@ -232,6 +235,7 @@ export function createApp(options: AppOptions = {}) {
   // Hono app keeps them out of the OpenAPI document.
   app.route('/', new Hono<AppEnv>().route('/', networkRoutes(dbFactory)))
   app.route('/', retrievalRoutes(dbFactory, options.ipniFetch))
+  app.route('/', cliReleaseRoutes(options.releaseFetch))
 
   app.notFound((c) => c.json(errorBody('not_found', 'Route not found'), 404))
 

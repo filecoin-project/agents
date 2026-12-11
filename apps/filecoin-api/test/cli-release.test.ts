@@ -1,0 +1,135 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { withMcpHosts } from '../src/mcp-host.ts'
+import { CLI_MANIFEST_UPSTREAM_URL } from '../src/routes/cli-release.ts'
+import { testApp } from './helpers.ts'
+
+const VALID_SHA256 = 'a'.repeat(64)
+
+const VALID_MANIFEST = {
+  version: '0.10.0',
+  platforms: {
+    'darwin-arm64': {
+      url: 'https://github.com/filecoin-project/agents/releases/download/filecoin-cli-v0.10.0/filecoin-darwin-arm64',
+      sha256: VALID_SHA256,
+    },
+    'linux-x64': {
+      url: 'https://github.com/filecoin-project/agents/releases/download/filecoin-cli-v0.10.0/filecoin-linux-x64',
+      sha256: 'b'.repeat(64),
+    },
+  },
+}
+
+describe('cli release routes', () => {
+  it('serves install.sh with shellscript content type and etag', async () => {
+    const { request } = testApp()
+    const res = await request('/install.sh')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe(
+      'text/x-shellscript; charset=utf-8'
+    )
+    expect(res.headers.get('cache-control')).toBe('public, max-age=300')
+    expect(res.headers.get('etag')).toBeTruthy()
+    const body = await res.text()
+    expect(body.startsWith('#!/bin/sh\n')).toBe(true)
+    expect(body).toContain('https://api.filecoin.io/latest.json')
+  })
+
+  it('proxies and caches latest.json from GitHub Releases', async () => {
+    const releaseFetch = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(VALID_MANIFEST), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+    )
+    const { request } = testApp(undefined, {}, { releaseFetch })
+
+    const first = await request('https://cache-hit.test/latest.json')
+    expect(first.status).toBe(200)
+    expect(first.headers.get('x-cache')).toBe('miss')
+    expect(first.headers.get('cache-control')).toBe('public, max-age=300')
+    expect(await first.json()).toEqual(VALID_MANIFEST)
+    expect(releaseFetch).toHaveBeenCalledTimes(1)
+    expect(releaseFetch.mock.calls[0]?.[0]).toBe(CLI_MANIFEST_UPSTREAM_URL)
+
+    const second = await request('https://cache-hit.test/latest.json')
+    expect(second.status).toBe(200)
+    expect(second.headers.get('x-cache')).toBe('hit')
+    expect(await second.json()).toEqual(VALID_MANIFEST)
+    expect(releaseFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns 404 without caching when upstream manifest is not published yet', async () => {
+    const releaseFetch = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('Not Found', { status: 404 }))
+    )
+    const { request } = testApp(undefined, {}, { releaseFetch })
+
+    const res = await request('https://not-published.test/latest.json')
+    expect(res.status).toBe(404)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({
+      error: {
+        code: 'not_found',
+        message: 'CLI release manifest is not published yet',
+      },
+    })
+  })
+
+  it('returns 503 when upstream manifest fails schema validation or errors', async () => {
+    const badFetch = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            version: '0.10.0',
+            platforms: {
+              'darwin-arm64': {
+                url: 'http://insecure.example/bin',
+                sha256: VALID_SHA256,
+              },
+            },
+          }),
+          { status: 200 }
+        )
+      )
+    )
+    const { request } = testApp(undefined, {}, { releaseFetch: badFetch })
+
+    const res = await request('https://invalid-manifest.test/latest.json')
+    expect(res.status).toBe(503)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({
+      error: {
+        code: 'service_unavailable',
+        message: 'CLI release manifest is temporarily unavailable',
+      },
+    })
+  })
+
+  it('does not expose install.sh or latest.json on MCP-only hosts', async () => {
+    const worker = withMcpHosts(createApp())
+    const env = { MCP_HOSTS: 'mcp.filecoin.io' } as Parameters<
+      typeof worker.fetch
+    >[1]
+    const ctx = {
+      waitUntil: vi.fn(),
+      passThroughOnException: vi.fn(),
+    } as unknown as ExecutionContext
+
+    const installRes = await worker.fetch(
+      new Request('https://mcp.filecoin.io/install.sh'),
+      env,
+      ctx
+    )
+    expect(installRes.status).toBe(404)
+
+    const manifestRes = await worker.fetch(
+      new Request('https://mcp.filecoin.io/latest.json'),
+      env,
+      ctx
+    )
+    expect(manifestRes.status).toBe(404)
+  })
+})
