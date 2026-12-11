@@ -2,7 +2,7 @@
 # Installs the standalone `filecoin` CLI executable on macOS and Linux.
 #
 # Usage:
-#   curl -fsSL https://api.filecoin.io/install.sh | sh
+#   curl -fsSL https://api.filecoin.io/install | sh
 #
 # Environment variables:
 #   FILECOIN_INSTALL_DIR       Target directory (default: $HOME/.local/bin)
@@ -67,7 +67,7 @@ detect_os() {
       printf 'linux'
       ;;
     MINGW*|MSYS*|CYGWIN*)
-      fail "Windows is not supported by install.sh; download filecoin-windows-x64.exe from GitHub Releases or use npm"
+      fail "Windows is not supported by this installer; download filecoin-windows-x64.exe from GitHub Releases or use npm"
       ;;
     *)
       fail "unsupported operating system: $(uname -s)"

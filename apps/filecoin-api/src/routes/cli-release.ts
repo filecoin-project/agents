@@ -34,7 +34,7 @@ export interface CliReleaseAsset {
   sha256: string
 }
 
-/** Shape of `latest.json` consumed by `install.sh` and `clipact`'s updater. */
+/** Shape of `latest.json` consumed by `/install` and `clipact`'s updater. */
 export interface CliReleaseManifest {
   version: string
   platforms: Record<string, CliReleaseAsset>
@@ -149,7 +149,7 @@ async function fetchUpstreamManifest(
 }
 
 /**
- * Serve `GET /install.sh` (the POSIX standalone installer) and `GET /latest.json`
+ * Serve `GET /install` (the POSIX standalone installer) and `GET /latest.json`
  * (cached proxy of the `filecoin-cli-latest` GitHub Release manifest). Mounted
  * on a plain Hono app so neither route enters `/openapi.json`.
  *
@@ -160,7 +160,7 @@ export function cliReleaseRoutes(
 ) {
   const routes = new Hono<AppEnv>()
 
-  routes.get('/install.sh', rateLimit('RATE_LIMIT_API'), etag(), (c) =>
+  routes.get('/install', rateLimit('RATE_LIMIT_API'), etag(), (c) =>
     c.body(installScript, 200, {
       'Content-Type': 'text/x-shellscript; charset=utf-8',
       'Cache-Control': 'public, max-age=300',
