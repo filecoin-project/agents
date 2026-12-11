@@ -1,6 +1,6 @@
 # hooks-synapse
 
-React hooks for Filecoin that [`@filoz/synapse-react`](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-react) (0.6.3) lacks. They wrap [`@filoz/synapse-core`](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) only and follow synapse-react's conventions, so they can move upstream with few changes:
+React hooks for Filecoin that [`@filoz/synapse-react`](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-react) (0.7.0) lacks. They wrap [`@filoz/synapse-core`](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) only and follow synapse-react's conventions, so they can move upstream with few changes:
 
 - Read hooks take `{ query? }`. Write hooks take `{ mutation?, onHash? }`, with `mutation` spread before `mutationFn`.
 - Query keys start with `synapse-` (see `keys.ts`), and writes invalidate the synapse-react caches they affect.
@@ -30,7 +30,7 @@ React hooks for Filecoin that [`@filoz/synapse-react`](https://github.com/FilOzo
 
 ## synapse-react gaps that remain
 
-Checked against synapse-react 0.6.3 on 2026-12-09. 0.6.3 updates its synapse-core dependency to 0.13.0 and adds no hooks, so each gap below remains. Its `useDeletePiece` waits on chain with `SP.waitForDeletePieces`, and this app's `useDeletePieces` does the same.
+Checked against synapse-react 0.7.0 on 2026-12-11. 0.7.0 removes the filsnap entrypoint and its adapter dependency, updates its synapse-core dependency to 0.13.1, and adds no hooks, so each gap below remains. Its `useDeletePiece` waits on chain with `SP.waitForDeletePieces`, and this app's `useDeletePieces` does the same.
 
 - No hooks for account summaries, rails, settlement, storage size, upload costs, session keys, a single data set or terminating a data set.
 - No permit-only deposit: `useDeposit` needs a prior ERC20 approve, and `useDepositAndApprove` also approves an operator.

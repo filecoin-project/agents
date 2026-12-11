@@ -19,7 +19,7 @@ catalog:
   "@cloudflare/vite-plugin": 2.0.1
   # One synapse-core for the app, the API and the CLI. The CLI bundles it, so
   # a bump that only edits this line ships with the CLI's next release.
-  "@filoz/synapse-core": 0.13.0
+  "@filoz/synapse-core": 0.13.1
   "@fontsource-variable/inter": 5.3.1
   "@hugomrdias/vite-plugin-agent-skills": 0.1.0
   "@tailwindcss/typography": 0.5.20
@@ -54,7 +54,8 @@ minimumReleaseAgeExclude:
   - "@cloudflare/runtime-types@1.0.0 || 1.0.1"
   - "@cloudflare/vite-plugin@2.0.1"
   - "@cloudflare/vitest-plugin@1.11.1"
-  - "@filoz/synapse-react@0.6.3"
+  - "@filoz/synapse-core@0.13.1"
+  - "@filoz/synapse-react@0.7.0"
   - cf@1.0.0
   - clipact@0.8.0
   - miniflare@5.20261207.0 || 5.20261207.1
