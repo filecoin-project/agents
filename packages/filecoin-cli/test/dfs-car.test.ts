@@ -16,7 +16,12 @@ import {
   RAW_CODEC,
   varintLength,
 } from '@filecoin-project/unixfs'
-import { type DfsCar, planDirectory, planFile } from '../src/storage/dfs-car.ts'
+import {
+  type DfsCar,
+  type PackOptions,
+  planDirectory,
+  planFile,
+} from '../src/storage/dfs-car.ts'
 import {
   directoryCandidates,
   IMPORTER_OPTIONS,
@@ -31,7 +36,8 @@ import { extractCar, tempDir, writeCar } from './helpers.ts'
  */
 async function importReference(
   source: string,
-  kind: 'file' | 'folder'
+  kind: 'file' | 'folder',
+  options: PackOptions = {}
 ): Promise<{ rootCid: string; blocks: string[]; size: number }> {
   const path = resolve(source)
   const name = basename(path)
@@ -51,11 +57,12 @@ async function importReference(
     },
   }
   let root: Cid | undefined
-  for await (const entry of importUnixfs(
-    candidates,
-    blockstore,
-    IMPORTER_OPTIONS
-  )) {
+  for await (const entry of importUnixfs(candidates, blockstore, {
+    ...IMPORTER_OPTIONS,
+    ...(options.shardSplitThresholdBytes === undefined
+      ? {}
+      : { shardSplitThresholdBytes: options.shardSplitThresholdBytes }),
+  })) {
     if (entry.path === name) root = entry.cid
   }
   assert.ok(root)
@@ -103,10 +110,14 @@ async function assertDfs(path: string, rootCid: string): Promise<string[]> {
 async function roundTrip(
   root: string,
   source: string,
-  kind: 'file' | 'folder'
+  kind: 'file' | 'folder',
+  options?: PackOptions
 ): Promise<{ car: DfsCar; bytes: Buffer; out: string }> {
-  const car = await (kind === 'folder' ? planDirectory : planFile)(source)
-  const reference = await importReference(source, kind)
+  const car = await (kind === 'folder' ? planDirectory : planFile)(
+    source,
+    options
+  )
+  const reference = await importReference(source, kind, options)
   assert.equal(car.rootCid.toString(), reference.rootCid)
   assert.equal(car.size, reference.size)
 
@@ -193,14 +204,17 @@ test('a folder past the shard threshold writes its HAMT before entries', async (
   const root = await tempDir()
   const dir = join(root, 'flat')
   await mkdir(dir)
-  // About 100 bytes of directory block per entry: over 256 KiB in all.
-  const pad = 'x'.repeat(48)
+  // 120 files with a lowered shard threshold produces a multi-level HAMT
+  // without writing thousands of files to disk.
+  const count = 120
   await Promise.all(
-    Array.from({ length: 3000 }, (_, i) =>
-      writeFile(join(dir, `${pad}-${String(i).padStart(5, '0')}.txt`), `${i}`)
+    Array.from({ length: count }, (_, i) =>
+      writeFile(join(dir, `file-${String(i).padStart(3, '0')}.txt`), `${i}`)
     )
   )
-  const { car, out } = await roundTrip(root, dir, 'folder')
+  const { car, out } = await roundTrip(root, dir, 'folder', {
+    shardSplitThresholdBytes: 512,
+  })
   const rootNode = decodeDagPb(
     await readBlock(join(root, 'dfs.car'), car.rootCid.toString())
   )
@@ -208,7 +222,7 @@ test('a folder past the shard threshold writes its HAMT before entries', async (
     decodeUnixfs(rootNode.data as Uint8Array).type,
     'hamt-sharded-directory'
   )
-  assert.equal(await readFile(join(out, `${pad}-02999.txt`), 'utf8'), '2999')
+  assert.equal(await readFile(join(out, 'file-119.txt'), 'utf8'), '119')
 })
 
 /** The bytes of block `cid` in the CAR at `path`. */
