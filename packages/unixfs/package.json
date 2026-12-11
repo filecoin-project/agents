@@ -58,7 +58,7 @@
     "@multiformats/murmur3": "^2.2.8",
     "@types/node": "catalog:",
     "ipfs-unixfs": "^14.0.0",
-    "ipfs-unixfs-importer": "catalog:",
+    "ipfs-unixfs-importer": "17.1.1",
     "playwright-test": "catalog:",
     "typescript": "catalog:"
   },
