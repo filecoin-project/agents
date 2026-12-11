@@ -12,14 +12,11 @@
  * @module
  */
 
-import { base36 } from 'multiformats/bases/base36'
-import { CID } from 'multiformats/cid'
-import { create as createDigest } from 'multiformats/hashes/digest'
+import { type Cid, createCidV1, RAW_CODEC } from '@filecoin-project/unixfs/cid'
+import { decodeBase36, encodeBase36 } from '@filecoin-project/unixfs/multibase'
 
 /** The multihash code of `fr32-sha2-256-trunc254-padded-binary-tree`, which a PieceCID v2 uses. */
 const PIECE_MULTIHASH = 0x1011
-/** The raw codec, which a PieceCID v2 uses. */
-const RAW = 0x55
 /** The codec of a legacy PieceCID v1: `fil-commitment-unsealed`. */
 const FIL_COMMITMENT_UNSEALED = 0xf101
 /** The multihash code of a legacy PieceCID v1: `sha2-256-trunc254-padded`. */
@@ -34,7 +31,7 @@ const MAX_HEIGHT = 47
 /** What a PieceCID v2 says about its piece. */
 export interface Piece {
   /** The PieceCID v2. */
-  cid: CID
+  cid: Cid
   /** The exact size of the piece's bytes, without padding. */
   size: number
   /** The zero bytes the hasher added after the piece's bytes. */
@@ -83,10 +80,10 @@ function readDigest(digest: Uint8Array): Omit<Piece, 'cid'> | undefined {
  *
  * @param cid - The CID.
  */
-export function parsePiece(cid: CID): Piece | undefined {
+export function parsePiece(cid: Cid): Piece | undefined {
   if (
     cid.version !== 1 ||
-    cid.code !== RAW ||
+    cid.code !== RAW_CODEC ||
     cid.multihash.code !== PIECE_MULTIHASH
   )
     return undefined
@@ -101,7 +98,7 @@ export function parsePiece(cid: CID): Piece | undefined {
  *
  * @param cid - The CID.
  */
-export function isLegacyPiece(cid: CID): boolean {
+export function isLegacyPiece(cid: Cid): boolean {
   return (
     cid.code === FIL_COMMITMENT_UNSEALED &&
     cid.multihash.code === SHA2_256_TRUNC254_PADDED
@@ -134,9 +131,9 @@ export const LARGE_PIECE_ADDRESS_MESSAGE =
  * @param cid - A PieceCID v2.
  * @returns The label, or `undefined` for another CID or a piece too large for a label.
  */
-export function pieceLabel(cid: CID): string | undefined {
+export function pieceLabel(cid: Cid): string | undefined {
   if (parsePiece(cid) == null) return undefined
-  const label = `p${base36.baseEncode(cid.multihash.digest)}`
+  const label = `p${encodeBase36(cid.multihash.digest)}`
   return label.length <= MAX_LABEL ? label : undefined
 }
 
@@ -147,16 +144,16 @@ export function pieceLabel(cid: CID): string | undefined {
  *
  * @param label - The first label of a host, in lowercase.
  */
-export function parsePieceLabel(label: string): CID | undefined {
+export function parsePieceLabel(label: string): Cid | undefined {
   if (!/^p[0-9a-z]+$/.test(label) || label.length > MAX_LABEL) return undefined
   let digest: Uint8Array
   try {
-    digest = base36.baseDecode(label.slice(1))
+    digest = decodeBase36(label.slice(1))
   } catch {
     return undefined
   }
   if (readDigest(digest) == null) return undefined
-  const cid = CID.createV1(RAW, createDigest(PIECE_MULTIHASH, digest))
+  const cid = createCidV1(RAW_CODEC, digest, PIECE_MULTIHASH)
   return pieceLabel(cid) === label ? cid : undefined
 }
 
@@ -170,7 +167,7 @@ export function parsePieceLabel(label: string): CID | undefined {
  * @throws {RangeError} When the CID is no PieceCID v2, or the piece is too large for a subdomain.
  */
 export function pieceUrl(
-  cid: CID,
+  cid: Cid,
   base: string,
   protocol: string,
   rest = '/'

@@ -1,12 +1,12 @@
 import {
+  createCidV1,
   DAG_PB_CODEC,
   decodeDagPb,
   encodeDagPb,
   encodeUnixfs,
+  hashBlock,
+  RAW_CODEC,
 } from '@filecoin-project/unixfs'
-import { CID } from 'multiformats/cid'
-import { create as createDigest } from 'multiformats/hashes/digest'
-import { sha256 } from 'multiformats/hashes/sha2'
 import { describe, expect, it, vi } from 'vitest'
 import { readCar } from '../src/ipfs/car.ts'
 import { RetrievalError } from '../src/ipfs/errors.ts'
@@ -326,20 +326,14 @@ describe('gateway', async () => {
 
   it('refuses a hash it cannot check before it asks any provider', async () => {
     const { gateway, web } = setup(dag)
-    const blake = CID.createV1(
-      0x55,
-      createDigest(0x1e, new Uint8Array(32).fill(7))
-    )
+    const blake = createCidV1(RAW_CODEC, new Uint8Array(32).fill(7), 0x1e)
     expect(await code(gateway.stat(blake, []))).toBe('unsupported')
     expect(web.log.filter((entry) => entry.kind !== 'routing').length).toBe(0)
   })
 
   it('moves on from a provider whose CAR holds a block with a hash it cannot check', async () => {
     const web = fakeWeb([dag], { 'https://sp1.test': { delay: 30 } })
-    const blake = CID.createV1(
-      0x55,
-      createDigest(0x1e, new Uint8Array(32).fill(7))
-    )
+    const blake = createCidV1(RAW_CODEC, new Uint8Array(32).fill(7), 0x1e)
     // A CARv1 with no roots, and one section: the blake3 CID and one byte.
     const car = new Uint8Array([
       0x11,
@@ -642,7 +636,7 @@ describe('gateway', async () => {
       data: new TextEncoder().encode('welcome.txt'),
     })
     const linkBytes = encodeDagPb({ data: target, links: [] })
-    const linkCid = CID.createV1(DAG_PB_CODEC, await sha256.digest(linkBytes))
+    const linkCid = await hashBlock(linkBytes, DAG_PB_CODEC)
     const folder = decodeDagPb(
       plain.blocks.get(plain.root.toString()) as Uint8Array
     )
@@ -653,7 +647,7 @@ describe('gateway', async () => {
         { name: 'alias', hash: linkCid, tsize: linkBytes.length },
       ],
     })
-    const root = CID.createV1(DAG_PB_CODEC, await sha256.digest(rootBytes))
+    const root = await hashBlock(rootBytes, DAG_PB_CODEC)
     const blocks = new Map(plain.blocks)
     blocks.set(linkCid.toString(), linkBytes)
     blocks.set(root.toString(), rootBytes)
@@ -844,7 +838,7 @@ describe('codec adapters', () => {
       code: 'unavailable',
     })
     const cborBytes = new Uint8Array([0xa0])
-    const cborCid = CID.createV1(0x71, await sha256.digest(cborBytes))
+    const cborCid = await hashBlock(cborBytes, 0x71)
     expect(() => decodeNode(cborCid, cborBytes)).toThrow(RetrievalError)
     try {
       decodeNode(cborCid, cborBytes)
@@ -858,10 +852,7 @@ describe('codec adapters', () => {
       }),
       links: [],
     })
-    const symlinkCid = CID.createV1(
-      DAG_PB_CODEC,
-      await sha256.digest(symlinkBytes)
-    )
+    const symlinkCid = await hashBlock(symlinkBytes, DAG_PB_CODEC)
     expect(() => decodeNode(symlinkCid, symlinkBytes)).toThrow(/symlink/)
   })
 })

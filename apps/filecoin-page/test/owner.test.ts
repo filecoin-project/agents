@@ -4,7 +4,7 @@ import {
   parseShareLink,
   shareKeyResolver,
 } from '@filecoin-project/encryption'
-import type { CID } from 'multiformats/cid'
+import { type Cid, equalCidBytes } from '@filecoin-project/unixfs/cid'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -128,9 +128,9 @@ async function failure(run: Promise<unknown>): Promise<UnlockErrorCode> {
 }
 
 /** The file names the link opens. */
-async function opened(link: string, cid: CID, gateway: Gateway) {
+async function opened(link: string, cid: Cid, gateway: Gateway) {
   const share = parseShareLink(link)
-  expect(share.rootCid.equals(cid)).toBeTruthy()
+  expect(equalCidBytes(share.rootCid, cid)).toBeTruthy()
   const upload = await findUpload(gateway, cid)
   const archive = await openArchive(
     upload.source,
@@ -183,7 +183,7 @@ describe('opening an upload with the owner wallet', async () => {
   it('refuses a folder it could not list in full', async () => {
     // A listing that stopped at its budget after one entry: the rest is unknown.
     const partial = {
-      stat: (cid: CID, path: readonly string[]) =>
+      stat: (cid: Cid, path: readonly string[]) =>
         content.gateway.stat(cid, path),
       async *tree() {
         yield [{ path: 'encrypted.fee', kind: 'file' as const, size: 1 }]

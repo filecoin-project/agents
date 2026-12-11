@@ -9,7 +9,10 @@
  * @module
  */
 
-import { CID } from 'multiformats/cid'
+import {
+  type Cid,
+  parseCid as parseUnixfsCid,
+} from '@filecoin-project/unixfs/cid'
 import { resolveDnsLink } from '../ipfs/dnslink.ts'
 import { findProviders } from '../ipfs/routing.ts'
 import {
@@ -73,7 +76,7 @@ function listenForReads(): void {
  * worker's first request already knows where to fetch.
  */
 function findProvidersEarly(
-  cid: CID
+  cid: Cid
 ): Promise<Pick<ProvidersMessage, 'origins' | 'complete'>> {
   const origins: string[] = []
   return new Promise((resolve) => {
@@ -255,7 +258,7 @@ async function openContent(site: Site): Promise<void> {
   if (site.kind === 'piece' && shareLink != null) {
     // A share link names the root CID of the CAR, which the checked piece gives.
     const { openShare } = await import('./encrypted.tsx')
-    await openShare(CID.parse((await statPath([])).cid), shareLink)
+    await openShare(parseUnixfsCid((await statPath([])).cid), shareLink)
     return
   }
   const { path, browse } = currentPath()
@@ -268,7 +271,7 @@ async function openContent(site: Site): Promise<void> {
     site.kind === 'cid'
       ? site.cid
       : site.kind === 'piece'
-        ? CID.parse(root.cid)
+        ? parseUnixfsCid(root.cid)
         : undefined
   // Before the reload below: a root with an `index.html` beside an envelope gets the shell from
   // the worker again, and would reload once for nothing.
@@ -319,7 +322,7 @@ async function openContent(site: Site): Promise<void> {
 async function openApex(): Promise<void> {
   if (location.hash.startsWith('#v1/')) {
     try {
-      const cid = CID.parse(location.hash.slice(4).split('&')[0] ?? '')
+      const cid = parseUnixfsCid(location.hash.slice(4).split('&')[0] ?? '')
       // The fragment moves with the redirect and never reaches a server.
       location.replace(
         contentUrl(

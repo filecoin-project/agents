@@ -4,7 +4,7 @@
  * @module
  */
 
-import type { CID } from 'multiformats/cid'
+import type { Cid } from '@filecoin-project/unixfs/cid'
 import { RetrievalError, STATUS } from '../ipfs/errors.ts'
 import type { Gateway, OpenFile } from '../ipfs/gateway.ts'
 import {
@@ -19,7 +19,7 @@ import { parseRange } from '../shared/range.ts'
 
 /** The content of this origin: a root CID, and the path under it that is the site's root. */
 export interface Root {
-  cid: CID
+  cid: Cid
   base: readonly string[]
 }
 
@@ -150,7 +150,7 @@ export function fileResponse(
  */
 export async function statFile(
   gateway: Gateway,
-  cid: CID,
+  cid: Cid,
   segments: readonly string[],
   index: boolean,
   signal?: AbortSignal
@@ -178,7 +178,7 @@ export async function statFile(
  */
 export async function openRanged(
   gateway: Gateway,
-  cid: CID,
+  cid: Cid,
   segments: readonly string[],
   request: Request
 ): ReturnType<Gateway['open']> {

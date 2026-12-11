@@ -17,7 +17,7 @@
  * @module
  */
 
-import { CID } from 'multiformats/cid'
+import { type Cid, equalCidBytes, parseCid } from '@filecoin-project/unixfs/cid'
 import { RetrievalError, STATUS } from '../ipfs/errors.ts'
 import { Gateway } from '../ipfs/gateway.ts'
 import { type ByteStore, Network } from '../ipfs/network.ts'
@@ -149,7 +149,7 @@ async function currentRoot(event: FetchEvent): Promise<Root> {
  * worker. A lookup that fails counts as yes for that request and is asked
  * again by the next one.
  */
-function holdsEnvelope(cid: CID): Promise<boolean> {
+function holdsEnvelope(cid: Cid): Promise<boolean> {
   if (site == null || site.kind === 'dnslink') return Promise.resolve(false)
   // The root's own block says whether the name is there, and the navigation reads that block
   // anyway. Only a root that lists the name costs the look at the file.
@@ -486,12 +486,12 @@ self.addEventListener('message', (event) => {
   const message = event.data as ProvidersMessage | undefined
   if (message?.type !== 'fp-providers') return
   try {
-    const cid = CID.parse(message.cid)
+    const cid = parseCid(message.cid)
     // Only this origin's own root is seeded. Page script could otherwise fill the provider
     // lists, in memory and in the store, with a list for every CID it names.
     if (site == null || site.kind === 'piece') return
     const own = site.kind === 'cid' ? site.cid : currentLinkCid()
-    if (own == null || !own.equals(cid)) return
+    if (own == null || !equalCidBytes(own, cid)) return
     gateway.network.seed(cid, message.origins, message.complete === true)
   } catch {
     // A message that names no CID seeds nothing.

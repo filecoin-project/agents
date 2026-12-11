@@ -7,8 +7,8 @@
  * @module
  */
 
+import type { Cid } from '@filecoin-project/unixfs/cid'
 import { ArrowLeft, LockKeyholeOpen, Wallet as WalletIcon } from 'lucide-react'
-import type { CID } from 'multiformats/cid'
 import { type ReactNode, useEffect, useState } from 'react'
 import type { Address } from 'viem'
 import { Button } from '@/components/ui/button'
@@ -100,7 +100,7 @@ function commitmentFor(
  * @returns A problem to show, or undefined once the tab is leaving.
  */
 async function unlockWith(
-  cid: CID,
+  cid: Cid,
   upload: OwnedUpload,
   wallet: Wallet
 ): Promise<string | undefined> {
@@ -170,7 +170,7 @@ function WalletButton(props: {
 }
 
 /** The unlock page for one root CID. */
-function Unlock(props: { cid: CID }) {
+function Unlock(props: { cid: Cid }) {
   const { cid } = props
   const [step, setStep] = useState<Step>({ kind: 'reading' })
   // Undefined until the first search ends. A wallet that answers later still joins the list.
@@ -306,7 +306,7 @@ function Unlock(props: { cid: CID }) {
  *
  * @param cid - The upload's root CID.
  */
-export function showUnlockWithWallet(cid: CID): void {
+export function showUnlockWithWallet(cid: Cid): void {
   document.title = 'Open with your wallet · filecoin.page'
   mount(<Unlock cid={cid} />)
 }

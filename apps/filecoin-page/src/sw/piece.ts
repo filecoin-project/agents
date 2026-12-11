@@ -5,7 +5,7 @@
  * @module
  */
 
-import type { CID } from 'multiformats/cid'
+import type { Cid } from '@filecoin-project/unixfs/cid'
 import { RetrievalError } from '../ipfs/errors.ts'
 import { findProviders } from '../ipfs/routing.ts'
 import { parseNetwork, providerBase } from '../piece/lookup.ts'
@@ -82,7 +82,7 @@ export interface PieceService {
   /** `GET /_fp/piece`: serve the checked piece as an attachment download. */
   pieceDownload(event: FetchEvent, url: URL): Promise<Response>
   /** Whether a checked CAR's root is also listed by a delegated router. */
-  rootListed(root: CID): Promise<boolean>
+  rootListed(root: Cid): Promise<boolean>
 }
 
 /** The stat of a piece that is one file. Only the root names it. */
@@ -185,7 +185,7 @@ export function createPieceService(
   })
 
   let served: VerifiedPiece | undefined
-  let rootAnswer: { root: CID; listed: Promise<boolean> } | undefined
+  let rootAnswer: { root: Cid; listed: Promise<boolean> } | undefined
 
   const verifiedPiece = async (
     event: FetchEvent,

@@ -17,7 +17,7 @@
  * @module
  */
 
-import { CID } from 'multiformats/cid'
+import { type Cid, parseCid } from '@filecoin-project/unixfs/cid'
 import { pathSegments } from '../shared/path.ts'
 import { RetrievalError } from './errors.ts'
 
@@ -50,7 +50,7 @@ export function clampTtl(ttl: unknown): number {
 /** What a DNSLink name points at. */
 export interface DnsLink {
   /** The root CID. */
-  cid: CID
+  cid: Cid
   /** The path under the CID that is the site's root, as decoded segments. */
   path: string[]
   /** Seconds the answer stays fresh. */
@@ -152,7 +152,7 @@ async function ask(
 }
 
 /** A DNSLink record this gateway can follow: content, or another DNSLink name. */
-type Target = { cid: CID; path: string[] } | { name: string; path: string[] }
+type Target = { cid: Cid; path: string[] } | { name: string; path: string[] }
 
 /**
  * Read one `dnslink=` value. `undefined` for a value this gateway cannot
@@ -173,7 +173,7 @@ function parseRecord(value: string): Target | undefined {
   }
   if (namespace === 'ipfs') {
     try {
-      return { cid: CID.parse(target), path }
+      return { cid: parseCid(target), path }
     } catch {
       return undefined
     }

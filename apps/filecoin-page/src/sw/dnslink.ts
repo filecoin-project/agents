@@ -9,7 +9,7 @@
  * @module
  */
 
-import { CID } from 'multiformats/cid'
+import { type Cid, parseCid } from '@filecoin-project/unixfs/cid'
 import { clampTtl, type DnsLink, resolveDnsLink } from '../ipfs/dnslink.ts'
 import { RetrievalError } from '../ipfs/errors.ts'
 import type { ByteStore } from '../ipfs/network.ts'
@@ -86,7 +86,7 @@ async function readStoredLink(
       path: unknown
     }
     if (!isPath(path)) return undefined
-    return { cid: CID.parse(cid), base: path }
+    return { cid: parseCid(cid), base: path }
   } catch {
     return undefined
   }
@@ -123,7 +123,7 @@ function refreshLink(domain: string, store: ByteStore): Promise<Root> {
 }
 
 /** The CID that this origin's DNSLink name currently resolves to, once confirmed by DNS. */
-export const currentLinkCid = (): CID | undefined => link?.root.cid
+export const currentLinkCid = (): Cid | undefined => link?.root.cid
 
 /**
  * Resolve a DNSLink origin's root for a request. Navigations refresh past the

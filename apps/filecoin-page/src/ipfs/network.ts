@@ -22,7 +22,7 @@ import {
   type Cid,
   DAG_PB_CODEC,
 } from '@filecoin-project/unixfs/cid'
-import { base32 } from 'multiformats/bases/base32'
+import { encodeMultibase } from '@filecoin-project/unixfs/multibase'
 import { evictOldest } from '../shared/cache.ts'
 import { MAX_SECTION_BYTES, readCar } from './car.ts'
 import { RetrievalError } from './errors.ts'
@@ -92,7 +92,8 @@ const MAX_ROOTS = 32
 export const READ_AHEAD = 6
 
 /** The cache key of a CID: its multihash, so CIDv0 and CIDv1 share one entry. */
-export const blockKey = (cid: Cid): string => base32.encode(cid.multihash.bytes)
+export const blockKey = (cid: Cid): string =>
+  encodeMultibase(cid.multihash.bytes, 'base32')
 
 /** The listed gateway origins that serve one root, in the order to try them. */
 export class Providers {

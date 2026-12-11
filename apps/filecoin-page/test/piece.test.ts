@@ -1,5 +1,9 @@
-import { CID } from 'multiformats/cid'
-import { create as createDigest } from 'multiformats/hashes/digest'
+import {
+  type Cid,
+  createCidV1,
+  parseCid,
+  RAW_CODEC,
+} from '@filecoin-project/unixfs/cid'
 import { describe, expect, it } from 'vitest'
 import { RetrievalError } from '../src/ipfs/errors.ts'
 import { Gateway, type OpenFile } from '../src/ipfs/gateway.ts'
@@ -101,24 +105,25 @@ describe('piece addresses', () => {
       const piece = pieceOf(new Uint8Array(size).fill(size % 251))
       expect(parsePiece(piece.cid)?.size).toBe(size)
     }
-    expect(parsePiece(CID.parse(V2))?.size).toBe(12_267_273)
-    expect(parsePiece(CID.parse(V1))).toBeUndefined()
+    expect(parsePiece(parseCid(V2))?.size).toBe(12_267_273)
+    expect(parsePiece(parseCid(V1))).toBeUndefined()
     expect(parsePiece(dag.root)).toBeUndefined()
   })
 
   it('rejects a tree that is taller than its data needs', () => {
-    const piece = parsePiece(CID.parse(V2)) as Piece
+    const piece = parsePiece(parseCid(V2)) as Piece
     /** The same data and root under a tree one level taller, which FRC-0069 does not allow. */
-    const taller = (padding: number, height: number): CID => {
+    const taller = (padding: number, height: number): Cid => {
       const varint: number[] = []
       for (let rest = padding; ; rest = Math.floor(rest / 128)) {
         varint.push(rest < 128 ? rest : (rest % 128) | 0x80)
         if (rest < 128) break
       }
       const root = piece.cid.multihash.digest.slice(-32)
-      return CID.createV1(
-        0x55,
-        createDigest(0x1011, Uint8Array.of(...varint, height, ...root))
+      return createCidV1(
+        RAW_CODEC,
+        Uint8Array.of(...varint, height, ...root),
+        0x1011
       )
     }
     const capacity = 2 ** (piece.height - 2) * 127
@@ -137,7 +142,7 @@ describe('piece addresses', () => {
 
   it('turns a PieceCID into a DNS label and back', () => {
     const cids = [
-      CID.parse(V2),
+      parseCid(V2),
       ...[65, 127, 128, 129, 1000, 100_000].map(
         (size) => pieceOf(new Uint8Array(size).fill(1)).cid
       ),
@@ -156,7 +161,7 @@ describe('piece addresses', () => {
   })
 
   it('reads only labels that it wrote', () => {
-    const label = pieceLabel(CID.parse(V2)) as string
+    const label = pieceLabel(parseCid(V2)) as string
     // No CID label and no DNSLink label is a piece label.
     expect(parsePieceLabel(dag.root.toString())).toBeUndefined()
     expect(parsePieceLabel('docs-ipfs-tech')).toBeUndefined()
@@ -169,19 +174,19 @@ describe('piece addresses', () => {
   })
 
   it('tells a legacy PieceCID v1 apart', () => {
-    expect(isLegacyPiece(CID.parse(V1))).toBe(true)
-    expect(isLegacyPiece(CID.parse(V2))).toBe(false)
+    expect(isLegacyPiece(parseCid(V1))).toBe(true)
+    expect(isLegacyPiece(parseCid(V2))).toBe(false)
     expect(parseAddressInput(V1)).toStrictEqual({ kind: 'legacy-piece' })
     expect(parseAddressInput(`https://sp.example/piece/${V1}`)).toStrictEqual({
       kind: 'legacy-piece',
     })
-    expect(() => pieceUrl(CID.parse(V1), 'filecoin.page', 'https:')).toThrow(
+    expect(() => pieceUrl(parseCid(V1), 'filecoin.page', 'https:')).toThrow(
       RangeError
     )
   })
 
   it('reads a piece from what a user pastes', () => {
-    const cid = CID.parse(V2)
+    const cid = parseCid(V2)
     const label = pieceLabel(cid)
     expect(parseAddressInput(V2)).toMatchObject({ kind: 'piece', rest: '/' })
     expect(parseAddressInput(`${V2}/docs/a.md`)).toMatchObject({
@@ -415,7 +420,7 @@ describe('piece loader', () => {
         }) as typeof fetch,
       })
     )
-    const root = loaded.root as CID
+    const root = loaded.root as Cid
     expect(await gateway.stat(root, [])).toMatchObject({
       kind: 'directory',
       index: true,
