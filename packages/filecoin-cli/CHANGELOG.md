@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.10.0](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.9.0...filecoin-cli-v0.10.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **filecoin-cli:** Noninteractive confirmation_required results from filecoin delete now return two next steps instead of one. The --yes rerun command moved from next[0] (by: "user") to next[1] (by: "agent"), after a command-free approval step at next[0] (by: "user").
+* **filecoin-cli:** rename `serviceURL` to `serviceUrl`, `address` to `sessionAddress`, and `rawSize` (string) to `size` (number). `chainId` is a number, and `payer`, `rootAddress`, and `sessionAddress` are lowercase.
+* **filecoin-cli:** Removed the --fresh flag from filecoin login. Passing --scopes, --name, or --days now updates the saved session key in place; to replace a live key with a new keypair, run filecoin logout followed by filecoin login.
+* **filecoin-cli:** filecoin get no longer accepts --force and never replaces an existing path. Choose another path with --output or delete the existing file before running filecoin get.
+
+### Features
+
+* **filecoin-cli:** add filecoin share and open #v1/ share links in filecoin get ([569c0cf](https://github.com/filecoin-project/agents/commit/569c0cff1250107588aa60be57689eac962c7b29))
+* **filecoin-cli:** configure standalone update manifest URL and release manifest script ([df858b6](https://github.com/filecoin-project/agents/commit/df858b6abe751c8d7b1d5721991dc3c8c5831080))
+* **filecoin-cli:** decrypt encrypted uploads in filecoin get ([baf2b59](https://github.com/filecoin-project/agents/commit/baf2b590b81c263ad13f04fe909e04f5e83b88b6))
+* **filecoin-cli:** get Grants in filecoin login and encrypt with put --encrypt ([#207](https://github.com/filecoin-project/agents/issues/207)) ([85d4e32](https://github.com/filecoin-project/agents/commit/85d4e3203489b78df8a281d65418c0fab8b31734))
+* **filecoin-cli:** lift the 1 GiB cap on put --encrypt to 63.5 GiB ([a077b4a](https://github.com/filecoin-project/agents/commit/a077b4a0a5a327d3a3b3561f0b6750273ad13913))
+* **filecoin-cli:** match filecoin-api field names in JSON output ([c7c7304](https://github.com/filecoin-project/agents/commit/c7c730448da871bc4870cb48ea11ca466478f250))
+* **filecoin-cli:** remove --fresh, update saved keys in place, and make grants request offline ([415d25a](https://github.com/filecoin-project/agents/commit/415d25a4bac652e220b8b6c38e5590d3612293b5))
+* **filecoin-cli:** report what a put adds to the cost and warn about new data sets ([1e353e8](https://github.com/filecoin-project/agents/commit/1e353e8f953056a0c7f08da5823266145f5974d5))
+* **filecoin-cli:** split Grant management into filecoin grants ([78e64a7](https://github.com/filecoin-project/agents/commit/78e64a70e30dab6f114713b12c3b2ab17ebd6cb1)), closes [#228](https://github.com/filecoin-project/agents/issues/228)
+* **filecoin-cli:** upgrade to clipact 0.8 with ctx.prompt, updater, and secretFiles ([838869f](https://github.com/filecoin-project/agents/commit/838869f373b307ce98e2b917752159e7d0b5d009))
+
+
+### Bug Fixes
+
+* **filecoin-cli:** cancel viem RPC requests with client.scope ([730d120](https://github.com/filecoin-project/agents/commit/730d1204077ccc42cc8532d51015ff9316045676)), closes [#12](https://github.com/filecoin-project/agents/issues/12)
+* **filecoin-cli:** describe fixedLockup using data set lifecycle reserves ([a40586b](https://github.com/filecoin-project/agents/commit/a40586ba10f75eefd29b5efa4c92835939397868))
+* **filecoin-cli:** keep put warnings right after a copy is deleted ([c583b2c](https://github.com/filecoin-project/agents/commit/c583b2c783ebe8b43d94fecb764a8f308de58d0f))
+* **filecoin-cli:** name secret file flags in error steps and list upgrade error codes ([234d223](https://github.com/filecoin-project/agents/commit/234d223622cf715c4beb2dcdb0802728752670f8))
+* **filecoin-cli:** omit saved name and days when re-authorizing a live key ([41c3efc](https://github.com/filecoin-project/agents/commit/41c3efc8f36b79bef467f39dcfedf1591f1f6f66))
+* **filecoin-cli:** read the renamed filecoin-api fields ([e74b2f5](https://github.com/filecoin-project/agents/commit/e74b2f5f0cb15043693cd518d3e9bb3fc10cf990))
+* **filecoin-cli:** retrieve pieces from Curio /public/{cid} ([65c8c07](https://github.com/filecoin-project/agents/commit/65c8c0744fb45ae280cffba9d985c6da2a38ab63)), closes [#199](https://github.com/filecoin-project/agents/issues/199)
+
+
+### Performance Improvements
+
+* **filecoin-cli:** use @filecoin-project/unixfs and @filecoin-project/car for packing and extraction ([5cd2f60](https://github.com/filecoin-project/agents/commit/5cd2f6093594a905c0598bee1aa3bde0ad38fc55))
+
+
+### Dependencies
+
+* **filecoin-cli:** replace multiformats with @filecoin-project/unixfs ([0ecb763](https://github.com/filecoin-project/agents/commit/0ecb763e44ebd6e66ff0f708d267fd2c7fb51926))
+* **filecoin-cli:** update msw, multiformats, and viem ([644022c](https://github.com/filecoin-project/agents/commit/644022c6b3aeafe73ca90c5445afa891a8b6c6d1))
+
+
+### Code Refactoring
+
+* **filecoin-cli:** remove --force from filecoin get ([#232](https://github.com/filecoin-project/agents/issues/232)) ([e9d4baf](https://github.com/filecoin-project/agents/commit/e9d4baff3b320e175ead53677ce1fccc320666f5))
+
 ## [0.9.0](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.8.0...filecoin-cli-v0.9.0) (2026-12-02)
 
 
