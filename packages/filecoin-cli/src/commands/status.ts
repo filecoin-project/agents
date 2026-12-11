@@ -70,7 +70,7 @@ export const status = defineCommand({
         fixedLockup: z
           .string()
           .describe(
-            'Part of locked reserved for one-time charges, such as CDN egress'
+            "Part of locked reserved for one-time payments across rails, such as each data set's lifecycle reserve"
           ),
         burnRatePerMonth: z
           .string()
