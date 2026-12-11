@@ -6,6 +6,7 @@
  * @module
  */
 
+import type { CidInput } from '@filecoin-project/unixfs/cid'
 import {
   deriveGroupKey,
   encodeGrant,
@@ -16,7 +17,6 @@ import {
   publicKeyOf,
   wrapTo,
 } from '@filoz/keysmith'
-import type { CID } from 'multiformats/cid'
 import type { Address, Hex } from 'viem'
 import { generatePrivateKey } from 'viem/accounts'
 import { errorCode } from '../errors.ts'
@@ -34,7 +34,7 @@ export interface CreateShareInput {
   /** The sender's credentials: the owner wallet, or a session key's Grants. */
   sender: Credentials
   /** The encrypted root CID. */
-  rootCid: CID
+  rootCid: CidInput
   /** The upload's envelope labels: they name its owner, group key, and salt. */
   labels: PieceMetadata
   /** Whether the link carries its Access key. */

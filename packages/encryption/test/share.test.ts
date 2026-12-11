@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { equalCidBytes, parseCid, toCidV0 } from '@filecoin-project/unixfs/cid'
 import {
   decodeGrant,
   delegateClaim,
@@ -17,7 +18,6 @@ import {
   rootClaim,
   wrapTo,
 } from '@filoz/keysmith'
-import { CID } from 'multiformats/cid'
 import { bytesToHex, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import type { Credentials } from '../src/envelope.ts'
@@ -50,7 +50,7 @@ import {
 } from './fixtures/keys.ts'
 import { fixture, LIVE } from './helpers.ts'
 
-const ROOT = CID.parse(
+const ROOT = parseCid(
   'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
 )
 const VIEWER = 'https://viewer.test/'
@@ -120,7 +120,7 @@ describe('pinned share links', () => {
     ] as const) {
       assert.equal(formatShareLink(VIEWER, ROOT, PAYLOAD, accessKey), link)
       const parsed = parseShareLink(link)
-      assert.ok(parsed.rootCid.equals(ROOT))
+      assert.ok(equalCidBytes(parsed.rootCid, ROOT))
       assert.deepEqual(parsed.payload, PAYLOAD)
       assert.equal(parsed.accessKey, accessKey)
     }
@@ -396,8 +396,8 @@ describe('the viewer grammar', () => {
     )
 
   test('writes only links it reads back', () => {
-    const v0 = formatShareLink(VIEWER, ROOT.toV0(), new Uint8Array([0x83]))
-    assert.ok(parseShareLink(v0).rootCid.equals(ROOT))
+    const v0 = formatShareLink(VIEWER, toCidV0(ROOT), new Uint8Array([0x83]))
+    assert.ok(equalCidBytes(parseShareLink(v0).rootCid, ROOT))
     assert.throws(
       () => formatShareLink(VIEWER, ROOT, new Uint8Array(6145)),
       (error: unknown) =>
@@ -426,7 +426,7 @@ describe('the viewer grammar', () => {
     const [base, fragment] = open.split('#') as [string, string]
     const [cid, d, k] = fragment.split('&')
     refuses(`${base}#${cid}&${k}&${d}`, 'bad-part')
-    refuses(`${VIEWER}#v1/${ROOT.toV0()}&d=gw`, 'bad-cid')
+    refuses(`${VIEWER}#v1/${toCidV0(ROOT)}&d=gw`, 'bad-cid')
     refuses(`${VIEWER}#v1/${ROOT.toString().toUpperCase()}&d=gw`, 'bad-cid')
     // `gx` decodes to the same byte as `gw`, with stray bits.
     refuses(`${VIEWER}#v1/${ROOT}&d=gx`, 'bad-part')

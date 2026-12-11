@@ -13,12 +13,12 @@ import {
 } from '@filecoin-project/car/header'
 import { readCarVarint } from '@filecoin-project/car/section'
 import {
+  type Cid,
   equalBytes,
   SHA256_CODE,
   verifyBlock as verifyUnixfsBlock,
 } from '@filecoin-project/unixfs/cid'
 import { UnixFSError } from '@filecoin-project/unixfs/errors'
-import { CID } from 'multiformats/cid'
 import type { CarLayout } from '../car/layout.ts'
 import { InnerCarError } from './error-classes.ts'
 
@@ -38,13 +38,13 @@ export const MAX_CAR_HEADER_BYTES = 128
  * @param varintLength - The varint's length.
  * @throws {InnerCarError} `bad-version` for anything but a CARv1, `bad-roots` for anything but one root, and `not-metadata-first` for bytes that aren't a CBOR map, or aren't the header the profile writes byte for byte.
  */
-export function parseCarHeader(bytes: Uint8Array, varintLength: number): CID {
+export function parseCarHeader(bytes: Uint8Array, varintLength: number): Cid {
   const notTheProfiles = (): InnerCarError =>
     new InnerCarError(
       'not-metadata-first',
       'The inner CAR header is not the one the profile writes'
     )
-  let roots: readonly { readonly bytes: Uint8Array }[]
+  let roots: readonly Cid[]
   try {
     roots = decodeCarHeaderBody(bytes.subarray(varintLength)).roots
   } catch (error) {
@@ -53,14 +53,13 @@ export function parseCarHeader(bytes: Uint8Array, varintLength: number): CID {
     }
     throw notTheProfiles()
   }
-  const first = roots[0]
-  if (roots.length !== 1 || first === undefined) {
+  const root = roots[0]
+  if (roots.length !== 1 || root === undefined) {
     throw new InnerCarError(
       'bad-roots',
       `The inner CAR must have exactly one root, not ${roots.length}`
     )
   }
-  const root = CID.decode(first.bytes)
   // The header the profile writes, byte for byte, as `@ipld/car` writes it: no other key, canonical CBOR, so the offsets that follow are right.
   if (!equalBytes(bytes, encodeCarHeader([root]))) throw notTheProfiles()
   return root
@@ -94,7 +93,7 @@ export function checkHeaderLength(length: number, maxBytes: number): void {
  * @param bytes - The block's bytes.
  * @throws {InnerCarError} `bad-hash` or `block-mismatch`.
  */
-export async function verifyBlock(cid: CID, bytes: Uint8Array): Promise<void> {
+export async function verifyBlock(cid: Cid, bytes: Uint8Array): Promise<void> {
   if (cid.multihash.code !== SHA256_CODE) {
     throw new InnerCarError(
       'bad-hash',

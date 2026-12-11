@@ -19,8 +19,13 @@
  * @module
  */
 
-import { DAG_PB_CODEC, RAW_CODEC } from '@filecoin-project/unixfs/cid'
-import { CID } from 'multiformats/cid'
+import {
+  type Cid,
+  DAG_PB_CODEC,
+  decodeCidPrefix,
+  equalCidBytes,
+  RAW_CODEC,
+} from '@filecoin-project/unixfs/cid'
 import { type ByteSource, iterate } from '../internal/bytes.ts'
 import {
   checkHeaderLength,
@@ -305,7 +310,7 @@ export function checkUnpackOptions(
 async function readHeader(
   reader: SectionReader,
   maxBytes: number
-): Promise<{ root: CID; length: number }> {
+): Promise<{ root: Cid; length: number }> {
   const prefix = await reader.readVarint()
   if (prefix == null) throw cutShort()
   const [bodyLength, varintBytes] = prefix
@@ -389,9 +394,9 @@ async function unpackSections(
     if (prefix == null) break
     const [length, varintBytes] = prefix
     const head = await reader.readUpTo(Math.min(length, CID_BYTES))
-    let cid: CID
+    let cid: Cid
     try {
-      ;[cid] = CID.decodeFirst(head)
+      cid = decodeCidPrefix(head).cid
     } catch {
       throw cutShort()
     }
@@ -433,7 +438,7 @@ async function unpackSections(
     if (lay == null) await startData(true)
     const leaf = expected[next]
     next++
-    if (leaf == null || !leaf.cid.equals(cid)) {
+    if (leaf == null || !equalCidBytes(leaf.cid, cid)) {
       throw new InnerCarError(
         'out-of-order',
         'A leaf arrived out of order: the CAR is not metadata-first'

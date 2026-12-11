@@ -197,11 +197,11 @@ test(
 )
 
 test(
-  'share/link.ts imports only multiformats/cid at runtime',
+  'share/link.ts imports only @filecoin-project/unixfs/cid at runtime',
   nodeOnly,
   async () => {
     const { external } = await collectImports('./share/link.ts', true)
-    assert.deepEqual([...external], ['multiformats/cid'])
+    assert.deepEqual([...external], ['@filecoin-project/unixfs/cid'])
   }
 )
 

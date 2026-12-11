@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { sha256 } from '@filecoin-project/unixfs/cid'
 import { CarBlockIterator } from '@ipld/car/iterator'
-import { sha256 } from 'multiformats/hashes/sha2'
 import { emitInnerCar, planInnerCar } from '../src/car/index.ts'
 import {
   decrypt,
@@ -80,7 +80,7 @@ describe('filecoin-pin golden envelopes', () => {
     })
     const content = sink.files.get('big.bin') ?? new Uint8Array()
     assert.equal(
-      hexOf((await sha256.digest(content)).digest),
+      hexOf(await sha256(content)),
       '055f73580b10983d35429f869533fa41074a23477646ad9d09264b8be2fcc936'
     )
     assert.deepEqual(content, bigInput())
