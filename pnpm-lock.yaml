@@ -21,12 +21,6 @@ catalogs:
     '@hugomrdias/vite-plugin-agent-skills':
       specifier: 0.1.0
       version: 0.1.0
-    '@ipld/car':
-      specifier: 6.2.1
-      version: 6.2.1
-    '@ipld/dag-cbor':
-      specifier: 11.0.0
-      version: 11.0.0
     '@tailwindcss/typography':
       specifier: 0.5.20
       version: 0.5.20
@@ -54,9 +48,6 @@ catalogs:
     cn:
       specifier: 0.5.2
       version: 0.5.2
-    ipfs-unixfs-importer:
-      specifier: 17.1.1
-      version: 17.1.1
     lucide-react:
       specifier: 1.89.0
       version: 1.89.0
@@ -356,9 +347,6 @@ importers:
       '@cloudflare/vite-plugin':
         specifier: 'catalog:'
         version: 2.0.1(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(workerd@1.20261207.1)
-      '@ipld/car':
-        specifier: 'catalog:'
-        version: 6.2.1
       '@tailwindcss/typography':
         specifier: 'catalog:'
         version: 0.5.20(tailwindcss@4.3.5)
@@ -383,9 +371,6 @@ importers:
       cf:
         specifier: 'catalog:'
         version: 1.0.0(@types/node@26.6.11)
-      ipfs-unixfs-importer:
-        specifier: 'catalog:'
-        version: 17.1.1(supports-color@10.2.2)
       playwright:
         specifier: 1.65.2
         version: 1.65.2
@@ -415,10 +400,10 @@ importers:
         version: link:../unixfs
     devDependencies:
       '@ipld/car':
-        specifier: 'catalog:'
+        specifier: 6.2.1
         version: 6.2.1
       '@ipld/dag-cbor':
-        specifier: 'catalog:'
+        specifier: 11.0.0
         version: 11.0.0
       '@types/node':
         specifier: 'catalog:'
@@ -445,12 +430,6 @@ importers:
         specifier: ^0.1.2
         version: 0.1.2
     devDependencies:
-      '@ipld/car':
-        specifier: 'catalog:'
-        version: 6.2.1
-      '@ipld/dag-cbor':
-        specifier: 'catalog:'
-        version: 11.0.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -494,9 +473,6 @@ importers:
       '@filoz/synapse-core':
         specifier: 'catalog:'
         version: 0.13.0(typescript@7.0.2)(viem@2.58.10(typescript@7.0.2)(zod@4.6.7))
-      '@ipld/car':
-        specifier: 'catalog:'
-        version: 6.2.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -537,7 +513,7 @@ importers:
         specifier: ^14.0.0
         version: 14.0.0
       ipfs-unixfs-importer:
-        specifier: 'catalog:'
+        specifier: 17.1.1
         version: 17.1.1(supports-color@10.2.2)
       playwright-test:
         specifier: 'catalog:'
