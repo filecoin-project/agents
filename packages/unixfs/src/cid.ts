@@ -1,11 +1,13 @@
 /**
- * Minimal zero-dependency CIDv0 and CIDv1 codec, multihash decoding, base32 /
- * base58 string formatting, and WebCrypto SHA-256 block hashing.
+ * Minimal zero-dependency CIDv0 and CIDv1 codec, multihash decoding, string
+ * parsing and formatting (`b` base32, `k` base36, `z` base58btc, and CIDv0
+ * `Qm…`), and WebCrypto SHA-256 block hashing.
  *
- * Structural compatibility with `multiformats` `CID`: any object exposing
- * `{ bytes: Uint8Array }` is accepted as a {@link CidInput}, and every decoded
- * or constructed {@link Cid} exposes `version`, `code`, `multihash`, `bytes`,
- * and `toString()`.
+ * Structural compatibility with IPLD / `multiformats` `CID`: any object
+ * exposing `{ bytes: Uint8Array }` is accepted as a {@link CidInput}, and
+ * every decoded or constructed {@link Cid} exposes `version`, `code`,
+ * `multihash`, `bytes`, `toString()`, and the non-enumerable `'/'` marker
+ * referencing `bytes` for runtime `CID.asCID` interoperability.
  *
  * @see https://github.com/multiformats/cid
  * @see https://github.com/multiformats/multihash
@@ -13,6 +15,13 @@
  */
 
 import { UnixFSError } from './errors.ts'
+import {
+  decodeBase58,
+  decodeMultibase,
+  encodeBase58,
+  encodeMultibase,
+  type MultibaseName,
+} from './multibase.ts'
 import { varintLength, writeVarintFast } from './varint.ts'
 import { isUint8Array, toLocalUint8Array, WireReader } from './wire.ts'
 
@@ -86,61 +95,15 @@ export function toCidBytes(input: CidInput): Uint8Array {
   )
 }
 
-const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
-const BASE58_ALPHABET =
-  '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
-
-/** Encode bytes as RFC 4648 lowercase base32 without padding, prefixed with `b`. */
-function encodeBase32Multibase(bytes: Uint8Array): string {
-  let out = 'b'
-  let bits = 0
-  let value = 0
-  for (let i = 0; i < bytes.length; i++) {
-    value = (value << 8) | (bytes[i] as number)
-    bits += 8
-    while (bits >= 5) {
-      bits -= 5
-      out += BASE32_ALPHABET[(value >>> bits) & 0x1f]
-    }
-  }
-  if (bits > 0) {
-    out += BASE32_ALPHABET[(value << (5 - bits)) & 0x1f]
-  }
-  return out
-}
-
-/** Encode bytes as Bitcoin base58btc (used by CIDv0). */
-function encodeBase58(bytes: Uint8Array): string {
-  let zeros = 0
-  while (zeros < bytes.length && bytes[zeros] === 0) zeros++
-  const digits: number[] = []
-  for (let i = zeros; i < bytes.length; i++) {
-    let carry = bytes[i] as number
-    for (let j = 0; j < digits.length; j++) {
-      carry += (digits[j] as number) << 8
-      digits[j] = carry % 58
-      carry = Math.floor(carry / 58)
-    }
-    while (carry > 0) {
-      digits.push(carry % 58)
-      carry = Math.floor(carry / 58)
-    }
-  }
-  let out = '1'.repeat(zeros)
-  for (let i = digits.length - 1; i >= 0; i--) {
-    out += BASE58_ALPHABET[digits[i] as number]
-  }
-  return out
-}
-
 function makeCid(
   version: 0 | 1,
   code: number,
   multihash: MultihashDigest,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  initialString?: string
 ): Cid {
-  let cached: string | undefined
-  return {
+  let cached = initialString
+  const cid: Cid = {
     version,
     code,
     multihash,
@@ -148,11 +111,16 @@ function makeCid(
     toString(): string {
       if (cached === undefined) {
         cached =
-          version === 0 ? encodeBase58(bytes) : encodeBase32Multibase(bytes)
+          version === 0 ? encodeBase58(bytes) : encodeMultibase(bytes, 'base32')
       }
       return cached
     },
   }
+  // Standard IPLD link marker (`cid['/'] === cid.bytes`) so third-party IPLD
+  // libraries recognizing `CID.asCID` accept our `Cid` at runtime without
+  // leaking an enumerable key into object inspection or deep-equality checks.
+  Object.defineProperty(cid, '/', { value: bytes })
+  return cid
 }
 
 /**
@@ -298,6 +266,119 @@ export function decodeCid(bytes: Uint8Array): Cid {
 }
 
 /**
+ * Parse a CID string: CIDv0 (`Qm…` in base58btc) or CIDv1 with a supported
+ * multibase prefix (`b` base32, `k` base36, or `z` base58btc).
+ *
+ * Rejects empty strings, unsupported prefixes, non-canonical base32, CIDv0
+ * with a multibase prefix, CIDv1 without a multibase prefix, and malformed
+ * binary CID framing.
+ *
+ * @param text - String-encoded CID.
+ * @throws {UnixFSError} `invalid-cid` if `text` is not a valid CID string.
+ * @see https://github.com/multiformats/cid#decoding-algorithm
+ */
+export function parseCid(text: string): Cid {
+  if (typeof text !== 'string' || text.length === 0) {
+    throw new UnixFSError('invalid-cid', 'CID string cannot be empty')
+  }
+  if (text[0] === 'Q') {
+    let bytes: Uint8Array
+    try {
+      bytes = decodeBase58(text)
+    } catch (error) {
+      throw new UnixFSError('invalid-cid', 'Invalid base58btc CIDv0 string', {
+        cause: error,
+      })
+    }
+    const cid = decodeCid(bytes)
+    if (cid.version !== 0) {
+      throw new UnixFSError(
+        'invalid-cid',
+        'CIDv1 string must include a multibase prefix'
+      )
+    }
+    return makeCid(0, cid.code, cid.multihash, cid.bytes, text)
+  }
+  let decoded: { base: MultibaseName; bytes: Uint8Array }
+  try {
+    decoded = decodeMultibase(text)
+  } catch (error) {
+    throw new UnixFSError(
+      'invalid-cid',
+      'Unsupported or invalid CID multibase',
+      {
+        cause: error,
+      }
+    )
+  }
+  const cid = decodeCid(decoded.bytes)
+  if (cid.version !== 1) {
+    throw new UnixFSError(
+      'invalid-cid',
+      'Version 0 CID string must not include a multibase prefix'
+    )
+  }
+  if (decoded.base === 'base32') {
+    return makeCid(1, cid.code, cid.multihash, cid.bytes, text)
+  }
+  return cid
+}
+
+/**
+ * Format a {@link Cid} as a string in the given multibase encoding.
+ *
+ * Defaults to unprefixed base58btc for CIDv0 and `b`-prefixed base32 for
+ * CIDv1. CIDv0 can only be formatted as `'base58btc'`.
+ *
+ * @param cid - Decoded or constructed CID.
+ * @param base - Optional multibase encoding name.
+ * @throws {UnixFSError} `invalid-cid` if a non-base58btc encoding is requested for a CIDv0.
+ * @see https://github.com/multiformats/cid#string-representation
+ */
+export function formatCid(cid: Cid, base?: MultibaseName): string {
+  if (cid.version === 0) {
+    if (base !== undefined && base !== 'base58btc') {
+      throw new UnixFSError(
+        'invalid-cid',
+        `Cannot encode CIDv0 in ${base} encoding`
+      )
+    }
+    return cid.toString()
+  }
+  if (base === undefined || base === 'base32') {
+    return cid.toString()
+  }
+  return encodeMultibase(cid.bytes, base)
+}
+
+/**
+ * Construct a CIDv0 (`dag-pb`, `sha2-256`) from a 32-byte SHA2-256 digest.
+ *
+ * @param digest - 32-byte SHA2-256 digest.
+ * @throws {UnixFSError} `invalid-cid` if `digest.length !== 32`.
+ * @see https://github.com/multiformats/cid#cidv0
+ */
+export function createCidV0(digest: Uint8Array): Cid {
+  if (digest.length !== SHA256_LENGTH) {
+    throw new UnixFSError(
+      'invalid-cid',
+      `CIDv0 requires a ${SHA256_LENGTH}-byte SHA2-256 digest, got ${digest.length}`
+    )
+  }
+  const bytes = new Uint8Array(2 + SHA256_LENGTH)
+  bytes[0] = SHA256_CODE
+  bytes[1] = SHA256_LENGTH
+  bytes.set(digest, 2)
+  const multihash: MultihashDigest = {
+    code: SHA256_CODE,
+    size: SHA256_LENGTH,
+    digest: bytes.subarray(2),
+    bytes,
+  }
+  return makeCid(0, DAG_PB_CODEC, multihash, bytes)
+}
+
+/**
  * Construct a CIDv1 from a multicodec, multihash digest, and hash code.
  *
  * @param codec - Multicodec code (for example {@link RAW_CODEC} or {@link DAG_PB_CODEC}).
@@ -395,6 +476,36 @@ export function equalCidBytes(a: CidInput, b: CidInput): boolean {
  */
 export function sameCid(a: Cid, b: Cid): boolean {
   return a.code === b.code && equalBytes(a.multihash.bytes, b.multihash.bytes)
+}
+
+/**
+ * Return a CIDv0 representation of `cid` (returning `cid` itself if already v0).
+ *
+ * Only `dag-pb` (`0x70`) CIDs with a 32-byte `sha2-256` (`0x12`) multihash can
+ * be represented as CIDv0.
+ *
+ * @param cid - CIDv0 or CIDv1.
+ * @throws {UnixFSError} `invalid-cid` if `cid` cannot be represented as CIDv0.
+ * @see https://github.com/multiformats/cid#cidv0
+ */
+export function toCidV0(cid: Cid): Cid {
+  if (cid.version === 0) return cid
+  if (cid.code !== DAG_PB_CODEC) {
+    throw new UnixFSError(
+      'invalid-cid',
+      'Cannot convert a non dag-pb CID to CIDv0'
+    )
+  }
+  if (
+    cid.multihash.code !== SHA256_CODE ||
+    cid.multihash.size !== SHA256_LENGTH
+  ) {
+    throw new UnixFSError(
+      'invalid-cid',
+      'Cannot convert a non sha2-256 CID to CIDv0'
+    )
+  }
+  return createCidV0(cid.multihash.digest)
 }
 
 /**

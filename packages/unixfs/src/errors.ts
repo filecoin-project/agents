@@ -15,6 +15,7 @@ export type UnixFSErrorCode =
   | 'invalid-tag'
   | 'invalid-wire-type'
   | 'invalid-utf8'
+  | 'invalid-multibase'
   | 'invalid-cid'
   | 'invalid-dag-pb'
   | 'invalid-unixfs'
