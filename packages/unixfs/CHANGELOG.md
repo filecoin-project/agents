@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/filecoin-project/agents/compare/unixfs-v0.2.0...unixfs-v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **unixfs:** add multibase codecs and string CID parsing ([11ff428](https://github.com/filecoin-project/agents/commit/11ff428d3aa9d2a2ddbaadfbd885f7016f42a42d))
+
 ## [0.2.0](https://github.com/filecoin-project/agents/compare/unixfs-v0.1.0...unixfs-v0.2.0) (2026-12-10)
 
 
