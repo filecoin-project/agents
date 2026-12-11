@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/filecoin-project/agents/compare/encryption-v0.4.0...encryption-v0.5.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **encryption:** Returned CID values (ParsedShare.rootCid, InnerCarPlan.root, InnerCarPlan.entryCid, MetadataNode.cid, LeafPlacement.cid, and CarLayout.metadata[].cid) are now @filecoin-project/unixfs Cid objects rather than multiformats CID instances. Use equalCidBytes, sameCid, and toCidV1 from @filecoin-project/unixfs/cid instead of CID.prototype.equals and CID.prototype.toV1.
+
+### Dependencies
+
+* **encryption:** replace multiformats with @filecoin-project/unixfs ([85a9145](https://github.com/filecoin-project/agents/commit/85a9145334b90f5d930a710043b454f04366898c))
+
 ## [0.4.0](https://github.com/filecoin-project/agents/compare/encryption-v0.3.0...encryption-v0.4.0) (2026-12-10)
 
 
