@@ -221,13 +221,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # release-manifest.ts uses only Node built-ins; skip workspace installs.
+      # release-manifest.ts uses only Node built-ins; skip workspace installs
+      # and store restoration.
       - name: Set up Node.js
         uses: pnpm/setup@v3
         with:
           require-lockfile: true
-          cache: true
-          save-cache: false
           install: false
 
       - name: Download compiled binary artifacts

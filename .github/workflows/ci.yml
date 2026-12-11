@@ -15,10 +15,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Cap the CI .turbo directory so restored caches stay small and don't churn
-# through the repository's 10 GB GitHub Actions cache quota.
+# Cap the CI .turbo directory size so restored caches stay small and don't churn
+# through the repository's 10 GB GitHub Actions cache quota. Age eviction stays
+# at turbo.json's 7d default so a quiet day on main never wipes the cache.
 env:
-  TURBO_CACHE_MAX_AGE: 24h
   TURBO_CACHE_MAX_SIZE: 100MB
 
 jobs:
