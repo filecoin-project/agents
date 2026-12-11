@@ -1,5 +1,5 @@
 /**
- * Test fixtures: UnixFS DAGs built with the reference importer, and a
+ * Test fixtures: UnixFS DAGs built with `@filecoin-project/unixfs`, and a
  * trustless gateway and delegated router that serve them. The gateway runs
  * in process as a `fetch` function for the unit tests, and over HTTP for the
  * browser tests.
@@ -8,6 +8,7 @@
  * @module
  */
 
+import { writeCar } from '@filecoin-project/car'
 import {
   encryptPlan,
   type OwnerSigner,
@@ -15,13 +16,17 @@ import {
 } from '@filecoin-project/encryption'
 import {
   type Cid,
-  decodeCid,
+  DAG_PB_CODEC,
+  decodeDagPb,
+  encodeDagPb,
+  encodeUnixfs,
+  hashBlock,
+  importUnixfs,
   parseCid,
+  RAW_CODEC,
+  toCidV0,
   toCidV1,
 } from '@filecoin-project/unixfs'
-import { CarWriter } from '@ipld/car'
-import { importer } from 'ipfs-unixfs-importer'
-import { fixedSize } from 'ipfs-unixfs-importer/chunker'
 import type { Retrieval } from '../../src/ipfs/network.ts'
 import {
   type DirectoryNode,
@@ -49,6 +54,64 @@ export interface DagOptions {
 }
 
 /**
+ * Convert a CIDv1 raw-leaves UnixFS DAG into a legacy CIDv0 DAG with `dag-pb`
+ * leaves, matching old `ipfs add` output.
+ *
+ * @param dag - The CIDv1 DAG to convert.
+ */
+async function toLegacyDag(dag: Dag): Promise<Dag> {
+  const blocks = new Map<string, Uint8Array>()
+  const cache = new Map<string, { cid: Cid; tsize: bigint }>()
+
+  const convert = async (cid: Cid): Promise<{ cid: Cid; tsize: bigint }> => {
+    const key = cid.toString()
+    const cached = cache.get(key)
+    if (cached != null) return cached
+    const bytes = dag.blocks.get(key)
+    if (bytes == null) throw new Error(`Missing block ${key}`)
+
+    let pbBytes: Uint8Array
+    let childrenSize = 0n
+    if (cid.code === RAW_CODEC) {
+      pbBytes = encodeDagPb(
+        {
+          data: encodeUnixfs({
+            type: 'file',
+            data: bytes.length > 0 ? bytes : undefined,
+            fileSize: BigInt(bytes.length),
+            blockSizes: [],
+          }),
+          links: [],
+        },
+        { sortLinks: false }
+      )
+    } else {
+      const node = decodeDagPb(bytes)
+      const links = []
+      for (const link of node.links) {
+        const child = await convert(link.hash)
+        childrenSize += child.tsize
+        links.push({
+          hash: child.cid,
+          ...(link.name !== undefined && { name: link.name }),
+          tsize: child.tsize,
+        })
+      }
+      pbBytes = encodeDagPb({ data: node.data, links }, { sortLinks: false })
+    }
+
+    const v0 = toCidV0(await hashBlock(pbBytes, DAG_PB_CODEC))
+    blocks.set(v0.toString(), pbBytes)
+    const entry = { cid: v0, tsize: BigInt(pbBytes.length) + childrenSize }
+    cache.set(key, entry)
+    return entry
+  }
+
+  const root = await convert(dag.root)
+  return { root: root.cid, blocks }
+}
+
+/**
  * Import files into a DAG under one wrapping directory.
  *
  * @param files - Path to bytes.
@@ -60,15 +123,8 @@ export async function buildDag(
 ): Promise<Dag> {
   const blocks = new Map<string, Uint8Array>()
   const blockstore = {
-    async put(cid: Cid, bytes: Uint8Array) {
+    put(cid: Cid, bytes: Uint8Array) {
       blocks.set(cid.toString(), bytes)
-      return cid
-    },
-    async *get(cid: Cid) {
-      yield blocks.get(cid.toString()) as Uint8Array
-    },
-    async has(cid: Cid) {
-      return blocks.has(cid.toString())
     },
   }
   let root: Cid | undefined
@@ -77,25 +133,19 @@ export async function buildDag(
     content:
       typeof content === 'string' ? new TextEncoder().encode(content) : content,
   }))
-  for await (const entry of importer(
-    source,
-    blockstore as never,
-    {
-      cidVersion: options.legacy === true ? 0 : 1,
-      rawLeaves: options.legacy !== true,
-      wrapWithDirectory: true,
-      chunker: fixedSize({ chunkSize: options.chunk ?? 1024 }),
-      layout: undefined,
-      maxChildrenPerNode: options.width ?? 4,
-      ...(options.shardAt != null && {
-        shardSplitThresholdBytes: options.shardAt,
-      }),
-    } as never
-  )) {
-    root = decodeCid(entry.cid.bytes)
+  for await (const entry of importUnixfs(source, blockstore, {
+    wrapWithDirectory: true,
+    chunkSize: options.chunk ?? 1024,
+    maxChildrenPerNode: options.width ?? 4,
+    ...(options.shardAt != null && {
+      shardSplitThresholdBytes: options.shardAt,
+    }),
+  })) {
+    root = entry.cid
   }
   if (root == null) throw new Error('The importer wrote no root')
-  return { root, blocks }
+  const dag: Dag = { root, blocks }
+  return options.legacy === true ? await toLegacyDag(dag) : dag
 }
 
 /**
@@ -423,26 +473,28 @@ export function fakeWeb(
       served(404)
       return new Response('path not found', { status: 404 })
     }
-    const { writer, out } = CarWriter.create([cid as never])
-    void (async () => {
-      let sent = 0
-      for (const block of sequence) {
-        if (behavior.cutAfter != null && sent++ >= behavior.cutAfter) break
-        await writer.put({
-          cid: block.cid as never,
-          bytes: behavior.corrupt === true ? damage(block.bytes) : block.bytes,
-        })
-      }
-      await writer.close()
-    })()
+    const selected =
+      behavior.cutAfter == null
+        ? sequence
+        : sequence.slice(0, behavior.cutAfter)
+    const blocksToSend =
+      behavior.corrupt === true
+        ? selected.map((block) => ({
+            cid: block.cid,
+            bytes: damage(block.bytes),
+          }))
+        : selected
+    const iterator = writeCar([cid], blocksToSend)
     served(200)
-    const iterator = out[Symbol.asyncIterator]()
     return new Response(
       new ReadableStream<Uint8Array>({
         async pull(controller) {
           const { done, value } = await iterator.next()
           if (done === true) controller.close()
           else controller.enqueue(value)
+        },
+        async cancel() {
+          await iterator.return()
         },
       }),
       {

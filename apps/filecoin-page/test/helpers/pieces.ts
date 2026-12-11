@@ -7,6 +7,7 @@
  * @module
  */
 
+import { encodeCar } from '@filecoin-project/car'
 import {
   type Cid,
   decodeCid,
@@ -14,7 +15,6 @@ import {
   parseCid,
 } from '@filecoin-project/unixfs/cid'
 import { digest } from '@hugomrdias/commp-wasm'
-import { CarWriter } from '@ipld/car'
 import type { PieceStore } from '../../src/piece/piece.ts'
 import { type Dag, multiaddr } from './fixture.ts'
 
@@ -42,31 +42,18 @@ export function pieceOf(bytes: Uint8Array): StoredPiece {
  * @param dag - The DAG.
  * @param rootLast - Write the root's block last, as `filecoin put` does.
  */
-export async function carOf(dag: Dag, rootLast = false): Promise<Uint8Array> {
-  const { writer, out } = CarWriter.create([dag.root as never])
-  const parts: Uint8Array[] = []
-  const reading = (async () => {
-    for await (const part of out) parts.push(part)
-  })()
+export function carOf(dag: Dag, rootLast = false): Uint8Array {
   const blocks = [...dag.blocks].map(([key, bytes]) => ({
     cid: parseCid(key),
     bytes,
   }))
   const root = blocks.findIndex((block) => equalCidBytes(block.cid, dag.root))
+  if (root === -1) throw new Error('The DAG has no root block')
   const [first] = blocks.splice(root, 1)
   if (first == null) throw new Error('The DAG has no root block')
   if (rootLast) blocks.push(first)
   else blocks.unshift(first)
-  for (const block of blocks) await writer.put(block as never)
-  await writer.close()
-  await reading
-  const car = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
-  let at = 0
-  for (const part of parts) {
-    car.set(part, at)
-    at += part.length
-  }
-  return car
+  return encodeCar([dag.root], blocks)
 }
 
 /** A piece store in memory. */

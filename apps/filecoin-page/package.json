@@ -42,7 +42,6 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "catalog:",
-    "@ipld/car": "catalog:",
     "@tailwindcss/typography": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",
@@ -51,7 +50,6 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/browser-playwright": "5.1.2",
     "cf": "catalog:",
-    "ipfs-unixfs-importer": "catalog:",
     "playwright": "1.65.2",
     "shadcn": "catalog:",
     "tailwindcss": "catalog:",
