@@ -18,13 +18,33 @@ const BIN = fileURLToPath(new URL('../bin/filecoin.js', import.meta.url))
 const SESSION_KEY = `0x${'42'.repeat(32)}`
 const ROOT = '0x1111111111111111111111111111111111111111'
 
-/** An RPC endpoint that accepts requests and never answers. */
+/**
+ * An RPC endpoint that answers `eth_blockNumber` so `login --wait` reaches its
+ * waiting phase, then hangs on every other request until the client goes away.
+ */
 let rpc: Server
 let env: Record<string, string>
 
 before(async () => {
-  rpc = createServer(() => {
-    // Hang until the client goes away.
+  rpc = createServer((req, res) => {
+    let body = ''
+    req.on('data', (chunk) => {
+      body += chunk
+    })
+    req.on('end', () => {
+      const request = JSON.parse(body) as { id?: number; method?: string }
+      if (request.method === 'eth_blockNumber') {
+        res.setHeader('content-type', 'application/json')
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: request.id ?? 1,
+            result: '0x1',
+          })
+        )
+      }
+      // Hang on every other request until the client goes away.
+    })
   })
   await new Promise<void>((resolve) => rpc.listen(0, '127.0.0.1', resolve))
   const dir = await tempDir()
@@ -68,7 +88,7 @@ test('every outcome keeps the output contract and hides the session key', async 
 test('SIGTERM interrupts a hanging command with an interrupted result', async () => {
   const result = await exec(BIN, ['login', '--wait'], {
     env,
-    kill: { signal: 'SIGTERM', afterMs: 500 },
+    kill: { signal: 'SIGTERM', when: 'Waiting for approval on chain' },
     timeoutMs: 10_000,
   })
   assert.equal(result.signal, 'SIGTERM')
