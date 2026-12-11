@@ -2,7 +2,7 @@
 
 Follow these steps to set up `filecoin` for your user. `filecoin` stores files and folders on Filecoin and returns links to share.
 
-A person owns the wallet and approves what you may do. Never ask for a wallet private key, a session key, or a seed phrase in the chat. The `filecoin` CLI uses a scoped, expiring session key that cannot move funds.
+A person owns the wallet and approves what you may do. Never ask for a wallet private key, a session key, or a seed phrase in the chat. The `filecoin` CLI uses a scoped, expiring session key. The key cannot withdraw or transfer funds, but it can spend the Filecoin Pay deposit on storage fees and [lockups](https://poc.filecoin.cloud/docs/cli.md#lockup) until it expires or the owner revokes it.
 
 Follow [Local computer](#local-computer) if your disk persists between sessions, or [Cloud sandbox](#cloud-sandbox) if your disk resets when the session ends. Then finish with [Check status](#check-status).
 

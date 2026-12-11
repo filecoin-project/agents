@@ -29,7 +29,7 @@ Give the agent a key that outlives the session instead:
 1. On the Filecoin Pay console's [session keys page](https://pay.filecoin.cloud/console/session-keys), select **New session key** and authorize the key with your wallet. Use the network that the agent will use. The console shows the key once, as `SESSION_KEY` and `WALLET_ADDRESS`.
 2. In the agent's environment settings, add the `SESSION_KEY` value as the secret `FILECOIN_SESSION_KEY`, and the `WALLET_ADDRESS` value as `FILECOIN_ROOT_ADDRESS`. Both must be environment variables that the agent's commands can read. A secret that only the setup script sees, or that the agent sees as a placeholder, doesn't work. If teammates share the environment, add `FILECOIN_SESSION_KEY` as a personal value, because a task that can read the key can store files that your wallet pays for.
 
-The agent then skips `filecoin login`. To confirm that the key works, it runs `filecoin status`. The key expires, and it cannot move funds. Revoke it on the same page to stop the agent. Never paste the key into a chat.
+The agent then skips `filecoin login`. To confirm that the key works, it runs `filecoin status`. The key expires and cannot withdraw or transfer funds, but it can spend your Filecoin Pay deposit on storage fees and [lockups](/docs/cli#lockup). Revoke the key on the same page to stop new spending. Never paste the key into a chat.
 
 If the platform cannot pass private environment variables to the agent's commands at runtime, the agent can run `filecoin login --name "<agent> temp cloud session" --days 1` for a temporary session key that expires in 1 day and resets when the sandbox ends.
 
@@ -49,7 +49,7 @@ The agent never holds the wallet key. It gets a session key instead, and the wal
 2. You open the link, connect your wallet, and review the request on the [Filecoin Pay console](https://pay.filecoin.cloud/console)'s setup page. With your wallet, approve each step that the page lists: the session key, the Warm Storage approval, and a deposit.
 3. The agent runs `filecoin login --check` to confirm the approval, then `filecoin put`. `--check` never makes a new key, so it can't replace the one you approved.
 
-When the account needs funds or the Warm Storage approval, `filecoin put` returns `insufficient_funds` with a prefilled funding link for you. `filecoin status` returns the funding link in `account.fundingUrl`. To stop the agent, revoke its key on the console's [session keys page](https://pay.filecoin.cloud/console/session-keys). `filecoin logout` returns a link that opens the revocation for its key.
+Before the first upload, run `filecoin put <path> --dry-run` to see the [lockup](/docs/cli#lockup) and `cost.depositNeeded` for two copies. When the account needs funds or the Warm Storage approval, `filecoin put` returns `insufficient_funds` with a prefilled funding link for you. `filecoin status` returns the funding link in `account.fundingUrl`. To stop new spending, revoke the key on the console's [session keys page](https://pay.filecoin.cloud/console/session-keys). `filecoin logout` returns a link that opens the revocation for its key.
 
 ## Why store on Filecoin
 
@@ -74,7 +74,7 @@ No. You approve the agent's key and fund the account once. After that, the agent
 
 ### Does the agent hold FIL or USDFC?
 
-No. You keep FIL and USDFC in your wallet, and you deposit USDFC to pay for storage. The agent's session key can store and remove files, but it can't move funds.
+No. You keep FIL and USDFC in your wallet, and you deposit USDFC into Filecoin Pay to pay for storage. The agent's session key cannot withdraw or transfer funds, but it can spend your Filecoin Pay deposit on storage fees and [lockups](/docs/cli#lockup) until it expires or you revoke it. Expiry and revocation stop new spending. Existing storage keeps charging from the deposit until you remove the pieces or terminate the data set.
 
 ### How do I know the data is still stored?
 

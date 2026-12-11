@@ -12,7 +12,7 @@ This is a prototype. It runs on the calibration test network unless you choose m
 
 ## How an agent gets access
 
-The agent never holds the wallet key. It gets a session key, which the wallet owner approves in the Filecoin Pay console and which cannot move funds. [Agents](/agents) shows the way in for local agents, cloud agents, browser agents, and chat apps.
+The agent never holds the wallet key. It gets a session key that the wallet owner approves in the Filecoin Pay console. The key cannot withdraw or transfer funds, but it can spend your Filecoin Pay deposit on storage fees and [lockups](/docs/cli#lockup) until it expires or you revoke it. [Agents](/agents) shows the way in for local agents, cloud agents, browser agents, and chat apps.
 
 ## Start
 

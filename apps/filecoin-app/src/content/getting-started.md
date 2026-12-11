@@ -38,7 +38,7 @@ For a browser agent, a chat app, or manual cloud-agent setup, start at [Agents](
    filecoin login
    ```
 
-2. Check the account. If it needs funds, `filecoin status` returns a funding link:
+2. Check the account. If it needs funds, `filecoin status` returns a funding link. Run `filecoin put <path> --dry-run` before your first upload to see the [lockup](/docs/cli#lockup) and exact deposit for two copies:
 
    ```sh
    filecoin status

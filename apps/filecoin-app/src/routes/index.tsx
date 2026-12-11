@@ -239,7 +239,7 @@ function Access() {
     },
     {
       action: 'filecoin put',
-      text: 'The key signs storage requests and your wallet pays. The key can never move funds.',
+      text: 'The key signs storage requests and spends your Filecoin Pay deposit on storage fees and lockups. It cannot withdraw or transfer funds.',
     },
   ]
   return (

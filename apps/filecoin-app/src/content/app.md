@@ -8,9 +8,9 @@
 
 ## Session keys
 
-A session key lets a tool sign storage requests for your wallet. It can create data sets, add pieces, schedule piece removals, and end service, but it can never move funds. Keys you make in the dashboard stay in this browser. Keys that a tool makes, such as `filecoin login`, stay on that tool's machine.
+A session key lets a tool sign storage requests for your wallet. It can hold permissions to create data sets, add pieces, schedule piece removals, and end service. It cannot withdraw or transfer funds, but it can spend your Filecoin Pay deposit on storage fees and [lockups](/docs/cli#lockup) until it expires or you revoke it. Keys you make in the dashboard stay in this browser. Keys that a tool makes, such as `filecoin login`, stay on that tool's machine.
 
-The session keys page lists every key your wallet approved, with when each permission expires. Revoke a key there to stop the tool that holds it.
+The session keys page lists every key your wallet approved, with when each permission expires. Revoke a key there to stop the tool from starting new storage actions. Existing storage keeps charging from the deposit until you remove the pieces or terminate the data set.
 
 ## Setup links
 

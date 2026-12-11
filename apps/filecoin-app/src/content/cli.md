@@ -23,7 +23,7 @@ filecoin login
 
 By default, `filecoin login` asks for the `createDataSet`, `addPieces`, and `schedulePieceRemovals` permissions for 30 days, under the name `filecoin-cli`. Repeat `--scopes` to ask for others. `--name` sets the name the owner sees, which is recorded on chain, and `--days` sets the expiry. The owner can change all three on the page before they approve the key.
 
-The session key signs each request, the provider submits the transactions, and the wallet pays for storage.
+The session key signs each request, the provider submits the transactions, and the wallet pays for storage. The key cannot withdraw or transfer funds, but it can spend your Filecoin Pay deposit on storage fees and [lockups](#lockup) until it expires or you revoke it.
 
 In a terminal, `filecoin login` opens the browser and waits for approval. An agent, or any run without a terminal, gets a `login_pending` error instead and never waits. The error's `next` steps are the approval link for the user and `filecoin login --check` for the agent to run after the user approves. `--check` only confirms the saved key and never makes a new one.
 
@@ -45,6 +45,17 @@ When the account needs a deposit or the Warm Storage approval, `filecoin status`
 
 `filecoin doctor` shows the CLI version, install method, cached update status, network, RPC, Filecoin Pay console and filecoin-api origins, config file, data folder, and credentials state, with where each setting came from. It also checks the state database and the RPC endpoint.
 
+### Lockup
+
+Each data set has a Filecoin Pay rail that locks part of your deposit. That lockup keeps providers paid for one lockup period if your balance runs out or a rail ends. Locked USDFC cannot pay for new uploads until it unlocks. `filecoin status` reports the total as `account.locked`, split into two parts:
+
+- **Rate lockup (`rateLockup`).** 30 days of each data set's monthly rate, which combines the per-TiB storage rate and a flat monthly fee while the data set holds pieces. Removing pieces lowers this lockup.
+- **Fixed lockup (`fixedLockup`).** Funds reserved for one-time payments across your rails. For each new data set, Warm Storage locks a lifecycle reserve to cover one-time fees for creating the data set, adding pieces, and scheduling removals. Warm Storage tops it up when later operations draw it down. The reserve stays locked until the owner terminates the data set.
+
+`filecoin put` stores two copies on two providers, so the first upload creates two data sets and locks both parts twice. Prices come from the chain's price list and can change. On Calibration as of 2026-12-09, each new data set pays a flat 0.12 USDFC per month and locks a 0.5 USDFC reserve. With 30 days of that monthly fee locked as well, a small first two-copy upload locks about 1.24 USDFC. Later uploads into the same data sets add only the 30-day rate lockup for their size, plus any reserve top-up. The first `--raw` upload, and the first encrypted upload under each group key, creates its own data sets and locks the same amounts again.
+
+Run `filecoin put <path> --dry-run` before you store to price both copies and see `cost.lockup` and `cost.depositNeeded`, which includes runway and a buffer. When `cost.ready` is `false`, open `cost.fundingUrl` to deposit the full amount before the upload starts.
+
 ## Store and retrieve
 
 ```sh
@@ -65,7 +76,7 @@ filecoin delete 39723/0 --dry-run  # lists the copies a target names; signs noth
 
 Packing skips dot-named files and folders inside a folder. It rejects symlinks, FIFOs, sockets, devices, and names containing `\`. `--include-hidden` stores all the dot-named entries, such as `.env`, `.git`, and `.DS_Store`, which become public. Pass it to `put --dry-run` too, so the estimate counts and sizes the same files as the upload. The packed file or folder, or a file stored with `--raw`, must be between 127 bytes and 68,182,605,824 bytes (63.5 GiB).
 
-Each data set pays a flat fee every month while it holds pieces, 0.12 USDFC on Calibration, and a new data set locks a 0.5 USDFC reserve until its owner terminates it. `--raw` files and encrypted uploads go into their own data sets, so the first such put on a provider creates one. `put --dry-run` reports `cost.rateIncreasePerMonth`, what the put adds to the burn rate, and the burn rate, available funds, and runway after the put. `cost.ratePerMonth` is the rate of the touched data sets, not what the put adds. `put` and its dry run list each new data set and a missing second copy in `warnings`, and `put` also prints them on stderr.
+Each new data set adds a monthly fee and a [lockup](#lockup). `--raw` files and encrypted uploads go into their own data sets, so the first such put on a provider creates one. `put --dry-run` reports `cost.rateIncreasePerMonth`, `cost.lockup`, `cost.depositNeeded`, and the burn rate, available funds, and runway after the put. `cost.ratePerMonth` is the rate of the touched data sets, not what the put adds. `put` and its dry run list each new data set and a missing second copy in `warnings`, and `put` also prints them on stderr.
 
 `delete` takes a ref, a PieceCID, a root CID, or a `<dataSetId>/<pieceId>` from `ls`, and schedules removal of the copies it names. The providers then delete them. A ref or a CID removes every copy that the wallet pays for, including copies stored from another machine or by another tool. A `<dataSetId>/<pieceId>` removes one copy. With `--provider <id>`, `delete` removes only the copies on that provider. `--dry-run` lists the copies without signing. Without `--yes`, `delete` asks a person at a terminal to confirm. Everyone else, including agents, gets `confirmation_required` with a `by: "user"` approval step and a `by: "agent"` step to rerun with `--yes`.
 

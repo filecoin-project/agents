@@ -46,7 +46,7 @@ Scripts:
 - `pnpm test`: `node --test` over `test/**/*.test.ts`
 - `pnpm typecheck` and `pnpm lint`
 
-Session keys created in the dashboard are stored in the browser's `localStorage`, scoped by chain and wallet. They can only sign Warm Storage operations (create data set, add pieces, schedule piece removals, terminate service), never move funds. The "Sign storage actions with" choice in the dashboard account menu (bottom of the sidebar) chooses whether those operations use the session key or the wallet. The wallet is used whenever the key lacks the needed permission.
+Session keys created in the dashboard are stored in the browser's `localStorage`, scoped by chain and wallet. They sign Warm Storage operations (create data set, add pieces, schedule piece removals, terminate service). They cannot withdraw or transfer funds, but they can spend the Filecoin Pay deposit on storage fees and lockups until they expire or you revoke them. The "Sign storage actions with" choice in the dashboard account menu (bottom of the sidebar) chooses whether those operations use the session key or the wallet. The wallet is used whenever the key lacks the needed permission.
 
 ### Server rendering
 

@@ -114,8 +114,9 @@ function AuthorizeDialog(props: { address: Address; trigger: string }) {
         <DialogHeader>
           <DialogTitle>Authorize session key</DialogTitle>
           <DialogDescription>
-            {shortHex(props.address)} may sign these Warm Storage operations for
-            your wallet until it expires. It cannot move funds.
+            {shortHex(props.address)} may sign these Warm Storage operations and
+            spend your Filecoin Pay deposit on storage fees and lockups until it
+            expires. It cannot withdraw or transfer funds.
           </DialogDescription>
         </DialogHeader>
         <FieldGroup>
@@ -455,7 +456,7 @@ function SessionKeysPage() {
     <>
       <PageHeader
         actions={<AddKeyDialog />}
-        description="Session keys sign data set, upload and delete requests for your wallet without wallet prompts. They cannot move funds."
+        description="Session keys sign data set, upload, and delete requests for your wallet without wallet prompts. They cannot withdraw or transfer funds, but they can spend your Filecoin Pay deposit on storage fees and lockups."
         title="Session keys"
       />
       <Alert>
