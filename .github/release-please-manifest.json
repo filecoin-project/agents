@@ -1,7 +1,7 @@
 {
   "packages/filecoin-cli": "0.9.0",
   "packages/filecoin-api-client": "0.5.0",
-  "packages/encryption": "0.4.0",
+  "packages/encryption": "0.5.0",
   "packages/car": "0.1.0",
   "packages/unixfs": "0.3.0",
   "apps/filecoin-api": "0.9.0",
