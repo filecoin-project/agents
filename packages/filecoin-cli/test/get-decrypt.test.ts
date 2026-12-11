@@ -34,7 +34,8 @@ import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { openDatabase } from '../src/state/db.ts'
 import { saveResource } from '../src/state/resources.ts'
-import { DFS_CAR_ACCEPT, decryptPieceCar } from '../src/storage/dag.ts'
+import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
+import { decryptPieceCar } from '../src/storage/dag-root.ts'
 import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
 import {
   API,

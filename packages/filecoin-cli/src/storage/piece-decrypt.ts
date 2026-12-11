@@ -5,14 +5,13 @@ import { type Cid, parseCid, sameCid, toCidV1 } from '@filecoin-project/unixfs'
 import * as Piece from '@filoz/synapse-core/piece'
 import { CliError } from 'clipact'
 import { ErrorCodes, notFound } from '../errors.ts'
+import type { DecryptRoot, DownloadDagResult } from './dag.ts'
 import {
   carBlockKey,
-  type DecryptRoot,
-  type DownloadDagResult,
   decryptPieceCar,
   PlainRoot,
   readPieceCarPrefix,
-} from './dag.ts'
+} from './dag-root.ts'
 import { publishStaged, writeAll } from './files.ts'
 import { fetchContent } from './get.ts'
 import { describe } from './pack.ts'
