@@ -32,6 +32,7 @@
     "./exporter": "./src/exporter.ts",
     "./hamt": "./src/hamt.ts",
     "./importer": "./src/importer.ts",
+    "./multibase": "./src/multibase.ts",
     "./murmur3": "./src/murmur3.ts",
     "./unixfs": "./src/unixfs.ts",
     "./varint": "./src/varint.ts",
@@ -58,7 +59,6 @@
     "@types/node": "catalog:",
     "ipfs-unixfs": "^14.0.0",
     "ipfs-unixfs-importer": "catalog:",
-    "multiformats": "catalog:",
     "playwright-test": "catalog:",
     "typescript": "catalog:"
   },
@@ -95,6 +95,10 @@
       "./importer": {
         "types": "./dist/importer.d.ts",
         "default": "./dist/importer.js"
+      },
+      "./multibase": {
+        "types": "./dist/multibase.d.ts",
+        "default": "./dist/multibase.js"
       },
       "./murmur3": {
         "types": "./dist/murmur3.d.ts",

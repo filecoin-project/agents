@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import * as refDagPb from '@ipld/dag-pb'
-import { CID } from 'multiformats/cid'
 import {
   canVerifyBlock,
   createCidV1,
@@ -13,6 +12,7 @@ import {
   hashBlock,
   IDENTITY_CODE,
   inlineBlockBytes,
+  parseCid,
   RAW_CODEC,
   SHA256_CODE,
   sameCid,
@@ -25,23 +25,23 @@ import { UnixFSError } from '../src/errors.ts'
 import { encodeUnixfs } from '../src/unixfs.ts'
 
 describe('CID codec', () => {
-  it('matches multiformats CID for CIDv0 and CIDv1', async () => {
-    const v1Ref = CID.parse(
-      'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
-    )
-    const v1 = decodeCid(v1Ref.bytes)
+  it('decodes and formats CIDv0 and CIDv1 consistently', async () => {
+    const v1Str = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
+    const v1Parsed = parseCid(v1Str)
+    const v1 = decodeCid(v1Parsed.bytes)
     assert.equal(v1.version, 1)
     assert.equal(v1.code, DAG_PB_CODEC)
     assert.equal(v1.multihash.code, SHA256_CODE)
     assert.equal(v1.multihash.size, 32)
-    assert.equal(v1.toString(), v1Ref.toString())
-    assert.equal(equalCidBytes(v1, v1Ref), true)
+    assert.equal(v1.toString(), v1Str)
+    assert.equal(equalCidBytes(v1, v1Parsed), true)
 
-    const v0Ref = CID.parse('QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn')
-    const v0 = decodeCid(v0Ref.bytes)
+    const v0Str = 'QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn'
+    const v0Parsed = parseCid(v0Str)
+    const v0 = decodeCid(v0Parsed.bytes)
     assert.equal(v0.version, 0)
     assert.equal(v0.code, DAG_PB_CODEC)
-    assert.equal(v0.toString(), v0Ref.toString())
+    assert.equal(v0.toString(), v0Str)
 
     // Empty raw leaf CID
     const empty = await hashBlock(new Uint8Array(0), RAW_CODEC)
@@ -55,8 +55,8 @@ describe('CID codec', () => {
     // decodeCidPrefix reads CIDv1, CIDv0, and identity CIDs embedded before payload bytes
     const payload = Uint8Array.of(0xde, 0xad, 0xbe, 0xef)
     for (const ref of [
-      v1Ref,
-      v0Ref,
+      v1Parsed,
+      v0Parsed,
       createCidV1(RAW_CODEC, Uint8Array.of(1, 2, 3), 0x00),
     ]) {
       const combined = new Uint8Array(2 + ref.bytes.length + payload.length)
@@ -71,7 +71,10 @@ describe('CID codec', () => {
     // toCidV1 and sameCid normalize CIDv0 and CIDv1 for the same block
     const v0AsV1 = toCidV1(v0)
     assert.equal(v0AsV1.version, 1)
-    assert.equal(v0AsV1.toString(), v0Ref.toV1().toString())
+    assert.equal(
+      v0AsV1.toString(),
+      'bafybeiczsscdsbs7ffqz55asqdf3smv6klcw3gofszvwlyarci47bgf354'
+    )
     assert.equal(toCidV1(v1), v1)
     assert.equal(sameCid(v0, v0AsV1), true)
     assert.equal(sameCid(v0, v1), false)
@@ -166,10 +169,10 @@ describe('CID codec', () => {
 
 describe('DAG-PB codec', () => {
   it('matches @ipld/dag-pb byte-for-byte including canonical UTF-8 link sorting', () => {
-    const cidA = CID.parse(
+    const cidA = parseCid(
       'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
     )
-    const cidB = CID.parse(
+    const cidB = parseCid(
       'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
     )
     const data = encodeUnixfs({ type: 'directory' })
@@ -189,7 +192,7 @@ describe('DAG-PB codec', () => {
       refDagPb.prepare({
         Data: data,
         Links: names.map((Name, i) => ({
-          Hash: i % 2 === 0 ? cidA : cidB,
+          Hash: (i % 2 === 0 ? cidA : cidB) as never,
           Name,
           Tsize: i * 100,
         })),
@@ -219,7 +222,7 @@ describe('DAG-PB codec', () => {
   })
 
   it('preserves full uint64 Tsize and leading U+FEFF BOM', () => {
-    const cid = CID.parse(
+    const cid = parseCid(
       'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
     )
     const huge = (1n << 62n) + 123n
@@ -233,7 +236,7 @@ describe('DAG-PB codec', () => {
   })
 
   it('rejects malformed DAG-PB structures', () => {
-    const cid = CID.parse(
+    const cid = parseCid(
       'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
     )
     const validLink = encodeDagPb({
@@ -286,7 +289,7 @@ describe('DAG-PB codec', () => {
   })
 
   it('validates link order when sortLinks is false', () => {
-    const cid = CID.parse(
+    const cid = parseCid(
       'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
     )
     // Unsorted links with sortLinks: false must be rejected
