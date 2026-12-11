@@ -16,7 +16,6 @@ import {
   RAW_CODEC,
   sha256,
 } from '@filecoin-project/unixfs'
-import { decode as cborDecode, encode as cborEncode } from '@ipld/dag-cbor'
 import {
   DEFAULT_MAX_METADATA_BYTES,
   emitInnerCar,
@@ -48,17 +47,11 @@ type Block = { cid: Cid; bytes: Uint8Array }
 /** A CARv1 of `blocks` in the given order. */
 function car(root: Cid | Cid[], blocks: readonly Block[]): Uint8Array {
   const parts: Uint8Array[] = [
-    Array.isArray(root) ? multiRootHeader(root) : encodeCarHeader([root]),
+    encodeCarHeader(Array.isArray(root) ? root : [root]),
   ]
   for (const { cid, bytes } of blocks)
     parts.push(encodeVarint(cid.bytes.length + bytes.length), cid.bytes, bytes)
   return concat(parts)
-}
-
-/** A CARv1 header with several roots, which the inner CAR never has. */
-function multiRootHeader(roots: Cid[]): Uint8Array {
-  const body = cborEncode({ roots, version: 1 })
-  return concat([encodeVarint(body.length), body])
 }
 
 /** Plan `tree` and return the plan, the emitted inner CAR, and its blocks by CID string. */
@@ -901,10 +894,12 @@ describe('pass 2 checks every place a leaf is used', () => {
   test('refuse a CAR header with a key the profile never writes, as openArchive does', async () => {
     const { bytes } = await packed({ f: 'abc' })
     const [length, size] = readVarint(bytes, 0) ?? [0, 0]
-    const header = cborDecode(bytes.subarray(size, size + length)) as {
-      roots: Cid[]
-    }
-    const body = cborEncode({ extra: 1, roots: header.roots, version: 1 })
+    assert.equal(bytes[size], 0xa2)
+    // Rewrite canonical CBOR map(2) { roots, version: 1 } into map(3) { extra: 1, roots, version: 1 }.
+    const body = concat([
+      Uint8Array.from([0xa3, 0x65, ...new TextEncoder().encode('extra'), 0x01]),
+      bytes.subarray(size + 1, size + length),
+    ])
     await refuses(
       concat([encodeVarint(body.length), body, bytes.subarray(size + length)]),
       'not-metadata-first'
