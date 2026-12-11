@@ -38,6 +38,9 @@ jobs:
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
       paths_released: ${{ steps.release.outputs.paths_released }}
+      cli_release_created: ${{ steps.release.outputs['packages/filecoin-cli--release_created'] }}
+      cli_tag_name: ${{ steps.release.outputs['packages/filecoin-cli--tag_name'] }}
+      cli_version: ${{ steps.release.outputs['packages/filecoin-cli--version'] }}
     steps:
       # Opens or updates the release pull request, and tags and creates the
       # GitHub releases when that pull request merges. Pull requests opened
@@ -100,3 +103,163 @@ jobs:
             mapfile -t filters < <(jq -r '.[] | "--filter=./" + .' <<< "$PATHS_RELEASED")
           fi
           pnpm -r "${filters[@]}" publish --provenance --no-git-checks
+
+  # bun compile (AOT) does not cross-compile, so each target builds and
+  # smoke-tests its own native executable before uploading an artifact.
+  cli-binaries:
+    name: Build CLI binary (${{ matrix.target }})
+    needs: release-please
+    if: >-
+      !cancelled() && (
+        needs.release-please.outputs.cli_release_created == 'true' ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.package == 'packages/filecoin-cli'
+        )
+      )
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: darwin-x64
+            runner: macos-15-intel
+          - target: windows-x64
+            runner: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm, Node.js, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          require-lockfile: true
+
+      # bun compile AOT requires Bun 1.5; pin a 1.5.x release once stable ships.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+
+      - name: Compile standalone executable
+        run: pnpm turbo run compile --filter=filecoin
+
+      - name: Smoke-test compiled executable
+        run: pnpm --filter filecoin smoke
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: filecoin-cli-${{ matrix.target }}
+          path: packages/filecoin-cli/dist-bin/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Attaches binaries, checksums, and provenance to the versioned GitHub
+  # release, then updates the `filecoin-cli-latest` manifest last (after npm
+  # and all binaries are ready) so `install.sh` and `filecoin upgrade` never
+  # announce an incomplete release.
+  cli-release:
+    name: Publish CLI binaries and manifest
+    needs: [release-please, publish, cli-binaries]
+    if: >-
+      !cancelled() &&
+      needs.publish.result == 'success' &&
+      needs.cli-binaries.result == 'success' && (
+        needs.release-please.outputs.cli_release_created == 'true' ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.ref == 'refs/heads/main' &&
+          inputs.package == 'packages/filecoin-cli'
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm, Node.js, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          require-lockfile: true
+
+      - name: Download compiled binary artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: filecoin-cli-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums.txt and latest.json
+        id: manifest
+        env:
+          CLI_VERSION: ${{ needs.release-please.outputs.cli_version }}
+          CLI_TAG: ${{ needs.release-please.outputs.cli_tag_name }}
+        run: |
+          set -euo pipefail
+          version="${CLI_VERSION:-$(node -p "require('./packages/filecoin-cli/package.json').version")}"
+          tag="${CLI_TAG:-filecoin-cli-v$version}"
+          node packages/filecoin-cli/scripts/release-manifest.ts \
+            --dir release-assets \
+            --version "$version" \
+            --tag "$tag" \
+            --repo "$GITHUB_REPOSITORY"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance for binaries
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release-assets/filecoin-*
+            release-assets/checksums.txt
+
+      - name: Upload binaries and checksums to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.manifest.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" \
+            release-assets/filecoin-* \
+            release-assets/checksums.txt \
+            release-assets/latest.json \
+            --clobber
+
+      - name: Publish latest.json to filecoin-cli-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.manifest.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes="Latest release manifest for \`filecoin-cli\` (currently \`$TAG\`). Served at https://api.filecoin.io/latest.json."
+          if gh release view filecoin-cli-latest >/dev/null 2>&1; then
+            gh release upload filecoin-cli-latest release-assets/latest.json --clobber
+            gh release edit filecoin-cli-latest \
+              --title "filecoin-cli latest manifest" \
+              --notes "$notes" \
+              --latest=false
+          else
+            gh release create filecoin-cli-latest release-assets/latest.json \
+              --target main \
+              --title "filecoin-cli latest manifest" \
+              --notes "$notes" \
+              --latest=false
+          fi
