@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import * as refDagPb from '@ipld/dag-pb'
+import { assert, describe, expect, it } from 'vitest'
 import {
   canVerifyBlock,
   createCidV1,
@@ -29,28 +28,28 @@ describe('CID codec', () => {
     const v1Str = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
     const v1Parsed = parseCid(v1Str)
     const v1 = decodeCid(v1Parsed.bytes)
-    assert.equal(v1.version, 1)
-    assert.equal(v1.code, DAG_PB_CODEC)
-    assert.equal(v1.multihash.code, SHA256_CODE)
-    assert.equal(v1.multihash.size, 32)
-    assert.equal(v1.toString(), v1Str)
-    assert.equal(equalCidBytes(v1, v1Parsed), true)
+    assert.strictEqual(v1.version, 1)
+    assert.strictEqual(v1.code, DAG_PB_CODEC)
+    assert.strictEqual(v1.multihash.code, SHA256_CODE)
+    assert.strictEqual(v1.multihash.size, 32)
+    assert.strictEqual(v1.toString(), v1Str)
+    assert.strictEqual(equalCidBytes(v1, v1Parsed), true)
 
     const v0Str = 'QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn'
     const v0Parsed = parseCid(v0Str)
     const v0 = decodeCid(v0Parsed.bytes)
-    assert.equal(v0.version, 0)
-    assert.equal(v0.code, DAG_PB_CODEC)
-    assert.equal(v0.toString(), v0Str)
+    assert.strictEqual(v0.version, 0)
+    assert.strictEqual(v0.code, DAG_PB_CODEC)
+    assert.strictEqual(v0.toString(), v0Str)
 
     // Empty raw leaf CID
     const empty = await hashBlock(new Uint8Array(0), RAW_CODEC)
-    assert.equal(
+    assert.strictEqual(
       empty.toString(),
       'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
     )
     const rebuilt = createCidV1(RAW_CODEC, empty.multihash.digest)
-    assert.equal(rebuilt.toString(), empty.toString())
+    assert.strictEqual(rebuilt.toString(), empty.toString())
 
     // decodeCidPrefix reads CIDv1, CIDv0, and identity CIDs embedded before payload bytes
     const payload = Uint8Array.of(0xde, 0xad, 0xbe, 0xef)
@@ -63,31 +62,32 @@ describe('CID codec', () => {
       combined.set(ref.bytes, 2)
       combined.set(payload, 2 + ref.bytes.length)
       const { cid, nextOffset } = decodeCidPrefix(combined, 2)
-      assert.equal(cid.toString(), ref.toString())
-      assert.equal(nextOffset, 2 + ref.bytes.length)
+      assert.strictEqual(cid.toString(), ref.toString())
+      assert.strictEqual(nextOffset, 2 + ref.bytes.length)
       assert.deepEqual(combined.subarray(nextOffset), payload)
     }
 
     // toCidV1 and sameCid normalize CIDv0 and CIDv1 for the same block
     const v0AsV1 = toCidV1(v0)
-    assert.equal(v0AsV1.version, 1)
-    assert.equal(
+    assert.strictEqual(v0AsV1.version, 1)
+    assert.strictEqual(
       v0AsV1.toString(),
       'bafybeiczsscdsbs7ffqz55asqdf3smv6klcw3gofszvwlyarci47bgf354'
     )
-    assert.equal(toCidV1(v1), v1)
-    assert.equal(sameCid(v0, v0AsV1), true)
-    assert.equal(sameCid(v0, v1), false)
+    assert.strictEqual(toCidV1(v1), v1)
+    assert.strictEqual(sameCid(v0, v0AsV1), true)
+    assert.strictEqual(sameCid(v0, v1), false)
   })
 
   it('verifies sha2-256 and identity blocks and rejects mismatches or unsupported hashes', async () => {
     const small = new TextEncoder().encode('hello block')
     const smallCid = await hashBlock(small, RAW_CODEC)
-    assert.equal(canVerifyBlock(smallCid), true)
-    assert.equal(inlineBlockBytes(smallCid), undefined)
+    assert.strictEqual(canVerifyBlock(smallCid), true)
+    assert.strictEqual(inlineBlockBytes(smallCid), undefined)
     await verifyBlock(smallCid, small)
-    await assert.rejects(
-      () => verifyBlock(smallCid, new Uint8Array([1, 2, 3])),
+    await expect(() =>
+      verifyBlock(smallCid, new Uint8Array([1, 2, 3]))
+    ).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'block-mismatch'
     )
@@ -97,8 +97,7 @@ describe('CID codec', () => {
     await verifyBlock(largeCid, large)
     const badLarge = large.slice()
     badLarge[0] = 0x43
-    await assert.rejects(
-      () => verifyBlock(largeCid, badLarge),
+    await expect(() => verifyBlock(largeCid, badLarge)).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'block-mismatch'
     )
@@ -106,23 +105,23 @@ describe('CID codec', () => {
     // Identity CID
     const inlineData = new TextEncoder().encode('inline')
     const idCid = createCidV1(RAW_CODEC, inlineData, IDENTITY_CODE)
-    assert.equal(canVerifyBlock(idCid), true)
-    assert.equal(
+    assert.strictEqual(canVerifyBlock(idCid), true)
+    assert.strictEqual(
       equalBytes(inlineBlockBytes(idCid) as Uint8Array, inlineData),
       true
     )
     await verifyBlock(idCid, inlineData)
-    await assert.rejects(
-      () => verifyBlock(idCid, new Uint8Array([0])),
+    await expect(() =>
+      verifyBlock(idCid, new Uint8Array([0]))
+    ).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'block-mismatch'
     )
 
     // Unsupported multihash (e.g. blake2b-256 = 0xb220)
     const blakeCid = createCidV1(RAW_CODEC, new Uint8Array(32), 0xb220)
-    assert.equal(canVerifyBlock(blakeCid), false)
-    await assert.rejects(
-      () => verifyBlock(blakeCid, small),
+    assert.strictEqual(canVerifyBlock(blakeCid), false)
+    await expect(() => verifyBlock(blakeCid, small)).rejects.toSatisfy(
       (err: unknown) => err instanceof UnixFSError && err.code === 'unsupported'
     )
   })
@@ -142,25 +141,29 @@ describe('CID codec', () => {
       // Non-minimal digest length varint
       new Uint8Array([0x01, 0x55, 0x12, 0x80, 0x00]),
     ]) {
-      assert.throws(
-        () => decodeCid(bad),
-        (err: unknown) =>
-          err instanceof UnixFSError && err.code === 'invalid-cid'
+      expect(() => decodeCid(bad)).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-cid'
+        )
       )
-      assert.throws(
-        () => encodeDagPb({ links: [{ hash: bad, name: 'x', tsize: 1n }] }),
-        (err: unknown) =>
-          err instanceof UnixFSError && err.code === 'invalid-cid'
+      expect(() =>
+        encodeDagPb({ links: [{ hash: bad, name: 'x', tsize: 1n }] })
+      ).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-cid'
+        )
       )
     }
   })
 
   it('computes SHA-256 digests via WebCrypto', async () => {
-    assert.equal(
+    assert.strictEqual(
       (await sha256(new Uint8Array(0))).toHex(),
       'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
     )
-    assert.equal(
+    assert.strictEqual(
       (await sha256(new TextEncoder().encode('abc'))).toHex(),
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
     )
@@ -199,7 +202,7 @@ describe('DAG-PB codec', () => {
       })
     )
     assert.deepEqual(ours, ref)
-    assert.equal(
+    assert.strictEqual(
       dagPbEncodedLength({
         data,
         links: names.map((name, i) => ({
@@ -231,8 +234,8 @@ describe('DAG-PB codec', () => {
       links: [{ hash: cid, name: '\uFEFFreport.txt', tsize: huge }],
     })
     const decoded = decodeDagPb(bytes)
-    assert.equal(decoded.links[0]?.name, '\uFEFFreport.txt')
-    assert.equal(decoded.links[0]?.tsize, huge)
+    assert.strictEqual(decoded.links[0]?.name, '\uFEFFreport.txt')
+    assert.strictEqual(decoded.links[0]?.tsize, huge)
   })
 
   it('rejects malformed DAG-PB structures', () => {
@@ -244,10 +247,13 @@ describe('DAG-PB codec', () => {
     })
 
     // Duplicate Data
-    assert.throws(
-      () => decodeDagPb(new Uint8Array([0x0a, 0x01, 0x00, 0x0a, 0x01, 0x00])),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+    expect(() =>
+      decodeDagPb(new Uint8Array([0x0a, 0x01, 0x00, 0x0a, 0x01, 0x00]))
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+      )
     )
 
     // Interleaved Links -> Data -> Links
@@ -255,17 +261,21 @@ describe('DAG-PB codec', () => {
     interleaved.set(validLink, 0)
     interleaved.set([0x0a, 0x01, 0x00], validLink.length)
     interleaved.set(validLink, validLink.length + 3)
-    assert.throws(
-      () => decodeDagPb(interleaved),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+    expect(() => decodeDagPb(interleaved)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+      )
     )
 
     // PBLink missing Hash
-    assert.throws(
-      () => decodeDagPb(new Uint8Array([0x12, 0x03, 0x12, 0x01, 0x61])),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+    expect(() =>
+      decodeDagPb(new Uint8Array([0x12, 0x03, 0x12, 0x01, 0x61]))
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+      )
     )
 
     // Invalid UTF-8 in PBLink Name
@@ -281,10 +291,11 @@ describe('DAG-PB codec', () => {
     badUtf8Link[p++] = 0x02
     badUtf8Link[p++] = 0xff
     badUtf8Link[p++] = 0xfe
-    assert.throws(
-      () => decodeDagPb(badUtf8Link),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-utf8'
+    expect(() => decodeDagPb(badUtf8Link)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-utf8'
+      )
     )
   })
 
@@ -293,19 +304,21 @@ describe('DAG-PB codec', () => {
       'bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku'
     )
     // Unsorted links with sortLinks: false must be rejected
-    assert.throws(
-      () =>
-        encodeDagPb(
-          {
-            links: [
-              { hash: cid, name: 'b', tsize: 1n },
-              { hash: cid, name: 'a', tsize: 1n },
-            ],
-          },
-          { sortLinks: false }
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+    expect(() =>
+      encodeDagPb(
+        {
+          links: [
+            { hash: cid, name: 'b', tsize: 1n },
+            { hash: cid, name: 'a', tsize: 1n },
+          ],
+        },
+        { sortLinks: false }
+      )
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+      )
     )
 
     // Pre-sorted and equal unnamed links are accepted in order

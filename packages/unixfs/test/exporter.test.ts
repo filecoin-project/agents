@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { assert, describe, expect, it } from 'vitest'
 import { type Cid, DAG_PB_CODEC, hashBlock, RAW_CODEC } from '../src/cid.ts'
 import { encodeDagPb } from '../src/dag-pb.ts'
 import { UnixFSError } from '../src/errors.ts'
@@ -62,8 +61,8 @@ describe('UnixFS exporter', () => {
     })
 
     const node = decodeUnixfsNode(root.cid, store.get(root.cid))
-    assert.equal(node.kind, 'file')
-    assert.equal(node.size, payload.length)
+    assert.ok(node.kind === 'file')
+    assert.strictEqual(node.size, payload.length)
 
     // Full read
     assert.deepEqual(await collect(readUnixfsFile(store, node)), payload)
@@ -102,8 +101,8 @@ describe('UnixFS exporter', () => {
         { start: 10, end: 10 }
       )
     )
-    assert.equal(empty.length, 0)
-    assert.equal(touched, false)
+    assert.strictEqual(empty.length, 0)
+    assert.strictEqual(touched, false)
   })
 
   it('resolves paths and lists entries across flat and HAMT-sharded directories', async () => {
@@ -122,27 +121,30 @@ describe('UnixFS exporter', () => {
     assert.ok(rootCid)
 
     const dir = await resolveUnixfs(store, rootCid, ['dir'])
-    assert.equal(dir.kind, 'directory')
-    assert.equal(dir.fanout, 256)
+    assert.ok(dir.kind === 'directory')
+    assert.strictEqual(dir.fanout, 256)
 
     // Direct HAMT lookup
     const targetCid = await lookupDirectory(store, dir, 'file-077.txt')
     assert.ok(targetCid)
     const targetNode = decodeUnixfsNode(targetCid, store.get(targetCid))
-    assert.equal(targetNode.kind, 'file')
-    assert.equal(
+    assert.ok(targetNode.kind === 'file')
+    assert.strictEqual(
       new TextDecoder().decode(
         await collect(readUnixfsFile(store, targetNode))
       ),
       'content-77'
     )
-    assert.equal(await lookupDirectory(store, dir, 'missing.txt'), undefined)
+    assert.strictEqual(
+      await lookupDirectory(store, dir, 'missing.txt'),
+      undefined
+    )
 
     // Full sorted listing
     const all = await listDirectory(store, dir)
-    assert.equal(all.length, 120)
-    assert.equal(all[0]?.name, 'file-000.txt')
-    assert.equal(all[119]?.name, 'file-119.txt')
+    assert.strictEqual(all.length, 120)
+    assert.strictEqual(all[0]?.name, 'file-000.txt')
+    assert.strictEqual(all[119]?.name, 'file-119.txt')
 
     // Entry budget truncates cleanly
     const budget: ListDirectoryBudget = {
@@ -151,16 +153,18 @@ describe('UnixFS exporter', () => {
       truncated: false,
     }
     const partial = await listDirectory(store, dir, { budget })
-    assert.equal(partial.length, 10)
-    assert.equal(budget.truncated, true)
+    assert.strictEqual(partial.length, 10)
+    assert.strictEqual(budget.truncated, true)
 
     // Missing path segment and traversing through a file reject with not-found
-    await assert.rejects(
-      () => resolveUnixfs(store, rootCid, ['dir', 'nope']),
+    await expect(() =>
+      resolveUnixfs(store, rootCid, ['dir', 'nope'])
+    ).rejects.toSatisfy(
       (err: unknown) => err instanceof UnixFSError && err.code === 'not-found'
     )
-    await assert.rejects(
-      () => resolveUnixfs(store, rootCid, ['dir', 'file-000.txt', 'child']),
+    await expect(() =>
+      resolveUnixfs(store, rootCid, ['dir', 'file-000.txt', 'child'])
+    ).rejects.toSatisfy(
       (err: unknown) => err instanceof UnixFSError && err.code === 'not-found'
     )
   })
@@ -172,21 +176,24 @@ describe('UnixFS exporter', () => {
 
     // Raw block decodes as a single-block file
     const rawNode = decodeUnixfsNode(rawCid, rawBytes)
-    assert.equal(rawNode.kind, 'file')
-    assert.equal(rawNode.size, 3)
+    assert.ok(rawNode.kind === 'file')
+    assert.strictEqual(rawNode.size, 3)
 
     // Non-raw, non-dag-pb codecs (such as dag-cbor 0x71) are rejected as unsupported
     const cborCid = await hashBlock(rawBytes, 0x71)
-    assert.throws(
-      () => decodeUnixfsNode(cborCid, rawBytes),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'unsupported'
+    expect(() => decodeUnixfsNode(cborCid, rawBytes)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'unsupported'
+      )
     )
 
     // Non-UnixFS dag-pb
-    assert.throws(
-      () => decodeUnixfsNode(pbCid, encodeDagPb({ links: [] })),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+    expect(() => decodeUnixfsNode(pbCid, encodeDagPb({ links: [] }))).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-dag-pb'
+      )
     )
 
     // Symlink decodes as a symlink node
@@ -201,20 +208,23 @@ describe('UnixFS exporter', () => {
         links: [],
       })
     )
-    assert.equal(symlinkNode.kind, 'symlink')
+    assert.ok(symlinkNode.kind === 'symlink')
     assert.deepEqual(symlinkNode.target, symlinkTarget)
 
     // Metadata UnixFS nodes are unsupported
-    assert.throws(
-      () =>
-        decodeUnixfsNode(
-          pbCid,
-          encodeDagPb({
-            data: encodeUnixfs({ type: 'metadata' }),
-            links: [],
-          })
-        ),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'unsupported'
+    expect(() =>
+      decodeUnixfsNode(
+        pbCid,
+        encodeDagPb({
+          data: encodeUnixfs({ type: 'metadata' }),
+          links: [],
+        })
+      )
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'unsupported'
+      )
     )
 
     // Bad HAMT fanout and hashType
@@ -227,28 +237,31 @@ describe('UnixFS exporter', () => {
         }),
         links: [],
       })
-      assert.throws(
-        () => decodeUnixfsNode(pbCid, shard),
+      expect(() => decodeUnixfsNode(pbCid, shard)).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-hamt'
+        )
+      )
+    }
+    expect(() =>
+      decodeUnixfsNode(
+        pbCid,
+        encodeDagPb({
+          data: encodeUnixfs({
+            type: 'hamt-sharded-directory',
+            data: new Uint8Array([0]),
+            fanout: 256n,
+            hashType: 0x12n,
+          }),
+          links: [],
+        })
+      )
+    ).toThrow(
+      expect.toSatisfy(
         (err: unknown) =>
           err instanceof UnixFSError && err.code === 'invalid-hamt'
       )
-    }
-    assert.throws(
-      () =>
-        decodeUnixfsNode(
-          pbCid,
-          encodeDagPb({
-            data: encodeUnixfs({
-              type: 'hamt-sharded-directory',
-              data: new Uint8Array([0]),
-              fanout: 256n,
-              hashType: 0x12n,
-            }),
-            links: [],
-          })
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-hamt'
     )
 
     // Mismatched fileSize vs blockSizes
@@ -258,27 +271,31 @@ describe('UnixFS exporter', () => {
     )
     const forged = new Uint8Array(forgedData)
     forged[at + 1] = 9
-    assert.throws(
-      () =>
-        decodeUnixfsNode(
-          pbCid,
-          encodeDagPb({ data: forged, links: [{ hash: rawCid, tsize: 5 }] })
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-unixfs'
+    expect(() =>
+      decodeUnixfsNode(
+        pbCid,
+        encodeDagPb({ data: forged, links: [{ hash: rawCid, tsize: 5 }] })
+      )
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-unixfs'
+      )
     )
 
     // File size past MAX_SAFE_INTEGER
-    assert.throws(
-      () =>
-        decodeUnixfsNode(
-          pbCid,
-          encodeDagPb({
-            data: encodeUnixfs({ type: 'file', blockSizes: [1n << 60n] }),
-            links: [{ hash: rawCid, tsize: 1 }],
-          })
-        ),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    expect(() =>
+      decodeUnixfsNode(
+        pbCid,
+        encodeDagPb({
+          data: encodeUnixfs({ type: 'file', blockSizes: [1n << 60n] }),
+          links: [{ hash: rawCid, tsize: 1 }],
+        })
+      )
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+      )
     )
 
     // Unsafe directory entry names are skipped
@@ -293,7 +310,7 @@ describe('UnixFS exporter', () => {
         })),
       })
     )
-    assert.equal(dirtyDir.kind, 'directory')
+    assert.ok(dirtyDir.kind === 'directory')
     const listed = await listDirectory(
       {
         get() {
@@ -315,9 +332,10 @@ describe('UnixFS exporter', () => {
         links: [{ hash: rawCid, tsize: 10 }],
       })
     )
-    assert.equal(badParent.kind, 'file')
-    await assert.rejects(
-      () => collect(readUnixfsFile({ get: () => rawBytes }, badParent)),
+    assert.ok(badParent.kind === 'file')
+    await expect(() =>
+      collect(readUnixfsFile({ get: () => rawBytes }, badParent))
+    ).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'invalid-unixfs'
     )
@@ -340,7 +358,7 @@ describe('UnixFS exporter', () => {
     })
     const rootCid = await hashBlock(rootBytes, DAG_PB_CODEC)
     const node = decodeUnixfsNode(rootCid, rootBytes)
-    assert.equal(node.kind, 'file')
+    assert.ok(node.kind === 'file')
 
     const map = new Map<string, Uint8Array>([
       [cidA.toString(), a],

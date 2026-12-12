@@ -47,9 +47,9 @@
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "pnpm test:node && pnpm test:browser",
-    "test:node": "node --test 'test/**/*.test.ts'",
-    "test:browser": "pw-test 'test/**/*.test.ts'",
+    "test": "vitest run",
+    "test:node": "vitest run --project node",
+    "test:browser": "vitest run --project browser",
     "lint": "biome check .",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
@@ -59,8 +59,8 @@
     "@types/node": "catalog:",
     "ipfs-unixfs": "^14.0.0",
     "ipfs-unixfs-importer": "17.1.1",
-    "playwright-test": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "engines": {
     "node": ">=24"
