@@ -54,10 +54,7 @@ jobs:
         uses: ./.github/actions/setup-chromium
 
       - name: Build and run checks
-        run: pnpm turbo run build typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin
-
-      - name: Run filecoin-page browser and end-to-end tests
-        run: pnpm test:browser --filter=filecoin-page
+        run: pnpm turbo run build typecheck test lint test:e2e && pnpm lint:root && pnpm check:skills && pnpm check:plugin
 
       - name: Save Turborepo cache
         if: github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true'
