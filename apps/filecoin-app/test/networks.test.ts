@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import { CreateDataSetPermission } from '@filoz/synapse-core/session-key'
+import { describe, it } from 'vitest'
 import {
   isNetwork,
   networkForChainId,

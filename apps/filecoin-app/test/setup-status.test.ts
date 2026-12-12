@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import { maxUint256, parseUnits } from 'viem'
+import { describe, it } from 'vitest'
 import { SCOPE_PERMISSIONS } from '../src/lib/setup-request.ts'
 import {
   approvalState,

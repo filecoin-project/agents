@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it } from 'vitest'
 import type { Schemas } from '../src/lib/api/client.ts'
 import { indexedBlock, waitForIndexer } from '../src/lib/api/indexer.ts'
 
