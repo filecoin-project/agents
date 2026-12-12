@@ -84,8 +84,8 @@ jobs:
       - name: Probe production
         run: |
           for attempt in $(seq 1 12); do
-            if curl --fail --show-error --silent "$PRODUCTION_URL/" \
-              | grep -q '/_fp/assets/'; then
+            if html="$(curl --fail --show-error --silent "$PRODUCTION_URL/")" &&
+              grep -q '/_fp/assets/' <<< "$html"; then
               exit 0
             fi
             echo "attempt $attempt failed, retrying in 15s"
