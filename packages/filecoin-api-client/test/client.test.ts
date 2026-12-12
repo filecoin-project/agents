@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import { ApiError, createApiClient, unwrap } from '@filecoin-project/api-client'
+import { describe, it } from 'vitest'
 
 /** Client whose `fetch` answers every request with `response`. */
 function clientReturning(response: Response) {
