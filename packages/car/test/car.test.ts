@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import {
   type Cid,
   createCidV1,
@@ -11,6 +9,7 @@ import {
 } from '@filecoin-project/unixfs'
 import { CarReader as RefCarReader, CarWriter as RefCarWriter } from '@ipld/car'
 import { encode as refCborEncode } from '@ipld/dag-cbor'
+import { assert, describe, expect, it } from 'vitest'
 import {
   CarError,
   type CarIndexEntry,
@@ -91,11 +90,11 @@ describe('CARv1 header codec', () => {
       const refCar = await encodeWithRef(roots, [])
       const ours = encodeCarHeader(roots)
       assert.deepEqual(ours, refCar)
-      assert.equal(carHeaderLength(roots), refCar.length)
+      assert.strictEqual(carHeaderLength(roots), refCar.length)
 
       const { header, nextOffset } = decodeCarHeader(ours)
-      assert.equal(header.version, 1)
-      assert.equal(nextOffset, ours.length)
+      assert.strictEqual(header.version, 1)
+      assert.strictEqual(nextOffset, ours.length)
       assert.deepEqual(
         header.roots.map((r) => r.toString()),
         roots.map((r) => r.toString())
@@ -123,41 +122,50 @@ describe('CARv1 header codec', () => {
       ...root.bytes,
     ])
     const decoded = decodeCarHeaderBody(bodyVersionFirst)
-    assert.equal(decoded.version, 1)
-    assert.equal(decoded.roots.length, 1)
-    assert.equal(decoded.roots[0]?.toString(), root.toString())
+    assert.strictEqual(decoded.version, 1)
+    assert.strictEqual(decoded.roots.length, 1)
+    assert.strictEqual(decoded.roots[0]?.toString(), root.toString())
 
     // CARv2 pragma: `{ version: 2 }` -> unsupported-version.
     const carV2Pragma = refCborEncode({ version: 2 })
-    assert.throws(
-      () => decodeCarHeaderBody(carV2Pragma),
-      (err: unknown) =>
-        err instanceof CarError &&
-        err.code === 'unsupported-version' &&
-        /Invalid CAR version: 2 \(expected 1\)/.test(err.message)
+    expect(() => decodeCarHeaderBody(carV2Pragma)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError &&
+          err.code === 'unsupported-version' &&
+          /Invalid CAR version: 2 \(expected 1\)/.test(err.message)
+      )
     )
 
     // Unknown extra key -> invalid-header.
     const extraKey = refCborEncode({ extra: 1, roots: [root], version: 1 })
-    assert.throws(
-      () => decodeCarHeaderBody(extraKey),
-      (err: unknown) => err instanceof CarError && err.code === 'invalid-header'
+    expect(() => decodeCarHeaderBody(extraKey)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError && err.code === 'invalid-header'
+      )
     )
 
     // Missing roots or missing version -> invalid-header.
-    assert.throws(
-      () => decodeCarHeaderBody(refCborEncode({ version: 1 })),
-      (err: unknown) => err instanceof CarError && err.code === 'invalid-header'
+    expect(() => decodeCarHeaderBody(refCborEncode({ version: 1 }))).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError && err.code === 'invalid-header'
+      )
     )
-    assert.throws(
-      () => decodeCarHeaderBody(refCborEncode({ roots: [root] })),
-      (err: unknown) => err instanceof CarError && err.code === 'invalid-header'
+    expect(() => decodeCarHeaderBody(refCborEncode({ roots: [root] }))).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError && err.code === 'invalid-header'
+      )
     )
 
     // Non-map CBOR -> invalid-header.
-    assert.throws(
-      () => decodeCarHeaderBody(refCborEncode([1, 2, 3])),
-      (err: unknown) => err instanceof CarError && err.code === 'invalid-header'
+    expect(() => decodeCarHeaderBody(refCborEncode([1, 2, 3]))).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError && err.code === 'invalid-header'
+      )
     )
 
     // Trailing bytes after valid CBOR map -> invalid-header.
@@ -166,21 +174,24 @@ describe('CARv1 header codec', () => {
     const withTrail = new Uint8Array(bodyLen + 1)
     withTrail.set(valid.subarray(prefixLen), 0)
     withTrail[bodyLen] = 0x00
-    assert.throws(
-      () => decodeCarHeaderBody(withTrail),
-      (err: unknown) => err instanceof CarError && err.code === 'invalid-header'
+    expect(() => decodeCarHeaderBody(withTrail)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError && err.code === 'invalid-header'
+      )
     )
 
     // Header over maxHeaderBytes -> header-too-large before reading body.
     const oversized = new Uint8Array([0x81, 0x80, 0x04]) // 65537
-    assert.throws(
-      () => decodeCarHeader(oversized, { maxHeaderBytes: 65536 }),
-      (err: unknown) =>
-        err instanceof CarError &&
-        err.code === 'header-too-large' &&
-        /CAR header of length 65537 exceeds maxAllowedHeaderSize of 65536/.test(
-          err.message
-        )
+    expect(() => decodeCarHeader(oversized, { maxHeaderBytes: 65536 })).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof CarError &&
+          err.code === 'header-too-large' &&
+          /CAR header of length 65537 exceeds maxAllowedHeaderSize of 65536/.test(
+            err.message
+          )
+      )
     )
   })
 })
@@ -212,7 +223,7 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
 
     assert.deepEqual(encoded, refBytes)
     assert.deepEqual(streamed, refBytes)
-    assert.equal(carByteLength(roots, blocks), refBytes.length)
+    assert.strictEqual(carByteLength(roots, blocks), refBytes.length)
 
     // Verify @ipld/car reads our output cleanly.
     const refReader = await RefCarReader.fromBytes(encoded)
@@ -227,14 +238,14 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
       sync.roots.map((r) => r.toString()),
       roots.map((r) => r.toString())
     )
-    assert.equal(sync.blocks.length, blocks.length)
+    assert.strictEqual(sync.blocks.length, blocks.length)
     for (let i = 0; i < blocks.length; i++) {
       const expected = blocks[i]
       const actual = sync.blocks[i]
       assert.ok(expected && actual)
-      assert.equal(actual.cid.toString(), expected.cid.toString())
+      assert.strictEqual(actual.cid.toString(), expected.cid.toString())
       assert.deepEqual(actual.bytes, expected.bytes)
-      assert.equal(
+      assert.strictEqual(
         carSectionLength(expected.cid, expected.bytes.length),
         encodeCarSection(expected.cid, expected.bytes).length
       )
@@ -269,12 +280,12 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
       for await (const block of reader.blocks()) {
         got.push({ cid: block.cid.toString(), bytes: block.bytes })
       }
-      assert.equal(got.length, blocks.length)
+      assert.strictEqual(got.length, blocks.length)
       for (let i = 0; i < blocks.length; i++) {
         const expected = blocks[i]
         const actual = got[i]
         assert.ok(expected && actual)
-        assert.equal(actual.cid, expected.cid.toString())
+        assert.strictEqual(actual.cid, expected.cid.toString())
         assert.deepEqual(actual.bytes, expected.bytes)
       }
     }
@@ -294,13 +305,13 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
     })
     let count = 0
     for await (const block of readCar(stream)) {
-      assert.equal(block.cid.toString(), firstBlock.cid.toString())
+      assert.strictEqual(block.cid.toString(), firstBlock.cid.toString())
       count++
       break
     }
-    assert.equal(count, 1)
-    assert.equal(cancelled, true)
-    assert.equal(stream.locked, false)
+    assert.strictEqual(count, 1)
+    assert.strictEqual(cancelled, true)
+    assert.strictEqual(stream.locked, false)
 
     // Incremental CarIndexer across chunk sizes (1-byte, 19-byte, whole).
     for (const chunkSize of [1, 19, encoded.length]) {
@@ -311,19 +322,19 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
           entries.push(entry)
         )
       }
-      assert.equal(indexer.failed, false)
-      assert.equal(indexer.complete, true)
+      assert.strictEqual(indexer.failed, false)
+      assert.strictEqual(indexer.complete, true)
       assert.deepEqual(
         indexer.roots?.map((r) => r.toString()),
         roots.map((r) => r.toString())
       )
-      assert.equal(entries.length, blocks.length)
+      assert.strictEqual(entries.length, blocks.length)
       for (let i = 0; i < blocks.length; i++) {
         const expected = blocks[i]
         const entry = entries[i]
         assert.ok(expected && entry)
-        assert.equal(entry.cid.toString(), expected.cid.toString())
-        assert.equal(entry.length, expected.bytes.length)
+        assert.strictEqual(entry.cid.toString(), expected.cid.toString())
+        assert.strictEqual(entry.length, expected.bytes.length)
         assert.deepEqual(
           encoded.subarray(entry.offset, entry.offset + entry.length),
           expected.bytes
@@ -347,8 +358,7 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
     const reader = await openCar(oversizedSection, {
       maxSectionBytes: 8 * 1024 * 1024,
     })
-    await assert.rejects(
-      () => reader.next(),
+    await expect(() => reader.next()).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof CarError &&
         err.code === 'section-too-large' &&
@@ -359,26 +369,26 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
 
     // Non-minimal section varint (0x81 0x00 instead of 0x01).
     const nonMinimal = new Uint8Array([...header, 0x81, 0x00, 0x00])
-    await assert.rejects(
-      async () => {
-        for await (const _ of readCar(nonMinimal)) {
-          // never reached
-        }
-      },
+    await expect(async () => {
+      for await (const _ of readCar(nonMinimal)) {
+        // never reached
+      }
+    }).rejects.toSatisfy(
       (err: unknown) => err instanceof CarError && err.code === 'invalid-varint'
     )
 
     // Truncated inside a section.
     const valid = encodeCar([cid], [{ cid, bytes: Uint8Array.of(1, 2, 3, 4) }])
     const truncated = valid.subarray(0, valid.length - 1)
-    assert.throws(
-      () => decodeCar(truncated),
-      (err: unknown) => err instanceof CarError && err.code === 'truncated'
+    expect(() => decodeCar(truncated)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof CarError && err.code === 'truncated'
+      )
     )
     const indexer = new CarIndexer()
     indexer.push(truncated)
-    assert.equal(indexer.failed, false)
-    assert.equal(indexer.complete, false)
+    assert.strictEqual(indexer.failed, false)
+    assert.strictEqual(indexer.complete, false)
   })
 
   it('rejects headers declaring more roots than fit in the header bytes without large allocation', () => {
@@ -406,15 +416,16 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
       0x6e, // "version"
       0x01,
     ])
-    assert.throws(
-      () => decodeCarHeaderBody(crafted),
-      (err: unknown) => err instanceof CarError && err.code === 'truncated'
+    expect(() => decodeCarHeaderBody(crafted)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof CarError && err.code === 'truncated'
+      )
     )
     const framed = new Uint8Array([crafted.length, ...crafted])
     const indexer = new CarIndexer()
     indexer.push(framed)
-    assert.equal(indexer.failed, true)
-    assert.equal(indexer.error?.code, 'truncated')
+    assert.strictEqual(indexer.failed, true)
+    assert.strictEqual(indexer.error?.code, 'truncated')
   })
 
   it('bounds streaming slow-path CID varint reads to sectionLen without stalling', async () => {
@@ -444,12 +455,11 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
       },
     }
     const reader = await openCar(stallingSource)
-    await assert.rejects(
-      () => reader.next(),
+    await expect(() => reader.next()).rejects.toSatisfy(
       (err: unknown) => err instanceof CarError && err.code === 'invalid-cid'
     )
     await reader.close()
-    assert.equal(pulls, 1)
+    assert.strictEqual(pulls, 1)
   })
 
   it('rejects overlapping CarReader.next() calls without corrupting the active read', async () => {
@@ -474,13 +484,13 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
     const p1 = reader.next()
     const p2 = reader.next()
 
-    await assert.rejects(p2, /Concurrent CarReader\.next\(\) calls/)
+    await expect(p2).rejects.toThrow(/Concurrent CarReader\.next\(\) calls/)
     const b1 = await p1
-    assert.equal(b1?.cid.toString(), blocks[0]?.cid.toString())
+    assert.strictEqual(b1?.cid.toString(), blocks[0]?.cid.toString())
     const b2 = await reader.next()
-    assert.equal(b2?.cid.toString(), blocks[1]?.cid.toString())
+    assert.strictEqual(b2?.cid.toString(), blocks[1]?.cid.toString())
     const b3 = await reader.next()
-    assert.equal(b3?.cid.toString(), blocks[2]?.cid.toString())
-    assert.equal(await reader.next(), undefined)
+    assert.strictEqual(b3?.cid.toString(), blocks[2]?.cid.toString())
+    assert.strictEqual(await reader.next(), undefined)
   })
 })

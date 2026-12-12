@@ -38,9 +38,13 @@ for await (const block of reader.blocks()) {
 
 ## Development
 
+`test` runs Vitest in Node.js and Chromium. Use `test:node` or `test:browser` to run one environment.
+
 ```bash
+pnpm exec playwright install chromium
 pnpm --filter @filecoin-project/car build
 pnpm --filter @filecoin-project/car check
+pnpm --filter @filecoin-project/car test
 pnpm --filter @filecoin-project/car test:node
 pnpm --filter @filecoin-project/car test:browser
 ```
