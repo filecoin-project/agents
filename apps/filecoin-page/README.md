@@ -65,15 +65,19 @@ The CLI writes the component to `src/components/ui`. Run `pnpm check:fix` from t
 
 ## Checks
 
+Install Chromium once with `pnpm exec playwright install chromium` from the repository root.
+
 ```bash
-pnpm --filter filecoin-page check        # types, unit tests, lint
-pnpm --filter filecoin-page test:browser # the unit tests and the component tests, in Chromium
+pnpm --filter filecoin-page check        # types, Node.js and Chromium tests, lint
+pnpm --filter filecoin-page test         # Node.js and Chromium
+pnpm --filter filecoin-page test:node    # Node.js only
+pnpm --filter filecoin-page test:browser # Chromium only
 pnpm --filter filecoin-page test:e2e     # the built app, end to end
 ```
 
-All tests run on [Vitest](https://vitest.dev/), as three projects in `vitest.config.ts`. `test` runs the `unit` project in Node.js. `test:browser` and `test:e2e` need Playwright's Chromium, which `pnpm exec playwright install chromium` downloads. In CI, the `ci` workflow builds the app and runs `check`, which covers the unit tests. It then runs the other two with `pnpm test:browser` from the root. Each task runs through [Turborepo](https://turborepo.dev/), and `turbo.json` in this folder adds the app's own tasks to the root ones.
+[Vitest](https://vitest.dev/) runs three projects from `vitest.config.ts`. The `test` script runs `node` and `browser`. CI also runs `e2e` as a separate [Turborepo](https://turborepo.dev/) task. The app's `turbo.json` makes that task wait for `build` because both write to the same directory.
 
-`test:browser` uses [Vitest Browser Mode](https://vitest.dev/guide/browser/). It runs the unit tests again in Chromium, where the retrieval code runs for real, and the tests in `test/browser`, which render one component each.
+The `node` project tests the retrieval engine, shared code, and Worker. The `browser` project uses [Vitest Browser Mode](https://vitest.dev/guide/browser/) to repeat the retrieval and shared tests in Chromium and render the components in `test/browser`.
 
 `test:e2e` writes its own build into `.cloudflare/output` and removes it when it ends, so a build made for the tests is never deployed. It builds the app against a local router, gateway, and DNS resolver, serves it with `vite preview`, and drives Chromium with Playwright through a stored website, a file tree, every viewer, DNSLink names, and open and restricted share links. Set `E2E_SHOTS` to a directory to save screenshots of each view: as it is, in the dark scheme, and at a phone's width.
 
@@ -96,4 +100,4 @@ To deploy by hand, sign in with `cf auth login` and run:
 CLOUDFLARE_ACCOUNT_ID=<account id> pnpm turbo run deploy --filter=filecoin-page
 ```
 
-Turborepo builds the app, runs the type check, the unit tests, and the linter, and then runs the `deploy` script, which is `cf deploy --prebuilt`. The script on its own deploys whatever is in `.cloudflare/output`.
+Turborepo builds the app, runs the type check, Node.js and Chromium tests, and the linter, and then runs the `deploy` script, which is `cf deploy --prebuilt`. The script on its own deploys whatever is in `.cloudflare/output`.

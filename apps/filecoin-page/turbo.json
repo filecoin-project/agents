@@ -10,12 +10,6 @@
       // there. A cache hit has to bring `.cloudflare/output/` back for `cf deploy --prebuilt`.
       "outputs": [".cloudflare/output/**"]
     },
-    // The unit tests again in Chromium, and the component tests. They need a
-    // browser, so they are a task of their own and not part of `test`.
-    "test:browser": {
-      "dependsOn": ["^build"],
-      "passThroughEnv": ["PLAYWRIGHT_BROWSERS_PATH"]
-    },
     // The end-to-end tests build the app against a local router and gateway,
     // into the same `.cloudflare/output`, and remove it when they end. They run after
     // `build`, so the two never write `.cloudflare/output` at the same time.
