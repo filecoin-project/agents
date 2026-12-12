@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import { UnixFS } from 'ipfs-unixfs'
+import { assert, describe, expect, it } from 'vitest'
 import { UnixFSError } from '../src/errors.ts'
 import {
   computedFileSize,
@@ -98,23 +97,23 @@ describe('UnixFS Data codec', () => {
       const encoded = encodeUnixfs(ours)
       const refEncoded = new UnixFS(ref).marshal()
       assert.deepEqual(encoded, refEncoded)
-      assert.equal(encoded.length, unixfsEncodedLength(ours))
+      assert.strictEqual(encoded.length, unixfsEncodedLength(ours))
 
       const decoded = decodeUnixfs(encoded)
-      assert.equal(decoded.type, ours.type)
-      assert.equal(
+      assert.strictEqual(decoded.type, ours.type)
+      assert.strictEqual(
         isDirectoryType(decoded.type),
         decoded.type === 'directory' ||
           decoded.type === 'hamt-sharded-directory'
       )
       if (ours.hashType !== undefined) {
-        assert.equal(decoded.hashType, BigInt(ours.hashType))
+        assert.strictEqual(decoded.hashType, BigInt(ours.hashType))
       }
       if (ours.fanout !== undefined) {
-        assert.equal(decoded.fanout, BigInt(ours.fanout))
+        assert.strictEqual(decoded.fanout, BigInt(ours.fanout))
       }
       if (ours.mode !== undefined) {
-        assert.equal(decoded.mode, ours.mode)
+        assert.strictEqual(decoded.mode, ours.mode)
       }
       if (ours.mtime !== undefined) {
         assert.deepEqual(decoded.mtime, ours.mtime)
@@ -128,13 +127,13 @@ describe('UnixFS Data codec', () => {
       type: 'file',
       blockSizes: [gib, gib, gib],
     })
-    assert.equal(
+    assert.strictEqual(
       encoded.toHex(),
       '080218808080800c208080808004208080808004208080808004'
     )
     const decoded = decodeUnixfs(encoded)
-    assert.equal(decoded.fileSize, 3n * gib)
-    assert.equal(computedFileSize(decoded), 3n * gib)
+    assert.strictEqual(decoded.fileSize, 3n * gib)
+    assert.strictEqual(computedFileSize(decoded), 3n * gib)
     assert.deepEqual(decoded.blockSizes, [gib, gib, gib])
   })
 
@@ -142,14 +141,14 @@ describe('UnixFS Data codec', () => {
     // Missing filesize field: wire fileSize is undefined, computedFileSize is 5n.
     const noFilesize = new Uint8Array([0x08, 0x02, 0x20, 0x05])
     const d1 = decodeUnixfs(noFilesize)
-    assert.equal(d1.fileSize, undefined)
-    assert.equal(computedFileSize(d1), 5n)
+    assert.strictEqual(d1.fileSize, undefined)
+    assert.strictEqual(computedFileSize(d1), 5n)
 
     // Forged filesize (9) that disagrees with blockSizes ([5n]): wire fileSize is 9n.
     const forged = new Uint8Array([0x08, 0x02, 0x18, 0x09, 0x20, 0x05])
     const d2 = decodeUnixfs(forged)
-    assert.equal(d2.fileSize, 9n)
-    assert.equal(computedFileSize(d2), 5n)
+    assert.strictEqual(d2.fileSize, 9n)
+    assert.strictEqual(computedFileSize(d2), 5n)
 
     // Explicit max uint64 hashType and fanout.
     const max64 = (1n << 64n) - 1n
@@ -159,8 +158,8 @@ describe('UnixFS Data codec', () => {
       fanout: max64,
     })
     const d3 = decodeUnixfs(hamtMax)
-    assert.equal(d3.hashType, max64)
-    assert.equal(d3.fanout, max64)
+    assert.strictEqual(d3.hashType, max64)
+    assert.strictEqual(d3.fanout, max64)
   })
 
   it('handles duplicate fields (last value wins), padded varints, packed blocksizes, and unknown fields', () => {
@@ -168,21 +167,21 @@ describe('UnixFS Data codec', () => {
     const dupHash = new Uint8Array([
       0x08, 0x05, 0x28, 0x12, 0x28, 0x22, 0x30, 0x80, 0x02,
     ])
-    assert.equal(decodeUnixfs(dupHash).hashType, 0x22n)
+    assert.strictEqual(decodeUnixfs(dupHash).hashType, 0x22n)
 
     // filesize written twice: 1 then 9 -> 9n
     const dupSize = concat(
       encodeUnixfs({ type: 'file', blockSizes: [1n] }),
       new Uint8Array([0x18, 0x09])
     )
-    assert.equal(decodeUnixfs(dupSize).fileSize, 9n)
+    assert.strictEqual(decodeUnixfs(dupSize).fileSize, 9n)
 
     // Padded varint for hashType = 0x22 (2-byte and 10-byte padded)
     const padded = new Uint8Array([
       0x08, 0x05, 0x28, 0xa2, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
       0x00,
     ])
-    assert.equal(decodeUnixfs(padded).hashType, 0x22n)
+    assert.strictEqual(decodeUnixfs(padded).hashType, 0x22n)
 
     // Packed blocksizes (field 4, wire type 2)
     const packed = new Uint8Array([
@@ -202,7 +201,7 @@ describe('UnixFS Data codec', () => {
       // field 13 fixed32 (4 bytes)
       new Uint8Array([(13 << 3) | 5, 1, 2, 3, 4])
     )
-    assert.equal(decodeUnixfs(withUnknown).type, 'directory')
+    assert.strictEqual(decodeUnixfs(withUnknown).type, 'directory')
 
     // mtime written twice merges fields per protobuf rules
     const mergedMtime = concat(
@@ -219,16 +218,18 @@ describe('UnixFS Data codec', () => {
       0x08, 0x05, 0x28, 0xa2, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
       0x02,
     ])
-    assert.throws(
-      () => decodeUnixfs(hashOverflow),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    expect(() => decodeUnixfs(hashOverflow)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+      )
     )
 
     // Cut-off varint at end of node (`a2 80 80`): protons reads 34
     const cutOff = new Uint8Array([0x08, 0x05, 0x28, 0xa2, 0x80, 0x80])
-    assert.throws(
-      () => decodeUnixfs(cutOff),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
+    expect(() => decodeUnixfs(cutOff)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
+      )
     )
 
     // Same on filesize, fanout, blockSizes
@@ -236,15 +237,17 @@ describe('UnixFS Data codec', () => {
       0x08, 0x02, 0x18, 0x81, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
       0x02,
     ])
-    assert.throws(
-      () => decodeUnixfs(sizeOverflow),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    expect(() => decodeUnixfs(sizeOverflow)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+      )
     )
 
     const fanoutCut = new Uint8Array([0x08, 0x05, 0x30, 0x80, 0x80])
-    assert.throws(
-      () => decodeUnixfs(fanoutCut),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
+    expect(() => decodeUnixfs(fanoutCut)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof UnixFSError && err.code === 'truncated'
+      )
     )
 
     // mode > uint32
@@ -252,9 +255,10 @@ describe('UnixFS Data codec', () => {
       new Uint8Array([0x08, 0x02, 0x38]),
       encodeVarint(1n << 32n)
     )
-    assert.throws(
-      () => decodeUnixfs(modeOverflow),
-      (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+    expect(() => decodeUnixfs(modeOverflow)).toThrow(
+      expect.toSatisfy(
+        (err: unknown) => err instanceof UnixFSError && err.code === 'overflow'
+      )
     )
   })
 
@@ -285,29 +289,35 @@ describe('UnixFS Data codec', () => {
     ]
 
     for (const bad of wrongWireCases) {
-      assert.throws(
-        () => decodeUnixfs(bad),
-        (err: unknown) =>
-          err instanceof UnixFSError && err.code === 'invalid-wire-type'
+      expect(() => decodeUnixfs(bad)).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-wire-type'
+        )
       )
     }
   })
 
   it('enforces UnixTime Seconds requirement and FractionalNanoseconds bounds', () => {
     // Empty mtime message (missing required Seconds)
-    assert.throws(
-      () => decodeUnixfs(new Uint8Array([0x08, 0x01, 0x42, 0x00])),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-unixfs'
+    expect(() =>
+      decodeUnixfs(new Uint8Array([0x08, 0x01, 0x42, 0x00]))
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-unixfs'
+      )
     )
     // mtime with nsecs only, missing Seconds
-    assert.throws(
-      () =>
-        decodeUnixfs(
-          new Uint8Array([0x08, 0x01, 0x42, 0x05, 0x15, 0x01, 0x00, 0x00, 0x00])
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-unixfs'
+    expect(() =>
+      decodeUnixfs(
+        new Uint8Array([0x08, 0x01, 0x42, 0x05, 0x15, 0x01, 0x00, 0x00, 0x00])
+      )
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-unixfs'
+      )
     )
     // Wire nsecs = 0 (emitted by ipfs-unixfs) is accepted and normalized to omitted
     const fromIpfsUnixfs = new UnixFS({
@@ -317,15 +327,17 @@ describe('UnixFS Data codec', () => {
     }).marshal()
     assert.deepEqual(decodeUnixfs(fromIpfsUnixfs).mtime, { secs: 5n })
     // Wire nsecs = 1_000_000_000 is invalid
-    assert.throws(
-      () =>
-        decodeUnixfs(
-          new Uint8Array([
-            0x08, 0x01, 0x42, 0x07, 0x08, 0x01, 0x15, 0x00, 0xca, 0x9a, 0x3b,
-          ])
-        ),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-unixfs'
+    expect(() =>
+      decodeUnixfs(
+        new Uint8Array([
+          0x08, 0x01, 0x42, 0x07, 0x08, 0x01, 0x15, 0x00, 0xca, 0x9a, 0x3b,
+        ])
+      )
+    ).toThrow(
+      expect.toSatisfy(
+        (err: unknown) =>
+          err instanceof UnixFSError && err.code === 'invalid-unixfs'
+      )
     )
     // Encoding nsecs: 0 omits field 2 (matches Go boxo)
     const zeroNsecs = encodeUnixfs({
@@ -339,37 +351,41 @@ describe('UnixFS Data codec', () => {
     assert.deepEqual(zeroNsecs, omittedNsecs)
     assert.deepEqual(decodeUnixfs(zeroNsecs).mtime, { secs: 100n })
 
-    assert.throws(
-      () =>
-        encodeUnixfs({
-          type: 'directory',
-          mtime: { secs: 100n, nsecs: 1_000_000_000 },
-        }),
-      RangeError
-    )
+    expect(() =>
+      encodeUnixfs({
+        type: 'directory',
+        mtime: { secs: 100n, nsecs: 1_000_000_000 },
+      })
+    ).toThrow(RangeError)
   })
 
   it('rejects missing Type, unknown DataType, and invalid encode inputs', () => {
-    assert.throws(
-      () => decodeUnixfs(new Uint8Array(0)),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-unixfs'
-    )
-    assert.throws(
-      () => decodeUnixfs(new Uint8Array([0x08, 0x06])),
-      (err: unknown) =>
-        err instanceof UnixFSError && err.code === 'invalid-unixfs'
-    )
-    for (const badType of ['bogus', 'toString', 'constructor', '__proto__']) {
-      assert.throws(
-        () => encodeUnixfs({ type: badType as UnixFSType }),
+    expect(() => decodeUnixfs(new Uint8Array(0))).toThrow(
+      expect.toSatisfy(
         (err: unknown) =>
           err instanceof UnixFSError && err.code === 'invalid-unixfs'
       )
-      assert.throws(
-        () => unixfsEncodedLength({ type: badType as UnixFSType }),
+    )
+    expect(() => decodeUnixfs(new Uint8Array([0x08, 0x06]))).toThrow(
+      expect.toSatisfy(
         (err: unknown) =>
           err instanceof UnixFSError && err.code === 'invalid-unixfs'
+      )
+    )
+    for (const badType of ['bogus', 'toString', 'constructor', '__proto__']) {
+      expect(() => encodeUnixfs({ type: badType as UnixFSType })).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-unixfs'
+        )
+      )
+      expect(() =>
+        unixfsEncodedLength({ type: badType as UnixFSType })
+      ).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-unixfs'
+        )
       )
     }
   })

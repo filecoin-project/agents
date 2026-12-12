@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { assert, describe, expect, it } from 'vitest'
 import {
   createCidV0,
   createCidV1,
@@ -41,9 +40,9 @@ describe('multibase codecs', () => {
     ]
     for (const [plain, encoded] of vectors) {
       const bytes = enc.encode(plain)
-      assert.equal(encodeBase32(bytes), encoded)
+      assert.strictEqual(encodeBase32(bytes), encoded)
       assert.deepEqual(decodeBase32(encoded), bytes)
-      assert.equal(encodeMultibase(bytes, 'base32'), `b${encoded}`)
+      assert.strictEqual(encodeMultibase(bytes, 'base32'), `b${encoded}`)
       assert.deepEqual(decodeMultibase(`b${encoded}`), {
         base: 'base32',
         bytes,
@@ -74,24 +73,25 @@ describe('multibase codecs', () => {
       for (const base of ['base32', 'base36', 'base58btc'] as const) {
         const mb = encodeMultibase(sample, base)
         const decoded = decodeMultibase(mb)
-        assert.equal(decoded.base, base)
+        assert.strictEqual(decoded.base, base)
         assert.deepEqual(decoded.bytes, sample)
       }
     }
 
     // Leading zero bytes map 1:1 to leader characters ('0' for base36, '1' for base58btc).
-    assert.equal(encodeBase36(new Uint8Array([0, 0, 1])), '001')
-    assert.equal(encodeBase58(new Uint8Array([0, 0, 1])), '112')
+    assert.strictEqual(encodeBase36(new Uint8Array([0, 0, 1])), '001')
+    assert.strictEqual(encodeBase58(new Uint8Array([0, 0, 1])), '112')
     assert.deepEqual(decodeBase36('001'), new Uint8Array([0, 0, 1]))
     assert.deepEqual(decodeBase58('112'), new Uint8Array([0, 0, 1]))
   })
 
   it('rejects invalid and non-canonical base32, base36, base58btc, and multibase strings', () => {
     const expectInvalidMultibase = (fn: () => unknown) => {
-      assert.throws(
-        fn,
-        (err: unknown) =>
-          err instanceof UnixFSError && err.code === 'invalid-multibase'
+      expect(fn).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-multibase'
+        )
       )
     }
 
@@ -141,12 +141,12 @@ describe('parseCid, formatCid, createCidV0, and toCidV0', () => {
 
   it('parses CIDv0 and CIDv1 across base32, base36, and base58btc', () => {
     const v0 = parseCid(V0)
-    assert.equal(v0.version, 0)
-    assert.equal(v0.code, DAG_PB_CODEC)
-    assert.equal(v0.multihash.code, SHA256_CODE)
-    assert.equal(v0.toString(), V0)
-    assert.equal(formatCid(v0), V0)
-    assert.equal(formatCid(v0, 'base58btc'), V0)
+    assert.strictEqual(v0.version, 0)
+    assert.strictEqual(v0.code, DAG_PB_CODEC)
+    assert.strictEqual(v0.multihash.code, SHA256_CODE)
+    assert.strictEqual(v0.toString(), V0)
+    assert.strictEqual(formatCid(v0), V0)
+    assert.strictEqual(formatCid(v0, 'base58btc'), V0)
 
     const v1FromB32 = parseCid(V0_AS_V1_B32)
     const v1FromB58 = parseCid(V0_AS_V1_B58)
@@ -154,48 +154,55 @@ describe('parseCid, formatCid, createCidV0, and toCidV0', () => {
     assert.ok(v1B36Str.startsWith('k'))
     const v1FromB36 = parseCid(v1B36Str)
 
-    assert.equal(v1FromB32.toString(), V0_AS_V1_B32)
-    assert.equal(v1FromB58.toString(), V0_AS_V1_B32)
-    assert.equal(v1FromB36.toString(), V0_AS_V1_B32)
-    assert.equal(formatCid(v1FromB32, 'base58btc'), V0_AS_V1_B58)
-    assert.equal(equalCidBytes(v1FromB32, v1FromB58), true)
-    assert.equal(equalCidBytes(v1FromB32, v1FromB36), true)
-    assert.equal(sameCid(v0, v1FromB32), true)
+    assert.strictEqual(v1FromB32.toString(), V0_AS_V1_B32)
+    assert.strictEqual(v1FromB58.toString(), V0_AS_V1_B32)
+    assert.strictEqual(v1FromB36.toString(), V0_AS_V1_B32)
+    assert.strictEqual(formatCid(v1FromB32, 'base58btc'), V0_AS_V1_B58)
+    assert.strictEqual(equalCidBytes(v1FromB32, v1FromB58), true)
+    assert.strictEqual(equalCidBytes(v1FromB32, v1FromB36), true)
+    assert.strictEqual(sameCid(v0, v1FromB32), true)
 
     // Round-trip v0 <-> v1
-    assert.equal(toCidV1(v0).toString(), V0_AS_V1_B32)
-    assert.equal(toCidV0(v1FromB32).toString(), V0)
-    assert.equal(toCidV0(v0), v0)
-    assert.equal(createCidV0(v0.multihash.digest).toString(), V0)
+    assert.strictEqual(toCidV1(v0).toString(), V0_AS_V1_B32)
+    assert.strictEqual(toCidV0(v1FromB32).toString(), V0)
+    assert.strictEqual(toCidV0(v0), v0)
+    assert.strictEqual(createCidV0(v0.multihash.digest).toString(), V0)
 
     // Short identity CID and PieceCID v2
     const idCid = parseCid(IDENTITY_HELLO)
-    assert.equal(idCid.version, 1)
-    assert.equal(idCid.code, RAW_CODEC)
-    assert.equal(idCid.multihash.code, IDENTITY_CODE)
-    assert.equal(new TextDecoder().decode(idCid.multihash.digest), 'hello')
-    assert.equal(idCid.toString(), IDENTITY_HELLO)
+    assert.strictEqual(idCid.version, 1)
+    assert.strictEqual(idCid.code, RAW_CODEC)
+    assert.strictEqual(idCid.multihash.code, IDENTITY_CODE)
+    assert.strictEqual(
+      new TextDecoder().decode(idCid.multihash.digest),
+      'hello'
+    )
+    assert.strictEqual(idCid.toString(), IDENTITY_HELLO)
 
     const piece = parseCid(PIECE_V2)
-    assert.equal(piece.version, 1)
-    assert.equal(piece.code, RAW_CODEC)
-    assert.equal(piece.multihash.code, 0x1011)
-    assert.equal(piece.toString(), PIECE_V2)
+    assert.strictEqual(piece.version, 1)
+    assert.strictEqual(piece.code, RAW_CODEC)
+    assert.strictEqual(piece.multihash.code, 0x1011)
+    assert.strictEqual(piece.toString(), PIECE_V2)
   })
 
   it('exposes the non-enumerable IPLD link marker without polluting keys', () => {
     const cid = parseCid(V1)
-    assert.equal((cid as unknown as Record<string, unknown>)['/'], cid.bytes)
+    assert.strictEqual(
+      (cid as unknown as Record<string, unknown>)['/'],
+      cid.bytes
+    )
     assert.ok(!Object.keys(cid).includes('/'))
-    assert.equal(decodeCid(cid.bytes).toString(), V1)
+    assert.strictEqual(decodeCid(cid.bytes).toString(), V1)
   })
 
   it('rejects invalid CID strings, prefixed CIDv0, unprefixed CIDv1, and invalid v0 conversions', () => {
     const expectInvalidCid = (fn: () => unknown) => {
-      assert.throws(
-        fn,
-        (err: unknown) =>
-          err instanceof UnixFSError && err.code === 'invalid-cid'
+      expect(fn).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof UnixFSError && err.code === 'invalid-cid'
+        )
       )
     }
 

@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import {
   type ImportCandidate as RefCandidate,
   type ImporterOptions as RefOptions,
@@ -7,6 +5,7 @@ import {
 } from 'ipfs-unixfs-importer'
 import { fixedSize } from 'ipfs-unixfs-importer/chunker'
 import { balanced } from 'ipfs-unixfs-importer/layout'
+import { assert, describe, expect, it } from 'vitest'
 import { type Cid, DAG_PB_CODEC, hashBlock, RAW_CODEC } from '../src/cid.ts'
 import { decodeDagPb } from '../src/dag-pb.ts'
 import { UnixFSError } from '../src/errors.ts'
@@ -73,7 +72,7 @@ async function assertParity(
 
   assert.ok(oursRoot, 'our importer produced no root')
   assert.ok(refRoot, 'reference importer produced no root')
-  assert.equal(oursRoot.toString(), refRoot, 'root CID mismatch')
+  assert.strictEqual(oursRoot.toString(), refRoot, 'root CID mismatch')
 
   // Verify every reachable block matches byte-for-byte.
   const visited = new Set<string>()
@@ -217,7 +216,10 @@ describe('unixfs-v1-2025 importer parity with ipfs-unixfs-importer', () => {
     const flatRootPb = decodeDagPb(
       flat.blocks.get(flat.root.toString()) as Uint8Array
     )
-    assert.equal(decodeUnixfs(flatRootPb.data as Uint8Array).type, 'directory')
+    assert.strictEqual(
+      decodeUnixfs(flatRootPb.data as Uint8Array).type,
+      'directory'
+    )
 
     // Above threshold with 400 entries (guaranteed multi-level HAMT collisions!)
     const shardedFiles = makeFiles(400)
@@ -231,14 +233,14 @@ describe('unixfs-v1-2025 importer parity with ipfs-unixfs-importer', () => {
       sharded.blocks.get(sharded.root.toString()) as Uint8Array
     )
     const shardRootUfs = decodeUnixfs(shardRootPb.data as Uint8Array)
-    assert.equal(shardRootUfs.type, 'hamt-sharded-directory')
-    assert.equal(shardRootUfs.fanout, 256n)
-    assert.equal(shardRootUfs.hashType, 0x22n)
+    assert.strictEqual(shardRootUfs.type, 'hamt-sharded-directory')
+    assert.strictEqual(shardRootUfs.fanout, 256n)
+    assert.strictEqual(shardRootUfs.hashType, 0x22n)
     // Verify at least one sub-shard exists (collision split worked and matched!)
     const hasSubShard = shardRootPb.links.some(
       (l) => (l.name ?? '').length === 2
     )
-    assert.equal(hasSubShard, true)
+    assert.strictEqual(hasSubShard, true)
   })
 
   it('matches at the default 256 KiB HAMT split threshold (2,500 long-named files)', async () => {
@@ -255,7 +257,7 @@ describe('unixfs-v1-2025 importer parity with ipfs-unixfs-importer', () => {
     const wrapperPb = decodeDagPb(blocks.get(root.toString()) as Uint8Array)
     const bigCid = wrapperPb.links[0]?.hash.toString() as string
     const bigPb = decodeDagPb(blocks.get(bigCid) as Uint8Array)
-    assert.equal(
+    assert.strictEqual(
       decodeUnixfs(bigPb.data as Uint8Array).type,
       'hamt-sharded-directory'
     )
@@ -287,18 +289,18 @@ describe('importer fixes and ergonomics', () => {
     assert.ok(root)
     assert.deepEqual(results, ['dir/sub/file.txt', 'dir/sub', 'dir'])
     // Zero orphan empty directory blocks! Only file + sub + dir = 3 blocks.
-    assert.equal(blocks.size, 3)
+    assert.strictEqual(blocks.size, 3)
 
     const dirPb = decodeDagPb(blocks.get(root.toString()) as Uint8Array)
-    assert.equal(decodeUnixfs(dirPb.data as Uint8Array).mode, 0o750)
-    assert.equal(dirPb.links.length, 1)
-    assert.equal(dirPb.links[0]?.name, 'sub')
+    assert.strictEqual(decodeUnixfs(dirPb.data as Uint8Array).mode, 0o750)
+    assert.strictEqual(dirPb.links.length, 1)
+    assert.strictEqual(dirPb.links[0]?.name, 'sub')
 
     const subPb = decodeDagPb(
       blocks.get(dirPb.links[0].hash.toString()) as Uint8Array
     )
-    assert.equal(decodeUnixfs(subPb.data as Uint8Array).mode, 0o700)
-    assert.equal(subPb.links[0]?.name, 'file.txt')
+    assert.strictEqual(decodeUnixfs(subPb.data as Uint8Array).mode, 0o700)
+    assert.strictEqual(subPb.links[0]?.name, 'file.txt')
   })
 
   it('splits paths strictly on / without backslash escaping', async () => {
@@ -317,23 +319,22 @@ describe('importer fixes and ergonomics', () => {
     }
     assert.ok(root)
     const rootPb = decodeDagPb(blocks.get(root.toString()) as Uint8Array)
-    assert.equal(rootPb.links[0]?.name, 'file.txt')
+    assert.strictEqual(rootPb.links[0]?.name, 'file.txt')
   })
 
   it('rejects file/directory path conflicts explicitly', async () => {
     const store = { put: () => undefined }
-    await assert.rejects(
-      async () => {
-        for await (const _ of importUnixfs(
-          [
-            { path: 'a', content: new Uint8Array([1]) },
-            { path: 'a/b', content: new Uint8Array([2]) },
-          ],
-          store
-        )) {
-          // consume
-        }
-      },
+    await expect(async () => {
+      for await (const _ of importUnixfs(
+        [
+          { path: 'a', content: new Uint8Array([1]) },
+          { path: 'a/b', content: new Uint8Array([2]) },
+        ],
+        store
+      )) {
+        // consume
+      }
+    }).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'path-conflict'
     )
@@ -365,7 +366,7 @@ describe('importer fixes and ergonomics', () => {
         }
       },
     }
-    await assert.rejects(async () => {
+    await expect(async () => {
       for await (const _ of importUnixfs(
         [
           { path: 'd/a.bin', content: hungFirst },
@@ -376,8 +377,8 @@ describe('importer fixes and ergonomics', () => {
       )) {
         // consume
       }
-    }, /disk read failed/)
-    assert.equal(firstClosed, true)
+    }).rejects.toThrow(/disk read failed/)
+    assert.strictEqual(firstClosed, true)
 
     // 2. Intermediate dag-pb write error propagates and cancels/unlocks an open ReadableStream.
     const boom = new Error('dag-pb write boom')
@@ -394,22 +395,20 @@ describe('importer fixes and ergonomics', () => {
         cancelReason = reason
       },
     })
-    await assert.rejects(
-      () =>
-        importBytes(
-          openStream,
-          {
-            put(cid: Cid) {
-              if (cid.code === DAG_PB_CODEC) return Promise.reject(boom)
-              return undefined
-            },
+    await expect(() =>
+      importBytes(
+        openStream,
+        {
+          put(cid: Cid) {
+            if (cid.code === DAG_PB_CODEC) return Promise.reject(boom)
+            return undefined
           },
-          { chunkSize: 2, maxChildrenPerNode: 4, blockWriteConcurrency: 1 }
-        ),
-      (err) => err === boom
-    )
-    assert.equal(cancelReason, boom)
-    assert.equal(openStream.locked, false)
+        },
+        { chunkSize: 2, maxChildrenPerNode: 4, blockWriteConcurrency: 1 }
+      )
+    ).rejects.toSatisfy((err) => err === boom)
+    assert.strictEqual(cancelReason, boom)
+    assert.strictEqual(openStream.locked, false)
 
     // 3. Path-conflict error cancels and unlocks later in-flight sibling streams.
     let conflictCancelReason: unknown
@@ -438,9 +437,9 @@ describe('importer fixes and ergonomics', () => {
       thrown = error
     }
     assert.ok(thrown instanceof UnixFSError)
-    assert.equal(thrown.code, 'path-conflict')
-    assert.equal(conflictCancelReason, thrown)
-    assert.equal(pendingStream.locked, false)
+    assert.strictEqual(thrown.code, 'path-conflict')
+    assert.strictEqual(conflictCancelReason, thrown)
+    assert.strictEqual(pendingStream.locked, false)
   })
 
   it('cancels active streams, pending iterators, and block writes on AbortSignal', async () => {
@@ -461,9 +460,9 @@ describe('importer fixes and ergonomics', () => {
     await new Promise((resolve) => setTimeout(resolve, 10))
     const err1 = new Error('abort web stream')
     ac1.abort(err1)
-    await assert.rejects(() => run1, /abort web stream/)
-    assert.equal(cancelReason, err1)
-    assert.equal(stream.locked, false)
+    await expect(() => run1).rejects.toThrow(/abort web stream/)
+    assert.strictEqual(cancelReason, err1)
+    assert.strictEqual(stream.locked, false)
 
     // 2. Pending async iterator is closed when aborted.
     let iterClosed = false
@@ -482,8 +481,8 @@ describe('importer fixes and ergonomics', () => {
     const run2 = importBytes(neverResolves, store, { signal: ac2.signal })
     await new Promise((resolve) => setTimeout(resolve, 10))
     ac2.abort(new Error('timed out'))
-    await assert.rejects(() => run2, /timed out/)
-    assert.equal(iterClosed, true)
+    await expect(() => run2).rejects.toThrow(/timed out/)
+    assert.strictEqual(iterClosed, true)
 
     // 3. Pending blockstore.put() rejects immediately on abort.
     let releasePut: (() => void) | undefined
@@ -501,7 +500,7 @@ describe('importer fixes and ergonomics', () => {
     )
     await new Promise((resolve) => setTimeout(resolve, 10))
     ac3.abort(new Error('cancel write'))
-    await assert.rejects(() => run3, /cancel write/)
+    await expect(() => run3).rejects.toThrow(/cancel write/)
     releasePut?.()
   })
 
@@ -534,8 +533,8 @@ describe('importer fixes and ergonomics', () => {
     }
     const readsAtBreak = siblingReads
     await new Promise((r) => setTimeout(r, 30))
-    assert.equal(candidateClosed, true)
-    assert.equal(siblingReads, readsAtBreak)
+    assert.strictEqual(candidateClosed, true)
+    assert.strictEqual(siblingReads, readsAtBreak)
   })
 
   it('copies streamed chunks (including reused Node Buffers) so stored leaves always match their CIDs', async () => {
@@ -569,11 +568,11 @@ describe('importer fixes and ergonomics', () => {
     for (const [key, bytes] of blocks) {
       if (key.startsWith('bafk')) {
         const rehashed = await hashBlock(bytes, RAW_CODEC)
-        assert.equal(rehashed.toString(), key)
+        assert.strictEqual(rehashed.toString(), key)
       }
     }
     const fromBuf = await importBytes(expected, store, { chunkSize: 64 })
-    assert.equal(fromStream.cid.toString(), fromBuf.cid.toString())
+    assert.strictEqual(fromStream.cid.toString(), fromBuf.cid.toString())
   })
 
   it('does not retain a 1 MiB backing buffer on small or final streamed chunks', async () => {
@@ -590,8 +589,8 @@ describe('importer fixes and ergonomics', () => {
     const small = await importBytes(smallStream(), store)
     const smallBytes = blocks.get(small.cid.toString())
     assert.ok(smallBytes)
-    assert.equal(smallBytes.length, 5)
-    assert.equal(smallBytes.buffer.byteLength, 5)
+    assert.strictEqual(smallBytes.length, 5)
+    assert.strictEqual(smallBytes.buffer.byteLength, 5)
 
     // Multi-chunk streamed file whose final chunk is 7 bytes
     const tailStream = async function* (): AsyncGenerator<Uint8Array> {
@@ -614,62 +613,56 @@ describe('importer fixes and ergonomics', () => {
   it('validates importer options, path segments, mode, chunks, and duplicate files', async () => {
     const store = { put: () => undefined }
     // maxChildrenPerNode < 2
-    await assert.rejects(
-      () => importBytes(new Uint8Array([1]), store, { maxChildrenPerNode: 1 }),
-      RangeError
-    )
+    await expect(() =>
+      importBytes(new Uint8Array([1]), store, { maxChildrenPerNode: 1 })
+    ).rejects.toThrow(RangeError)
     // shardFanoutBits outside [3, 10]
-    await assert.rejects(
-      () => importBytes(new Uint8Array([1]), store, { shardFanoutBits: 2 }),
-      RangeError
-    )
-    await assert.rejects(
-      () => importBytes(new Uint8Array([1]), store, { shardFanoutBits: 11 }),
-      RangeError
-    )
+    await expect(() =>
+      importBytes(new Uint8Array([1]), store, { shardFanoutBits: 2 })
+    ).rejects.toThrow(RangeError)
+    await expect(() =>
+      importBytes(new Uint8Array([1]), store, { shardFanoutBits: 11 })
+    ).rejects.toThrow(RangeError)
     // Invalid mode
-    await assert.rejects(
-      () =>
-        importFile(
-          { path: 'bad-mode.bin', content: Uint8Array.of(1), mode: -1 },
-          store
-        ),
-      RangeError
-    )
+    await expect(() =>
+      importFile(
+        { path: 'bad-mode.bin', content: Uint8Array.of(1), mode: -1 },
+        store
+      )
+    ).rejects.toThrow(RangeError)
     // Unsafe path segments: .., NUL, unpaired surrogate
     for (const badPath of ['a/../b', 'a/b\0c', 'a/\uD800b']) {
-      await assert.rejects(
-        async () => {
-          for await (const _ of importUnixfs(
-            [{ path: badPath, content: new Uint8Array([1]) }],
-            store
-          )) {
-            // consume
-          }
-        },
+      await expect(async () => {
+        for await (const _ of importUnixfs(
+          [{ path: badPath, content: new Uint8Array([1]) }],
+          store
+        )) {
+          // consume
+        }
+      }).rejects.toSatisfy(
         (err: unknown) =>
           err instanceof UnixFSError && err.code === 'invalid-input'
       )
     }
     // Non-Uint8Array content chunks
-    await assert.rejects(
-      () => importBytes([new ArrayBuffer(4)] as never, store),
+    await expect(() =>
+      importBytes([new ArrayBuffer(4)] as never, store)
+    ).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'invalid-input'
     )
     // Duplicate file paths throw path-conflict
-    await assert.rejects(
-      async () => {
-        for await (const _ of importUnixfs(
-          [
-            { path: 'd/a.txt', content: new Uint8Array([1]) },
-            { path: 'd/a.txt', content: new Uint8Array([2]) },
-          ],
-          store
-        )) {
-          // consume
-        }
-      },
+    await expect(async () => {
+      for await (const _ of importUnixfs(
+        [
+          { path: 'd/a.txt', content: new Uint8Array([1]) },
+          { path: 'd/a.txt', content: new Uint8Array([2]) },
+        ],
+        store
+      )) {
+        // consume
+      }
+    }).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof UnixFSError && err.code === 'path-conflict'
     )
@@ -711,7 +704,7 @@ describe('importer fixes and ergonomics', () => {
       atBoundary = entry.cid
     }
     assert.ok(atBoundary)
-    assert.equal(
+    assert.strictEqual(
       decodeUnixfs(
         decodeDagPb(blocks.get(atBoundary.toString()) as Uint8Array)
           .data as Uint8Array
@@ -728,7 +721,7 @@ describe('importer fixes and ergonomics', () => {
       overBoundary = entry.cid
     }
     assert.ok(overBoundary)
-    assert.equal(
+    assert.strictEqual(
       decodeUnixfs(
         decodeDagPb(blocks.get(overBoundary.toString()) as Uint8Array)
           .data as Uint8Array
@@ -747,9 +740,9 @@ describe('importer fixes and ergonomics', () => {
         },
       }
     )
-    assert.equal(dir.path, 'empty')
-    assert.equal(blocks.size, 1)
-    assert.equal(dir.unixfs?.type, 'directory')
+    assert.strictEqual(dir.path, 'empty')
+    assert.strictEqual(blocks.size, 1)
+    assert.strictEqual(dir.unixfs?.type, 'directory')
   })
 
   it('yields a completed file without blocking on a slow next candidate', async () => {
@@ -780,31 +773,31 @@ describe('importer fixes and ergonomics', () => {
       { path: 'dir/nested/file.txt', content: Uint8Array.of(42) },
       noopStore
     )
-    assert.equal(file.path, 'dir/nested/file.txt')
-    assert.equal(file.cid.code, RAW_CODEC)
+    assert.strictEqual(file.path, 'dir/nested/file.txt')
+    assert.strictEqual(file.cid.code, RAW_CODEC)
 
     const wrappedFile = await importFile(
       { path: 'dir/nested/file.txt', content: Uint8Array.of(42) },
       noopStore,
       { wrapWithDirectory: true }
     )
-    assert.equal(wrappedFile.path, '')
-    assert.equal(wrappedFile.unixfs?.type, 'directory')
+    assert.strictEqual(wrappedFile.path, '')
+    assert.strictEqual(wrappedFile.unixfs?.type, 'directory')
 
     const dir = await importDirectory(
       { path: 'outer/inner', mode: 0o700 },
       noopStore
     )
-    assert.equal(dir.path, 'outer/inner')
-    assert.equal(dir.unixfs?.mode, 0o700)
+    assert.strictEqual(dir.path, 'outer/inner')
+    assert.strictEqual(dir.unixfs?.mode, 0o700)
 
     const wrappedDir = await importDirectory(
       { path: 'outer/inner', mode: 0o700 },
       noopStore,
       { wrapWithDirectory: true }
     )
-    assert.equal(wrappedDir.path, '')
-    assert.equal(wrappedDir.unixfs?.type, 'directory')
+    assert.strictEqual(wrappedDir.path, '')
+    assert.strictEqual(wrappedDir.unixfs?.type, 'directory')
   })
 
   it('matches upstream for empty wrapWithDirectory and threshold=0 empty directories', async () => {
@@ -828,7 +821,7 @@ describe('importer fixes and ergonomics', () => {
     const flatZero = await importDirectory({ path: 'empty' }, noopStore, {
       shardSplitThresholdBytes: 0,
     })
-    assert.equal(flatZero.unixfs?.type, 'directory')
+    assert.strictEqual(flatZero.unixfs?.type, 'directory')
   })
 
   it('avoids writing an unreachable raw block for single-chunk files with metadata', async () => {
@@ -841,7 +834,7 @@ describe('importer fixes and ergonomics', () => {
         },
       }
     )
-    assert.equal(singleBlocks.size, 1)
+    assert.strictEqual(singleBlocks.size, 1)
     assert.ok(singleBlocks.has(single.cid.toString()))
 
     // Multi-chunk file with metadata still persists both raw leaves and parent
@@ -855,9 +848,9 @@ describe('importer fixes and ergonomics', () => {
       },
       { chunkSize: 64 }
     )
-    assert.equal(multiBlocks.size, 3)
+    assert.strictEqual(multiBlocks.size, 3)
     const pb = decodeDagPb(multiBlocks.get(multi.cid.toString()) as Uint8Array)
-    assert.equal(pb.links.length, 2)
+    assert.strictEqual(pb.links.length, 2)
     for (const link of pb.links) {
       assert.ok(multiBlocks.has(link.hash.toString()))
     }

@@ -1,6 +1,5 @@
-import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
 import { murmur3128 } from '@multiformats/murmur3'
+import { assert, describe, expect, it } from 'vitest'
 import {
   encodeHamtBitfield,
   HamtBucket,
@@ -52,22 +51,22 @@ describe('Murmur3 and HAMT helpers', () => {
     assert.deepEqual(encodeHamtBitfield([0, 8]), new Uint8Array([0x01, 0x01]))
 
     const bf255 = encodeHamtBitfield([255])
-    assert.equal(bf255.length, 32)
-    assert.equal(bf255[0], 0x80)
-    for (let i = 1; i < 32; i++) assert.equal(bf255[i], 0)
+    assert.strictEqual(bf255.length, 32)
+    assert.strictEqual(bf255[0], 0x80)
+    for (let i = 1; i < 32; i++) assert.strictEqual(bf255[i], 0)
   })
 
   it('computes consistent HAMT prefixes and slots', () => {
-    assert.equal(hamtPrefixLength(16), 1)
-    assert.equal(hamtPrefixLength(256), 2)
-    assert.equal(hamtPrefixLength(1024), 3)
-    assert.equal(hamtPrefix(10, 256), '0A')
-    assert.equal(hamtPrefix(255, 256), 'FF')
+    assert.strictEqual(hamtPrefixLength(16), 1)
+    assert.strictEqual(hamtPrefixLength(256), 2)
+    assert.strictEqual(hamtPrefixLength(1024), 3)
+    assert.strictEqual(hamtPrefix(10, 256), '0A')
+    assert.strictEqual(hamtPrefix(255, 256), 'FF')
 
     const key = encodeUtf8('hello.txt')
     const hash = murmur3X6464(key)
     for (let level = 0; level < 8; level++) {
-      assert.equal(
+      assert.strictEqual(
         hamtSlotForKey(key, level, 256),
         hamtSlotFromHash(hash, level, 256)
       )
@@ -108,7 +107,7 @@ describe('Murmur3 and HAMT helpers', () => {
       const fanout = 1 << bits
       const maxLevel = Math.floor(192 / bits)
       for (let level = 0; level < maxLevel; level++) {
-        assert.equal(
+        assert.strictEqual(
           hamtSlotForKey(key, level, fanout),
           expectedSlot(level, bits)
         )
@@ -116,13 +115,13 @@ describe('Murmur3 and HAMT helpers', () => {
     }
 
     // Fanout > 1024, negative levels, and out-of-range bitfield slots are rejected
-    assert.throws(() => hamtPrefixLength(2048))
-    assert.throws(() => new HamtBucket(11))
-    assert.throws(() => hamtSlotForKey(key, -1, 256))
-    assert.throws(() => hamtSlotFromHash(rounds[0] as Uint8Array, -1, 256))
-    assert.throws(() => encodeHamtBitfield([-1]))
-    assert.throws(() => encodeHamtBitfield([1024]))
-    assert.throws(() => encodeHamtBitfield([1.5]))
+    expect(() => hamtPrefixLength(2048)).toThrow()
+    expect(() => new HamtBucket(11)).toThrow()
+    expect(() => hamtSlotForKey(key, -1, 256)).toThrow()
+    expect(() => hamtSlotFromHash(rounds[0] as Uint8Array, -1, 256)).toThrow()
+    expect(() => encodeHamtBitfield([-1])).toThrow()
+    expect(() => encodeHamtBitfield([1024])).toThrow()
+    expect(() => encodeHamtBitfield([1.5])).toThrow()
   })
 
   it('splits colliding keys into nested HAMT buckets', () => {
@@ -139,9 +138,9 @@ describe('Murmur3 and HAMT helpers', () => {
       }
     }
     walk(bucket)
-    assert.equal(collected.size, 100)
+    assert.strictEqual(collected.size, 100)
     for (let i = 0; i < 100; i++) {
-      assert.equal(collected.get(`key-${i}`), i)
+      assert.strictEqual(collected.get(`key-${i}`), i)
     }
   })
 })
