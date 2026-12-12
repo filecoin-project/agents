@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { test } from 'node:test'
 import { carHeaderLength, openCar, readCar } from '@filecoin-project/car'
 import {
   type Cid,
@@ -16,6 +15,7 @@ import {
   RAW_CODEC,
   varintLength,
 } from '@filecoin-project/unixfs'
+import { test } from 'vitest'
 import {
   type DfsCar,
   type PackOptions,

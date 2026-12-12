@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import { FwssPermissions } from '@filoz/synapse-core/session-key'
 import { type Address, parseUnits } from 'viem'
+import { test } from 'vitest'
 import {
   buildAuthorizeUrl,
   buildConsoleUrl,

@@ -30,7 +30,6 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, afterEach, before, describe, test } from 'node:test'
 import { encodeCar, writeCar } from '@filecoin-project/car'
 import { readEnvelopeHeader } from '@filecoin-project/encryption/envelope'
 import {
@@ -52,6 +51,7 @@ import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest'
 import { cli } from '../src/cli.ts'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
 import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
@@ -163,7 +163,7 @@ let plainFolder: {
   pieceCid: string
 }
 
-before(async () => {
+beforeAll(async () => {
   home = process.cwd()
   work = await mkdtemp(join(tmpdir(), 'filecoin-share-'))
   cwd = join(work, 'cwd')
@@ -247,7 +247,7 @@ afterEach(async () => {
   await rm(join(work, 'anon-config'), { recursive: true, force: true })
 })
 
-after(async () => {
+afterAll(async () => {
   process.chdir(home)
   server.close()
   await rm(work, { recursive: true, force: true })

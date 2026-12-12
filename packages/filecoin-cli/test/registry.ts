@@ -5,7 +5,6 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { after, before, beforeEach } from 'node:test'
 import { sessionKeyRegistry } from '@filoz/synapse-core/abis'
 import { calibration } from '@filoz/synapse-core/chains'
 import { FwssPermissions } from '@filoz/synapse-core/session-key'
@@ -22,6 +21,7 @@ import {
   numberToHex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { afterAll, beforeAll, beforeEach } from 'vitest'
 import type { ScopeId } from '../src/auth/scopes.ts'
 import { openConfig, tempDir } from './helpers.ts'
 
@@ -198,14 +198,14 @@ const server = createServer((req, res) => {
  */
 export function useRegistry(): Record<string, string> {
   const env: Record<string, string> = {}
-  before(async () => {
+  beforeAll(async () => {
     const dir = await tempDir()
     env.FILECOIN_CONFIG_DIR = join(dir, 'filecoin')
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const { port } = server.address() as AddressInfo
     env.FILECOIN_RPC_URL = `http://127.0.0.1:${port}`
   })
-  after(() => server.close())
+  afterAll(() => server.close())
   beforeEach(() => {
     openConfig(env.FILECOIN_CONFIG_DIR as string).delete('sessions.calibration')
     chain.block = 100n

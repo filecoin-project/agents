@@ -9,9 +9,9 @@ import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { assertContract, exec } from 'clipact/testing'
+import { afterAll, beforeAll, test } from 'vitest'
 import { tempDir } from './helpers.ts'
 
 const BIN = fileURLToPath(new URL('../bin/filecoin.js', import.meta.url))
@@ -25,7 +25,7 @@ const ROOT = '0x1111111111111111111111111111111111111111'
 let rpc: Server
 let env: Record<string, string>
 
-before(async () => {
+beforeAll(async () => {
   rpc = createServer((req, res) => {
     let body = ''
     req.on('data', (chunk) => {
@@ -54,7 +54,7 @@ before(async () => {
   }
 })
 
-after(() => {
+afterAll(() => {
   rpc.closeAllConnections()
   rpc.close()
 })

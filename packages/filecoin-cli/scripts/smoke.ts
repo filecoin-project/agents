@@ -1,6 +1,6 @@
 /**
  * Runs smoke tests against a compiled standalone `filecoin` executable.
- * Vitest and `node --test` exercise Node rather than the compiled binary, so CI
+ * Vitest exercises the CLI in Node.js. To check the binary, CI
  * runs this script on each target platform after `compile.ts` builds it.
  * All checks run locally against a stub RPC server except `upgrade --dry-run`,
  * which probes `https://api.filecoin.io/latest.json` and accepts either a valid

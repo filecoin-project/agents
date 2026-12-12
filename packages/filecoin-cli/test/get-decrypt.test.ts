@@ -21,7 +21,6 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, afterEach, before, describe, test } from 'node:test'
 import { encodeCar } from '@filecoin-project/car'
 import {
   ENVELOPE_PROBE_BYTES,
@@ -32,6 +31,7 @@ import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { afterAll, afterEach, beforeAll, describe, test } from 'vitest'
 import { openDatabase } from '../src/state/db.ts'
 import { saveResource } from '../src/state/resources.ts'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
@@ -149,7 +149,7 @@ let plans: Outer
 let memo: Outer
 let plansDir: string
 
-before(async () => {
+beforeAll(async () => {
   work = await mkdtemp(join(tmpdir(), 'filecoin-get-decrypt-'))
   home = process.cwd()
   // get writes `./<original name>` when --output is left out.
@@ -178,7 +178,7 @@ afterEach(async () => {
     await rm(join(cwd, name), { recursive: true, force: true })
   }
 })
-after(async () => {
+afterAll(async () => {
   server.close()
   process.chdir(home)
   await rm(work, { recursive: true, force: true })

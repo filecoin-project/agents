@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, test } from 'node:test'
 import { createPublicClient, http } from 'viem'
 import { getBlockNumber } from 'viem/actions'
+import { onTestFinished, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { driverOf } from '../src/handlers/context.ts'
 import { openConfig, tempDir } from './helpers.ts'
@@ -28,7 +28,7 @@ test('a scoped app client cancels an in-flight RPC request and rejects later one
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  after(() => {
+  onTestFinished(() => {
     server.closeAllConnections()
     server.close()
   })
@@ -58,7 +58,7 @@ test('a scoped http client keeps its request timeout', {
   const server = createServer(() => undefined)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  after(() => {
+  onTestFinished(() => {
     server.closeAllConnections()
     server.close()
   })

@@ -4,10 +4,10 @@
  * resumed, confirmed, reused, updated in place, and replaced.
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import { isCliError } from 'clipact'
 import { assertContract, invoke } from 'clipact/testing'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { test } from 'vitest'
 import { type CreateAppOptions, createApp } from '../src/app.ts'
 import { PUT_SCOPES } from '../src/auth/scopes.ts'
 import { requireSession } from '../src/auth/session.ts'

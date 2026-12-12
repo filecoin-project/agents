@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { formatUsdfcShort, shortenUsdfc } from '../src/usdfc.ts'
 
 test('formatUsdfcShort rounds to four decimals for sentences', () => {

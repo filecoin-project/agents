@@ -6,9 +6,9 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import type { DataSet, Piece, Provider } from '@filecoin-project/api-client'
 import { HttpResponse, http } from 'msw'
+import { test } from 'vitest'
 import { API, apiPiece, OTHER, ROOT, setupApiTest } from './api-harness.ts'
 
 const { server, run, saveTestResource } = setupApiTest()

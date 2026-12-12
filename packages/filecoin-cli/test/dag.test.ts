@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import { readCar } from '@filecoin-project/car'
 import {
   createCidV1,
@@ -20,6 +19,7 @@ import {
   toCidV0,
 } from '@filecoin-project/unixfs'
 import { CliError } from 'clipact'
+import { test } from 'vitest'
 import { DFS_CAR_ACCEPT, downloadDag } from '../src/storage/dag.ts'
 import { OutOfOrder, readRootFilePrefix } from '../src/storage/dag-root.ts'
 import { describe as describeCid } from '../src/storage/pack.ts'

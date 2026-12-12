@@ -5,12 +5,12 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, afterEach, before } from 'node:test'
 import type { PieceWithDataSet } from '@filecoin-project/api-client'
 import { type Cid, hashBlock, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { assertContract, invoke } from 'clipact/testing'
 import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll } from 'vitest'
 import { cli } from '../src/cli.ts'
 import { openDatabase } from '../src/state/db.ts'
 import { type Resource, saveResource } from '../src/state/resources.ts'
@@ -44,7 +44,7 @@ export function setupApiTest(options: ApiTestOptions = {}) {
   const server = setupServer()
   let work = ''
 
-  before(async () => {
+  beforeAll(async () => {
     work = await mkdtemp(join(tmpdir(), 'filecoin-api-test-'))
     env.FILECOIN_CONFIG_DIR = join(work, 'filecoin')
     server.listen({ onUnhandledFrame: 'error' })
@@ -53,7 +53,7 @@ export function setupApiTest(options: ApiTestOptions = {}) {
     server.resetHandlers()
     options.onAfterEach?.()
   })
-  after(async () => {
+  afterAll(async () => {
     server.close()
     await rm(work, { recursive: true, force: true })
   })

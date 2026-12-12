@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { put } from '../src/commands/put.ts'
 
 /** A dry-run result for a raw file that creates one data set of two. */

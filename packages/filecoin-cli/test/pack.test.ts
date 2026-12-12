@@ -6,8 +6,8 @@ import { createReadStream } from 'node:fs'
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import { CarIndexer } from '@filecoin-project/car'
+import { test } from 'vitest'
 import { planDirectory } from '../src/storage/dfs-car.ts'
 import { listEntries } from '../src/storage/pack.ts'
 import { extractCar, POSIX_ONLY, tempDir, writeCar } from './helpers.ts'
@@ -97,14 +97,16 @@ test('a hidden root skips nested dotfiles without includeHidden', async () => {
 test(
   'includeHidden rejects unsupported hidden entries',
   POSIX_ONLY,
-  async (t) => {
+  async ({ onTestFinished }) => {
     const dir = join(await tempDir(), 'site')
     await mkdir(join(dir, '.git'), { recursive: true })
     await symlink('/etc/hosts', join(dir, '.link'))
     execFileSync('mkfifo', [join(dir, '.git', 'pipe')])
     await writeFile(join(dir, '.a\\b'), 'a')
     const server = createServer().listen(join(dir, '.sock'))
-    t.after(() => server.close())
+    onTestFinished(() => {
+      server.close()
+    })
     await once(server, 'listening')
 
     // Without the flag, all of them are skipped.

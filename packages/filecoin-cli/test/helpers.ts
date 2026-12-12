@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { after } from 'node:test'
 import { Conf } from 'iso-conf'
+import { afterAll } from 'vitest'
 import { ConfigSchema } from '../src/config.ts'
 import { type DownloadDagResult, downloadDag } from '../src/storage/dag.ts'
 import {
@@ -20,16 +20,23 @@ import { carFetch } from './dfs-car.ts'
  * Test options that skip fixtures Windows cannot create: a FIFO, a socket
  * path, or a name with a backslash.
  *
- * @see https://nodejs.org/api/test.html#testname-options-fn
+ * @see https://vitest.dev/api/test.html
  */
 export const POSIX_ONLY = { skip: process.platform === 'win32' }
+
+const tempDirs: string[] = []
+afterAll(async () => {
+  await Promise.all(
+    tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))
+  )
+})
 
 /**
  * Create a temporary directory removed after the current test file.
  */
 export async function tempDir(prefix = 'filecoin-test-'): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix))
-  after(() => rm(dir, { recursive: true, force: true }))
+  tempDirs.push(dir)
   return dir
 }
 

@@ -6,7 +6,6 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import type {
   Piece as ApiPiece,
   DataSet,
@@ -15,6 +14,7 @@ import type {
 import { toCidV1 } from '@filecoin-project/unixfs/cid'
 import { invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
+import { test } from 'vitest'
 import { cli } from '../src/cli.ts'
 import type { Resource } from '../src/state/resources.ts'
 import {

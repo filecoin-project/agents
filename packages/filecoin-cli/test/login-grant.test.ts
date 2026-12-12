@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict'
 import { PassThrough } from 'node:stream'
-import { describe, test } from 'node:test'
 import {
   issueGrant,
   keyAgreementParams,
@@ -15,6 +14,7 @@ import { isCliError } from 'clipact'
 import { assertContract, invoke } from 'clipact/testing'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { describe, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import {
   covers,

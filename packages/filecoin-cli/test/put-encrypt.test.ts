@@ -11,7 +11,6 @@ import fsPromises, {
 } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
-import { describe, mock, test } from 'node:test'
 import type { UnpackSink, UnpackTree } from '@filecoin-project/encryption/car'
 import {
   credentialKeyResolver,
@@ -29,6 +28,7 @@ import { isCliError } from 'clipact'
 import { assertContract, invoke } from 'clipact/testing'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { describe, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { grantForPut } from '../src/auth/grants.ts'
 import { DEFAULT_SCOPES } from '../src/auth/scopes.ts'
@@ -545,20 +545,21 @@ describe('put --encrypt', () => {
     )
   })
 
-  test('maps staging filesystem errors to invalid_input, preserving write ENOSPC and cleaning staging', async (t) => {
+  test('maps staging filesystem errors to invalid_input, preserving write ENOSPC and cleaning staging', async ({
+    onTestFinished,
+  }) => {
     const credentials = await holder()
     const { root } = await secretFolder()
     const { backend } = fakeBackend()
     const ctx = await context(backend)
-    const realStatfs = fsPromises.statfs
     const realOpen = fsPromises.open
-    t.after(() => {
-      mock.restoreAll()
+    onTestFinished(() => {
+      vi.restoreAllMocks()
       syncBuiltinESMExports()
     })
 
     // 1. statfs EIO -> invalid_input, never source_changed.
-    mock.method(fsPromises, 'statfs', () =>
+    vi.spyOn(fsPromises, 'statfs').mockImplementation(() =>
       Promise.reject(Object.assign(new Error('io error'), { code: 'EIO' }))
     )
     syncBuiltinESMExports()
@@ -570,16 +571,9 @@ describe('put --encrypt', () => {
     })
 
     // 2. write ENOSPC followed by close EDQUOT -> keeps the ENOSPC invalid_input.
-    mock.restoreAll()
-    mock.method(fsPromises, 'statfs', realStatfs)
-    mock.method(
-      fsPromises,
-      'open',
-      async (
-        path: Parameters<typeof realOpen>[0],
-        flags: string,
-        mode?: number
-      ) => {
+    vi.restoreAllMocks()
+    vi.spyOn(fsPromises, 'open').mockImplementation(
+      async (path, flags, mode) => {
         const handle = await realOpen(path, flags, mode)
         if (flags === 'wx') {
           const realClose = handle.close.bind(handle)
@@ -608,17 +602,19 @@ describe('put --encrypt', () => {
     assert.deepEqual(await readdir(staging).catch(() => []), [])
   })
 
-  test('checks free disk space before it encrypts, and saves nothing when short', async (t) => {
+  test('checks free disk space before it encrypts, and saves nothing when short', async ({
+    onTestFinished,
+  }) => {
     const credentials = await holder()
     const { root } = await secretFolder()
     const { backend } = fakeBackend()
     const ctx = await context(backend)
     const real = fsPromises.statfs
-    t.after(() => {
-      mock.restoreAll()
+    onTestFinished(() => {
+      vi.restoreAllMocks()
       syncBuiltinESMExports()
     })
-    mock.method(fsPromises, 'statfs', async (path: string) => ({
+    vi.spyOn(fsPromises, 'statfs').mockImplementation(async (path) => ({
       ...(await real(path)),
       bavail: 0,
     }))

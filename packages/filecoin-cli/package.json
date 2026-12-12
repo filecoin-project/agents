@@ -29,7 +29,7 @@
     "compile": "node scripts/compile.ts",
     "smoke": "node scripts/smoke.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "vitest run",
     "lint": "biome check .",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
@@ -46,6 +46,7 @@
     "msw": "3.0.10",
     "typescript": "catalog:",
     "viem": "catalog:",
+    "vitest": "catalog:",
     "zod": "catalog:"
   },
   "engines": {
