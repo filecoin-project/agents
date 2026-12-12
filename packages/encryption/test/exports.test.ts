@@ -1,10 +1,9 @@
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import {
   COMMITMENT_KEY as KEYSMITH_COMMITMENT_KEY,
   MAX_CHAIN_LENGTH,
 } from '@filoz/keysmith'
 import * as fee from 'filecoin-encryption-envelope'
+import { assert, test } from 'vitest'
 import pkg from '../package.json' with { type: 'json' }
 import * as archive from '../src/archive.ts'
 import * as car from '../src/car/index.ts'
@@ -76,16 +75,16 @@ test('every subpath is published from dist', () => {
 })
 
 test('inlined protocol constants match FEE and Keysmith', () => {
-  assert.equal(CHUNK_SIZE, fee.constants.DEFAULT_CHUNK_SIZE)
-  assert.equal(ENVELOPE_PROBE_BYTES, fee.constants.MAX_ENVELOPE_SIZE)
-  assert.equal(FEE_TAG_SIZE, fee.constants.TAG_SIZE)
-  assert.equal(
+  assert.strictEqual(CHUNK_SIZE, fee.constants.DEFAULT_CHUNK_SIZE)
+  assert.strictEqual(ENVELOPE_PROBE_BYTES, fee.constants.MAX_ENVELOPE_SIZE)
+  assert.strictEqual(FEE_TAG_SIZE, fee.constants.TAG_SIZE)
+  assert.strictEqual(
     FEE_MAX_ENCODED_OBJECT_SIZE,
     fee.constants.MAX_ENCODED_OBJECT_SIZE
   )
-  assert.equal(MAX_GRANT_DEPTH, MAX_CHAIN_LENGTH - 1)
-  assert.equal(COMMITMENT_KEY, KEYSMITH_COMMITMENT_KEY)
-  assert.equal(utils.ENCRYPTED_FILE_NAME, envelope.ENCRYPTED_FILE_NAME)
+  assert.strictEqual(MAX_GRANT_DEPTH, MAX_CHAIN_LENGTH - 1)
+  assert.strictEqual(COMMITMENT_KEY, KEYSMITH_COMMITMENT_KEY)
+  assert.strictEqual(utils.ENCRYPTED_FILE_NAME, envelope.ENCRYPTED_FILE_NAME)
 })
 
 test('base64url round-trips and refuses non-canonical or malformed input', () => {
@@ -95,13 +94,13 @@ test('base64url round-trips and refuses non-canonical or malformed input', () =>
     const encoded = toBase64url(bytes)
     assert.deepEqual(fromBase64url(encoded), bytes)
   }
-  assert.equal(toBase64url(new Uint8Array(0)), '')
-  assert.equal(fromBase64url(''), undefined)
-  assert.equal(fromBase64url('A'), undefined)
-  assert.equal(fromBase64url('AB'), undefined)
-  assert.equal(fromBase64url('AAB'), undefined)
-  assert.equal(fromBase64url('AA=='), undefined)
-  assert.equal(fromBase64url('AA+/'), undefined)
+  assert.strictEqual(toBase64url(new Uint8Array(0)), '')
+  assert.strictEqual(fromBase64url(''), undefined)
+  assert.strictEqual(fromBase64url('A'), undefined)
+  assert.strictEqual(fromBase64url('AB'), undefined)
+  assert.strictEqual(fromBase64url('AAB'), undefined)
+  assert.strictEqual(fromBase64url('AA=='), undefined)
+  assert.strictEqual(fromBase64url('AA+/'), undefined)
   assert.deepEqual(fromBase64url('AA'), new Uint8Array([0]))
   assert.deepEqual(fromBase64url('AAA'), new Uint8Array([0, 0]))
 })
@@ -109,16 +108,16 @@ test('base64url round-trips and refuses non-canonical or malformed input', () =>
 test('isValidPrivateKey enforces secp256k1 scalar bounds [1, n - 1]', () => {
   const n = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n
   const hex = (v: bigint): string => `0x${v.toString(16).padStart(64, '0')}`
-  assert.equal(isValidPrivateKey(hex(0n)), false)
-  assert.equal(isValidPrivateKey(hex(1n)), true)
-  assert.equal(isValidPrivateKey(hex(n - 1n)), true)
-  assert.equal(isValidPrivateKey(hex(n)), false)
-  assert.equal(isValidPrivateKey(hex(n + 1n)), false)
-  assert.equal(isValidPrivateKey(`0x${'f'.repeat(64)}`), false)
-  assert.equal(isValidPrivateKey(`0x${'1'.repeat(63)}`), false)
-  assert.equal(isValidPrivateKey(`0x${'1'.repeat(65)}`), false)
-  assert.equal(isValidPrivateKey(`0X${'1'.repeat(64)}`), false)
-  assert.equal(isValidPrivateKey(`0x${'g'.repeat(64)}`), false)
+  assert.strictEqual(isValidPrivateKey(hex(0n)), false)
+  assert.strictEqual(isValidPrivateKey(hex(1n)), true)
+  assert.strictEqual(isValidPrivateKey(hex(n - 1n)), true)
+  assert.strictEqual(isValidPrivateKey(hex(n)), false)
+  assert.strictEqual(isValidPrivateKey(hex(n + 1n)), false)
+  assert.strictEqual(isValidPrivateKey(`0x${'f'.repeat(64)}`), false)
+  assert.strictEqual(isValidPrivateKey(`0x${'1'.repeat(63)}`), false)
+  assert.strictEqual(isValidPrivateKey(`0x${'1'.repeat(65)}`), false)
+  assert.strictEqual(isValidPrivateKey(`0X${'1'.repeat(64)}`), false)
+  assert.strictEqual(isValidPrivateKey(`0x${'g'.repeat(64)}`), false)
 })
 
 /**
@@ -164,13 +163,12 @@ async function collectImports(
   return { internal, external }
 }
 
-const nodeOnly = {
-  skip: typeof globalThis.process?.getBuiltinModule !== 'function',
-}
+const nodeTest = test.skipIf(
+  typeof globalThis.process?.getBuiltinModule !== 'function'
+)
 
-test(
+nodeTest(
   './utils transitively imports no external or Node modules',
-  nodeOnly,
   async () => {
     const { internal, external } = await collectImports('./utils.ts', false)
     assert.deepEqual([...external], [])
@@ -178,36 +176,32 @@ test(
   }
 )
 
-test(
+nodeTest(
   'internal/bytes.ts transitively imports no external or Node modules',
-  nodeOnly,
   async () => {
     const { external } = await collectImports('./internal/bytes.ts', false)
     assert.deepEqual([...external], [])
   }
 )
 
-test(
+nodeTest(
   'share/access-key.ts has no runtime external dependencies',
-  nodeOnly,
   async () => {
     const { external } = await collectImports('./share/access-key.ts', true)
     assert.deepEqual([...external], [])
   }
 )
 
-test(
+nodeTest(
   'share/link.ts imports only @filecoin-project/unixfs/cid at runtime',
-  nodeOnly,
   async () => {
     const { external } = await collectImports('./share/link.ts', true)
     assert.deepEqual([...external], ['@filecoin-project/unixfs/cid'])
   }
 )
 
-test(
+nodeTest(
   'share/open.ts does not reach share creation, keys.ts, or grant.ts',
-  nodeOnly,
   async () => {
     const { internal, external } = await collectImports('./share/open.ts', true)
     for (const forbidden of [
@@ -227,9 +221,8 @@ test(
   }
 )
 
-test(
+nodeTest(
   'archive.ts does not reach envelope.ts, viem, keys.ts, or car/pack.ts',
-  nodeOnly,
   async () => {
     const { internal, external } = await collectImports('./archive.ts', true)
     for (const forbidden of [
@@ -254,9 +247,8 @@ test(
   }
 )
 
-test(
+nodeTest(
   'car/index.ts does not import FEE or viem, and car/layout + car/unpack skip Keysmith',
-  nodeOnly,
   async () => {
     const carGraph = await collectImports('./car/index.ts', true)
     assert.ok(!carGraph.external.has('filecoin-encryption-envelope'))
@@ -277,9 +269,8 @@ test(
   }
 )
 
-test(
+nodeTest(
   'envelope/header.ts does not reach viem, car/, or keys.ts',
-  nodeOnly,
   async () => {
     const { internal, external } = await collectImports(
       './envelope/header.ts',
@@ -294,9 +285,8 @@ test(
   }
 )
 
-test(
+nodeTest(
   'internal/owner-key.ts does not reach Grant opening or session keys',
-  nodeOnly,
   async () => {
     const { internal, external } = await collectImports(
       './internal/owner-key.ts',

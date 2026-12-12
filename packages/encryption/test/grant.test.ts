@@ -1,8 +1,7 @@
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
 import { decodeDelivery, encodeDelivery, publicKeyOf } from '@filoz/keysmith'
 import { type Hex, recoverMessageAddress } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
+import { assert, describe, expect, test } from 'vitest'
 import { EncryptionError, GrantError } from '../src/errors.ts'
 import {
   GRANT_PREFIX,
@@ -51,15 +50,14 @@ async function refuses(
   message: RegExp,
   overrides: Partial<GrantExpectations> = {}
 ): Promise<void> {
-  await assert.rejects(
-    openGrant(await text, { ...expected, ...overrides }),
-    (error: unknown) => {
-      assert.ok(error instanceof GrantError, String(error))
-      assert.equal(error.code, code)
-      assert.match(error.message, message)
-      return true
-    }
-  )
+  await expect(
+    openGrant(await text, { ...expected, ...overrides })
+  ).rejects.toSatisfy((error: unknown) => {
+    assert.ok(error instanceof GrantError, String(error))
+    assert.strictEqual(error.code, code)
+    assert.match(error.message, message)
+    return true
+  })
 }
 
 describe('openGrant', () => {
@@ -82,11 +80,14 @@ describe('openGrant', () => {
 
   test('strips every whitespace character, so a wrapped paste opens', async () => {
     const wrapped = `  ${GOLDEN_GRANT.slice(0, 100)}\n${GOLDEN_GRANT.slice(100, 300)}\r\n\t${GOLDEN_GRANT.slice(300)} \n`
-    assert.equal((await openGrant(wrapped, expected)).text, GOLDEN_GRANT)
+    assert.strictEqual((await openGrant(wrapped, expected)).text, GOLDEN_GRANT)
   })
 
   test('writes the delivery as fgr1_ and unpadded base64url', () => {
-    assert.equal(grantText(new Uint8Array([0xfb, 0xff])), `${GRANT_PREFIX}-_8`)
+    assert.strictEqual(
+      grantText(new Uint8Array([0xfb, 0xff])),
+      `${GRANT_PREFIX}-_8`
+    )
   })
 
   test('names what was pasted instead of a Grant', async () => {
@@ -199,51 +200,51 @@ describe('openGrant', () => {
 
   test('refuses malformed expectations without leaking them', async () => {
     const pasted = `0x${'ab'.repeat(32)}`
-    await assert.rejects(
-      openGrant(GOLDEN_GRANT, { ...expected, walletAddress: pasted }),
+    await expect(
+      openGrant(GOLDEN_GRANT, { ...expected, walletAddress: pasted })
+    ).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof EncryptionError &&
         error.code === 'bad-address' &&
         !error.message.includes(pasted)
     )
-    await assert.rejects(openGrant(GOLDEN_GRANT, { ...expected, chainId: 0 }), {
+    await expect(
+      openGrant(GOLDEN_GRANT, { ...expected, chainId: 0 })
+    ).rejects.toMatchObject({
       name: 'GrantError',
       code: 'bad-chain-id',
     })
-    await assert.rejects(
-      openGrant(GOLDEN_GRANT, { ...expected, groupKeyId: pasted }),
+    await expect(
+      openGrant(GOLDEN_GRANT, { ...expected, groupKeyId: pasted })
+    ).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof GrantError &&
         error.code === 'bad-group-key' &&
         !error.message.includes(pasted)
     )
-    await assert.rejects(
-      openGrant(GOLDEN_GRANT, { ...expected, now: Number.NaN }),
-      RangeError
-    )
+    await expect(
+      openGrant(GOLDEN_GRANT, { ...expected, now: Number.NaN })
+    ).rejects.toThrow(RangeError)
     const zeroKey = `0x${'00'.repeat(32)}` as Hex
     const refused = (error: unknown): boolean =>
       error instanceof GrantError &&
       error.code === 'bad-session-key' &&
       !error.message.includes(zeroKey)
-    await assert.rejects(
-      openGrant(GOLDEN_GRANT, { ...expected, sessionKey: zeroKey }),
-      refused
+    await expect(
+      openGrant(GOLDEN_GRANT, { ...expected, sessionKey: zeroKey })
+    ).rejects.toSatisfy(refused)
+    expect(() => precheckGrant('not a grant', zeroKey, PINNED_NOW)).toThrow(
+      expect.toSatisfy(refused)
     )
-    assert.throws(
-      () => precheckGrant('not a grant', zeroKey, PINNED_NOW),
-      refused
-    )
-    await assert.rejects(keyAgreementParams(zeroKey), refused)
-    await assert.rejects(
+    await expect(keyAgreementParams(zeroKey)).rejects.toSatisfy(refused)
+    await expect(
       openSessionGrants({
         sessionKey: zeroKey,
         walletAddress: OWNER.address,
         groupKeyId: GROUP_KEY,
         grants: [GOLDEN_GRANT],
-      }),
-      refused
-    )
+      })
+    ).rejects.toSatisfy(refused)
   })
 
   test('refuses a Grant for another network', async () => {
@@ -277,7 +278,7 @@ describe('openGrant', () => {
       ...expected,
       now: undefined,
     })
-    assert.equal(opened.group, 'team')
+    assert.strictEqual(opened.group, 'team')
   })
 
   test('refuses a format 1 Grant as such, not as corrupted', async () => {
@@ -289,12 +290,10 @@ describe('openGrant', () => {
   })
 
   test('precheck catches the session key and the expiry without the network', () => {
-    assert.throws(
-      () => precheckGrant(GOLDEN_GRANT, OTHER_SESSION_KEY, PINNED_NOW),
-      /another session key/
-    )
-    assert.throws(
-      () => precheckGrant(GOLDEN_GRANT, SESSION_KEY, FAR_FUTURE),
+    expect(() =>
+      precheckGrant(GOLDEN_GRANT, OTHER_SESSION_KEY, PINNED_NOW)
+    ).toThrow(/another session key/)
+    expect(() => precheckGrant(GOLDEN_GRANT, SESSION_KEY, FAR_FUTURE)).toThrow(
       /expired/
     )
     precheckGrant(GOLDEN_GRANT, SESSION_KEY, PINNED_NOW)
@@ -303,7 +302,7 @@ describe('openGrant', () => {
 
 describe('stored Grants', () => {
   test('join with commas and split back, dropping whitespace and empty entries', () => {
-    assert.equal(joinGrants(['fgr1_a', 'fgr1_b']), 'fgr1_a,fgr1_b')
+    assert.strictEqual(joinGrants(['fgr1_a', 'fgr1_b']), 'fgr1_a,fgr1_b')
     assert.deepEqual(splitGrants(' fgr1_a ,\n,fgr1_\nb,'), ['fgr1_a', 'fgr1_b'])
   })
 })
@@ -312,19 +311,19 @@ describe('the console link contract', () => {
   test("keyAgreementParams is the session key's public key, signed by the session key", async () => {
     const { pubkey, pubkeysig } = await keyAgreementParams(SESSION_KEY)
 
-    assert.equal(pubkey, publicKeyOf(SESSION_KEY).toLowerCase())
+    assert.strictEqual(pubkey, publicKeyOf(SESSION_KEY).toLowerCase())
     assert.match(pubkey, /^0x04[0-9a-f]{128}$/)
     assert.match(pubkeysig, /^0x[0-9a-f]{130}$/)
     const signer = await recoverMessageAddress({
       message: `Keysmith key agreement key: ${pubkey}`,
       signature: pubkeysig,
     })
-    assert.equal(signer, SESSION_ADDRESS)
-    assert.equal(
+    assert.strictEqual(signer, SESSION_ADDRESS)
+    assert.strictEqual(
       await verifyKeyAgreementKey(SESSION_ADDRESS, { pubkey, pubkeysig }),
       true
     )
-    assert.equal(
+    assert.strictEqual(
       await verifyKeyAgreementKey(STRANGER.address, { pubkey, pubkeysig }),
       false
     )
@@ -338,29 +337,27 @@ describe('the console link contract', () => {
       'node',
       'maxdepth',
     ])
-    assert.equal(whole.node, 'groupKey')
+    assert.strictEqual(whole.node, 'groupKey')
     // Always written, so the console's default of 7 never applies.
-    assert.equal(whole.maxdepth, '0')
+    assert.strictEqual(whole.maxdepth, '0')
     const group = await grantLinkParams({
       sessionKey: SESSION_KEY,
       group: 'finance/clerks',
       maxDepth: 0,
     })
-    assert.equal(group.node, 'group:finance/clerks')
-    assert.equal(group.maxdepth, '0')
-    await assert.rejects(
-      grantLinkParams({ sessionKey: SESSION_KEY, maxDepth: 8 }),
-      { code: 'bad-maxdepth' }
-    )
-    await assert.rejects(
-      grantLinkParams({ sessionKey: SESSION_KEY, group: 'a//b' }),
-      { code: 'bad-group' }
-    )
+    assert.strictEqual(group.node, 'group:finance/clerks')
+    assert.strictEqual(group.maxdepth, '0')
+    await expect(
+      grantLinkParams({ sessionKey: SESSION_KEY, maxDepth: 8 })
+    ).rejects.toMatchObject({ code: 'bad-maxdepth' })
+    await expect(
+      grantLinkParams({ sessionKey: SESSION_KEY, group: 'a//b' })
+    ).rejects.toMatchObject({ code: 'bad-group' })
   })
 
   test('issueGrant refuses a key-agreement key the bearer did not sign', async () => {
     const { pubkey, pubkeysig } = await keyAgreementParams(OTHER_SESSION_KEY)
-    await assert.rejects(
+    await expect(
       issueGrant({
         owner: OWNER,
         groupKeyId: GROUP_KEY,
@@ -369,9 +366,8 @@ describe('the console link contract', () => {
         pubkey,
         pubkeysig,
         expires: FAR_FUTURE,
-      }),
-      { code: 'bad-pubkeysig' }
-    )
+      })
+    ).rejects.toMatchObject({ code: 'bad-pubkeysig' })
   })
 
   test('issueGrant validates inputs before asking the wallet to sign', async () => {
@@ -393,37 +389,36 @@ describe('the console link contract', () => {
       pubkeysig,
       expires: FAR_FUTURE,
     }
-    await assert.rejects(
-      issueGrant({ ...base, pubkey: pubkey.slice(0, 68) as never }),
-      { code: 'bad-pubkey' }
-    )
-    await assert.rejects(
-      issueGrant({ ...base, expires: Math.floor(Date.now() / 1000) - 60 }),
-      { code: 'bad-expires' }
-    )
-    await assert.rejects(
-      issueGrant({ ...base, groupKeyId: '0x1234' as never }),
-      { code: 'bad-group-key' }
-    )
-    await assert.rejects(issueGrant({ ...base, chainId: 0 }), {
+    await expect(
+      issueGrant({ ...base, pubkey: pubkey.slice(0, 68) as never })
+    ).rejects.toMatchObject({ code: 'bad-pubkey' })
+    await expect(
+      issueGrant({ ...base, expires: Math.floor(Date.now() / 1000) - 60 })
+    ).rejects.toMatchObject({ code: 'bad-expires' })
+    await expect(
+      issueGrant({ ...base, groupKeyId: '0x1234' as never })
+    ).rejects.toMatchObject({ code: 'bad-group-key' })
+    await expect(issueGrant({ ...base, chainId: 0 })).rejects.toMatchObject({
       code: 'bad-chain-id',
     })
     const pasted = `0x${'ab'.repeat(32)}`
-    await assert.rejects(
-      issueGrant({ ...base, bearer: pasted as never }),
+    await expect(
+      issueGrant({ ...base, bearer: pasted as never })
+    ).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof EncryptionError &&
         error.code === 'bad-address' &&
         !error.message.includes(pasted)
     )
-    await assert.rejects(
-      issueGrant({ ...base, commitment: `v1.${'11'.repeat(16)}` }),
-      { code: 'format-1' }
-    )
-    await assert.rejects(issueGrant({ ...base, commitment: 'v2.b' }), {
+    await expect(
+      issueGrant({ ...base, commitment: `v1.${'11'.repeat(16)}` })
+    ).rejects.toMatchObject({ code: 'format-1' })
+    await expect(
+      issueGrant({ ...base, commitment: 'v2.b' })
+    ).rejects.toMatchObject({
       code: 'bad-commitment',
     })
-    assert.equal(signatures, 0)
+    assert.strictEqual(signatures, 0)
   })
 
   test("issueGrant turns a wallet's or Keysmith's error into issue-failed with its cause", async () => {
@@ -437,28 +432,28 @@ describe('the console link contract', () => {
       pubkeysig,
       expires: FAR_FUTURE,
     }
-    await assert.rejects(
+    await expect(
       issueGrant({
         ...base,
         owner: {
           address: OWNER.address,
           signTypedData: () => Promise.reject(refused),
         },
-      }),
+      })
+    ).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof EncryptionError &&
         error.code === 'issue-failed' &&
         error.cause === refused
     )
     // A well-formed commitment the owner's key doesn't match.
-    await assert.rejects(
+    await expect(
       issueGrant({
         ...base,
         owner: OWNER,
         commitment: `v2.${'00'.repeat(16)}`,
-      }),
-      { name: 'EncryptionError', code: 'issue-failed' }
-    )
+      })
+    ).rejects.toMatchObject({ name: 'EncryptionError', code: 'issue-failed' })
   })
 
   test('parseGrantLinkParams reads what grantLinkParams writes', async () => {
@@ -468,22 +463,22 @@ describe('the console link contract', () => {
       maxDepth: 2,
     })
     const read = parseGrantLinkParams(new URLSearchParams(written))
-    assert.deepEqual(read, {
+    expect(read).toStrictEqual({
       pubkey: written.pubkey,
       pubkeysig: written.pubkeysig,
       group: 'finance/clerks',
       maxDepth: 2,
     })
-    assert.equal(
+    assert.strictEqual(
       await verifyKeyAgreementKey(SESSION_ADDRESS, read as GrantLinkRequest),
       true
     )
-    assert.equal(
+    assert.strictEqual(
       parseGrantLinkParams(new URLSearchParams('network=x')),
       undefined
     )
     const { maxdepth: _, ...noDepth } = written
-    assert.equal(
+    assert.strictEqual(
       parseGrantLinkParams(new URLSearchParams(noDepth))?.maxDepth,
       0
     )
@@ -492,9 +487,12 @@ describe('the console link contract', () => {
   test('parseGrantLinkParams refuses what the console refuses', async () => {
     const good = await grantLinkParams({ sessionKey: SESSION_KEY })
     const refuses = (change: Record<string, string>, code: string) =>
-      assert.throws(
-        () => parseGrantLinkParams(new URLSearchParams({ ...good, ...change })),
-        (error: unknown) => error instanceof GrantError && error.code === code
+      expect(() =>
+        parseGrantLinkParams(new URLSearchParams({ ...good, ...change }))
+      ).toThrow(
+        expect.toSatisfy(
+          (error: unknown) => error instanceof GrantError && error.code === code
+        )
       )
     refuses({ pubkey: '0x02' }, 'bad-pubkey')
     refuses({ pubkeysig: '0x12' }, 'bad-pubkeysig')
@@ -523,8 +521,8 @@ describe('the console link contract', () => {
       walletAddress: OWNER.address,
       chainId: CALIBRATION_CHAIN_ID,
     })
-    assert.equal(info.expires, FAR_FUTURE)
-    await assert.rejects(
+    assert.strictEqual(info.expires, FAR_FUTURE)
+    await expect(
       issueGrant({
         owner: OWNER,
         groupKeyId: GROUP_KEY,
@@ -534,8 +532,7 @@ describe('the console link contract', () => {
         pubkeysig,
         expires: FAR_FUTURE,
         maxDepth: 8,
-      }),
-      { code: 'bad-maxdepth' }
-    )
+      })
+    ).rejects.toMatchObject({ code: 'bad-maxdepth' })
   })
 })

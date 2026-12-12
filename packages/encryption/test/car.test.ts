@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
 import { encodeCarHeader } from '@filecoin-project/car/header'
 import {
   type Cid,
@@ -16,6 +14,7 @@ import {
   RAW_CODEC,
   sha256,
 } from '@filecoin-project/unixfs'
+import { assert, describe, expect, test } from 'vitest'
 import {
   DEFAULT_MAX_METADATA_BYTES,
   emitInnerCar,
@@ -97,11 +96,10 @@ async function refuses(
   code: string,
   secret = 'secret'
 ): Promise<void> {
-  await assert.rejects(
-    unpackInnerCar([bytes], memorySink()),
+  await expect(unpackInnerCar([bytes], memorySink())).rejects.toSatisfy(
     (error: unknown) => {
       assert.ok(error instanceof InnerCarError, String(error))
-      assert.equal(error.code, code)
+      assert.strictEqual(error.code, code)
       assert.ok(!error.message.includes(secret), error.message)
       assert.ok(!/baf[a-z0-9]{20,}/.test(error.message), error.message)
       return true
@@ -112,9 +110,9 @@ async function refuses(
 describe('planInnerCar and emitInnerCar', () => {
   test('wrap the input in an anonymous directory whose one link is the input', async () => {
     const { plan, bytes } = await packed({ 'a.txt': 'hello' })
-    assert.equal(plan.name, 'a.txt')
-    assert.equal(plan.isDirectory, false)
-    assert.equal(bytes.length, plan.contentLength)
+    assert.strictEqual(plan.name, 'a.txt')
+    assert.strictEqual(plan.isDirectory, false)
+    assert.strictEqual(bytes.length, plan.contentLength)
     const wrapper = decodeDagPb(
       plan.nodes.get(plan.root.toString())?.bytes ?? new Uint8Array()
     )
@@ -131,7 +129,7 @@ describe('planInnerCar and emitInnerCar', () => {
       'photos/b.jpg': filled(1.5 * MiB, 2),
     })
     const { metadata, leaves } = plan.layout
-    assert.equal(metadata.length, 4) // wrapper, photos, a.jpg, b.jpg
+    assert.strictEqual(metadata.length, 4) // wrapper, photos, a.jpg, b.jpg
     assert.ok((metadata.at(-1)?.offset ?? 0) < (leaves[0]?.offset ?? 0))
     assert.deepEqual(
       leaves.map((l) => l.targets.map((t) => `${t.path}@${t.fileOffset}`)),
@@ -149,7 +147,7 @@ describe('planInnerCar and emitInnerCar', () => {
     const { plan, bytes } = await packed({
       'twice.bin': concat([chunk, chunk]),
     })
-    assert.equal(plan.layout.leaves.length, 1)
+    assert.strictEqual(plan.layout.leaves.length, 1)
     assert.deepEqual(plan.layout.leaves[0]?.targets, [
       { path: 'twice.bin', fileOffset: 0 },
       { path: 'twice.bin', fileOffset: MiB },
@@ -170,16 +168,20 @@ describe('planInnerCar and emitInnerCar', () => {
         secret: null,
         [`secret/${name}`]: 'x',
       })
-      await assert.rejects(planInnerCar(input, source), (error: unknown) => {
-        assert.ok(error instanceof InputError)
-        assert.equal(error.code, 'unsafe-name')
-        assert.match(error.message, /entry #1/)
-        assert.ok(!error.message.includes('secret'))
-        return true
-      })
+      await expect(planInnerCar(input, source)).rejects.toSatisfy(
+        (error: unknown) => {
+          assert.ok(error instanceof InputError)
+          assert.strictEqual(error.code, 'unsafe-name')
+          assert.match(error.message, /entry #1/)
+          assert.ok(!error.message.includes('secret'))
+          return true
+        }
+      )
     }
     const { input, source } = memoryInput({ 'secret:x': 'x' })
-    await assert.rejects(planInnerCar(input, source, { windows: true }), {
+    await expect(
+      planInnerCar(input, source, { windows: true })
+    ).rejects.toMatchObject({
       code: 'unsafe-name',
     })
     await planInnerCar(input, source)
@@ -203,18 +205,17 @@ describe('planInnerCar and emitInnerCar', () => {
       ['photos']
     )
     for (const name of ['', '..', 'a/b', 'a\\b']) {
-      await assert.rejects(
-        planInnerCar({ type: 'file', name, size: 1 }, source),
-        {
-          code: 'unsafe-name',
-        }
-      )
+      await expect(
+        planInnerCar({ type: 'file', name, size: 1 }, source)
+      ).rejects.toMatchObject({
+        code: 'unsafe-name',
+      })
     }
   })
 
   test('refuse an entry listed twice, or a file that changed between passes', async () => {
     const { source } = memoryInput({ a: null, 'a/x': 'x' })
-    await assert.rejects(
+    await expect(
       planInnerCar(
         {
           type: 'directory',
@@ -225,16 +226,20 @@ describe('planInnerCar and emitInnerCar', () => {
           ],
         },
         source
-      ),
-      { code: 'bad-entries', message: /entry #2/ }
-    )
+      )
+    ).rejects.toMatchObject({
+      code: 'bad-entries',
+      message: expect.stringMatching(/entry #2/),
+    })
     const tree: MemoryTree = { secret: 'before' }
     const input = memoryInput(tree)
     const plan = await planInnerCar(input.input, input.source)
     tree.secret = 'after!'
-    await assert.rejects(collect(emitInnerCar(plan, input.source)), {
+    await expect(
+      collect(emitInnerCar(plan, input.source))
+    ).rejects.toMatchObject({
       code: 'changed',
-      message: /entry #1/,
+      message: expect.stringMatching(/entry #1/),
     })
   })
 
@@ -243,9 +248,9 @@ describe('planInnerCar and emitInnerCar', () => {
       d: null,
       'd/\uFEFFreport.txt': 'secret',
     })
-    await assert.rejects(planInnerCar(input, source), {
+    await expect(planInnerCar(input, source)).rejects.toMatchObject({
       code: 'unsafe-name',
-      message: /entry #1/,
+      message: expect.stringMatching(/entry #1/),
     })
   })
 
@@ -268,11 +273,13 @@ describe('planInnerCar and emitInnerCar', () => {
       },
       read: () => Promise.resolve(new Uint8Array(0)),
     }
-    await assert.rejects(
-      planInnerCar({ type: 'file', name: 'grew.log', size: 6 }, source),
-      { code: 'changed', message: /entry #1/ }
-    )
-    assert.equal(pulled, 1)
+    await expect(
+      planInnerCar({ type: 'file', name: 'grew.log', size: 6 }, source)
+    ).rejects.toMatchObject({
+      code: 'changed',
+      message: expect.stringMatching(/entry #1/),
+    })
+    assert.strictEqual(pulled, 1)
     assert.ok(closed)
   })
 
@@ -308,7 +315,7 @@ describe('planInnerCar and emitInnerCar', () => {
       },
       read: () => Promise.resolve(new Uint8Array(0)),
     }
-    await assert.rejects(
+    await expect(
       planInnerCar(
         {
           type: 'directory',
@@ -319,9 +326,11 @@ describe('planInnerCar and emitInnerCar', () => {
           ],
         },
         source
-      ),
-      { code: 'changed', message: /entry #2/ }
-    )
+      )
+    ).rejects.toMatchObject({
+      code: 'changed',
+      message: expect.stringMatching(/entry #2/),
+    })
     assert.ok(aborted, 'the stalled sibling saw the abort')
   })
 
@@ -334,16 +343,18 @@ describe('planInnerCar and emitInnerCar', () => {
       },
       read: () => Promise.resolve(new Uint8Array(0)),
     }
-    await assert.rejects(
-      planInnerCar({ type: 'file', name: 'gone', size: 1 }, source),
-      { code: 'unreadable', message: /ENOENT \(entry #1\)/ }
-    )
+    await expect(
+      planInnerCar({ type: 'file', name: 'gone', size: 1 }, source)
+    ).rejects.toMatchObject({
+      code: 'unreadable',
+      message: expect.stringMatching(/ENOENT \(entry #1\)/),
+    })
   })
 
   test('pack and unpack an empty root folder', async () => {
     const { input, source } = memoryInput({ empty: null })
     const plan = await planInnerCar(input, source)
-    assert.equal(plan.name, 'empty')
+    assert.strictEqual(plan.name, 'empty')
     const sink = memorySink()
     assert.deepEqual(await unpackInnerCar(emitInnerCar(plan, source), sink), {
       name: 'empty',
@@ -356,8 +367,8 @@ describe('planInnerCar and emitInnerCar', () => {
 
   test('refuse an upload FEE could not encode, past 64 GiB with its tags and header', () => {
     const max = 64 * 1024 ** 3
-    assert.equal(feeFits(max - 300 * 1024 * 1024), true)
-    assert.equal(feeFits(max - 3 * MiB), false)
+    assert.strictEqual(feeFits(max - 300 * 1024 * 1024), true)
+    assert.strictEqual(feeFits(max - 3 * MiB), false)
   })
 
   test('import at most a few files at once in pass 1', async () => {
@@ -391,10 +402,12 @@ describe('planInnerCar and emitInnerCar', () => {
       [[under, file], 1],
       [[file, { type: 'directory', path: 'x/d' } as const], 2],
     ] as const) {
-      await assert.rejects(
-        planInnerCar({ type: 'directory', name: 'a', entries }, source),
-        { code: 'bad-entries', message: new RegExp(`entry #${position}\\b`) }
-      )
+      await expect(
+        planInnerCar({ type: 'directory', name: 'a', entries }, source)
+      ).rejects.toMatchObject({
+        code: 'bad-entries',
+        message: expect.stringMatching(new RegExp(`entry #${position}\\b`)),
+      })
     }
   })
 
@@ -408,10 +421,12 @@ describe('planInnerCar and emitInnerCar', () => {
         return source.stream(p, options)
       },
     }
-    await assert.rejects(planInnerCar(input, watched, { maxBytes: 9_000 }), {
+    await expect(
+      planInnerCar(input, watched, { maxBytes: 9_000 })
+    ).rejects.toMatchObject({
       code: 'too-large',
     })
-    assert.equal(streamed, false)
+    assert.strictEqual(streamed, false)
   })
 
   test('the layout matches the emitted bytes at every offset', async () => {
@@ -421,7 +436,7 @@ describe('planInnerCar and emitInnerCar', () => {
       'd/y': 'y',
     })
     const again = layout(plan.root, plan.nodes)
-    assert.equal(again.total, bytes.length)
+    assert.strictEqual(again.total, bytes.length)
     for (const leaf of again.leaves) {
       const block = bytes.slice(leaf.dataOffset, leaf.dataOffset + leaf.len)
       assert.deepEqual(await sha256(block), leaf.cid.multihash.digest)
@@ -434,7 +449,7 @@ describe('layout limits and the file index', () => {
     const big = new Uint8Array(randomBytes(2.5 * MiB))
     const { plan, bytes } = await packed({ d: null, 'd/x': big, 'd/y': 'y' })
     const x = plan.layout.files.get('d/x')
-    assert.equal(x?.size, big.length)
+    assert.strictEqual(x?.size, big.length)
     assert.deepEqual(
       x?.leaves.map((l) => l.fileOffset),
       [0, MiB, 2 * MiB]
@@ -496,10 +511,9 @@ describe('layout limits and the file index', () => {
     await refuses(bytes, 'layout-limit')
     const small = await packed({ d: null, 'd/a': 'a', 'd/b': 'b' })
     // `d`, `d/a`, and `d/b`: 7 bytes of path.
-    await assert.rejects(
-      unpackInnerCar([small.bytes], memorySink(), { maxTotalPathBytes: 6 }),
-      { code: 'layout-limit' }
-    )
+    await expect(
+      unpackInnerCar([small.bytes], memorySink(), { maxTotalPathBytes: 6 })
+    ).rejects.toMatchObject({ code: 'layout-limit' })
     await unpackInnerCar([small.bytes], memorySink(), { maxTotalPathBytes: 7 })
   })
 
@@ -512,11 +526,10 @@ describe('layout limits and the file index', () => {
       { maxMetadataBytes: Number.NaN },
       { maxOutputBytes: -1 },
     ]) {
-      await assert.rejects(
+      await expect(
         unpackInnerCar([bytes], memorySink(), options),
-        RangeError,
         JSON.stringify(options)
-      )
+      ).rejects.toThrow(RangeError)
     }
     await unpackInnerCar([bytes], memorySink(), {
       maxEntries: Number.POSITIVE_INFINITY,
@@ -558,14 +571,12 @@ describe('layout limits and the file index', () => {
     await refuses(car(wrapper.cid, [wrapper, ...chain]), 'layout-limit')
 
     const { bytes } = await packed({ d: null, 'd/a': 'a', 'd/b': 'b' })
-    await assert.rejects(
-      unpackInnerCar([bytes], memorySink(), { maxEntries: 2 }),
-      { code: 'layout-limit' }
-    )
-    await assert.rejects(
-      unpackInnerCar([bytes], memorySink(), { maxMetadataBytes: 10 }),
-      { code: 'layout-limit' }
-    )
+    await expect(
+      unpackInnerCar([bytes], memorySink(), { maxEntries: 2 })
+    ).rejects.toMatchObject({ code: 'layout-limit' })
+    await expect(
+      unpackInnerCar([bytes], memorySink(), { maxMetadataBytes: 10 })
+    ).rejects.toMatchObject({ code: 'layout-limit' })
     await unpackInnerCar([bytes], memorySink(), { maxEntries: 3 })
   })
 })
@@ -664,11 +675,10 @@ describe('unpackInnerCar', () => {
         links: [{ name: 'secret', hash: inner.cid, tsize: 10 }],
       })
       const sink = memorySink()
-      await assert.rejects(
-        unpackInnerCar([car(wrapper.cid, [wrapper, inner, leaf])], sink),
-        { code: 'unsafe-name' }
-      )
-      assert.equal(sink.tree, undefined)
+      await expect(
+        unpackInnerCar([car(wrapper.cid, [wrapper, inner, leaf])], sink)
+      ).rejects.toMatchObject({ code: 'unsafe-name' })
+      assert.strictEqual(sink.tree, undefined)
     }
   })
 
@@ -715,7 +725,7 @@ describe('unpackInnerCar', () => {
 
   test('unpacks directories alone, a CAR with no leaf at all', async () => {
     const { plan, bytes } = await packed({ d: null, 'd/e': null })
-    assert.equal(plan.layout.leaves.length, 0)
+    assert.strictEqual(plan.layout.leaves.length, 0)
     const sink = memorySink()
     assert.deepEqual(await unpackInnerCar([bytes], sink), {
       name: 'd',
@@ -738,7 +748,7 @@ describe('unpackInnerCar', () => {
       dirs: 2,
       bytes: 0,
     })
-    assert.equal(text(sink.files.get('d/z')), '')
+    assert.strictEqual(text(sink.files.get('d/z')), '')
   })
   test('refuses a CARv2, whose blocks end before its stream does, before the sink sees anything', async () => {
     const { bytes } = await packed({ d: null, 'd/a': 'alpha' })
@@ -755,16 +765,15 @@ describe('unpackInnerCar', () => {
     view.setBigUint64(24, BigInt(bytes.length), true)
     const v2 = concat([pragma, header, bytes, filled(100, 3)])
     let begun = false
-    await assert.rejects(
+    await expect(
       unpackInnerCar([v2], {
         begin: () => {
           begun = true
         },
         write: () => undefined,
-      }),
-      { code: 'bad-version' }
-    )
-    assert.equal(begun, false)
+      })
+    ).rejects.toMatchObject({ code: 'bad-version' })
+    assert.strictEqual(begun, false)
   })
 
   test('keeps the sink error when closing the source fails too', async () => {
@@ -779,15 +788,14 @@ describe('unpackInnerCar', () => {
       }
     }
     const full = Object.assign(new Error('no space'), { code: 'ENOSPC' })
-    await assert.rejects(
+    await expect(
       unpackInnerCar(source(), {
         begin: () => {
           throw full
         },
         write: () => undefined,
-      }),
-      (error: unknown) => error === full
-    )
+      })
+    ).rejects.toSatisfy((error: unknown) => error === full)
   })
 
   test('releases a stream source when the sink fails, so the caller can cancel it', async () => {
@@ -809,18 +817,17 @@ describe('unpackInnerCar', () => {
       },
     })
     const full = Object.assign(new Error('no space'), { code: 'ENOSPC' })
-    await assert.rejects(
+    await expect(
       unpackInnerCar(source, {
         begin: () => {
           throw full
         },
         write: () => undefined,
-      }),
-      (error: unknown) => error === full
-    )
-    assert.equal(source.locked, false)
+      })
+    ).rejects.toSatisfy((error: unknown) => error === full)
+    assert.strictEqual(source.locked, false)
     await source.cancel()
-    assert.equal(cancelled, true)
+    assert.strictEqual(cancelled, true)
     assert.ok(pulled < bytes.length)
   })
 })
@@ -830,18 +837,22 @@ describe('pass 2 checks every place a leaf is used', () => {
     const tree: MemoryTree = { d: null, 'd/a.txt': 'first', 'd/b.txt': 'first' }
     const input = memoryInput(tree)
     const plan = await planInnerCar(input.input, input.source)
-    assert.equal(plan.layout.leaves.length, 1)
+    assert.strictEqual(plan.layout.leaves.length, 1)
     tree['d/b.txt'] = 'other'
-    await assert.rejects(collect(emitInnerCar(plan, input.source)), {
+    await expect(
+      collect(emitInnerCar(plan, input.source))
+    ).rejects.toMatchObject({
       code: 'changed',
-      message: /entry #2/,
+      message: expect.stringMatching(/entry #2/),
     })
 
     const grown: MemoryTree = { f: 'abc' }
     const one = memoryInput(grown)
     const planned = await planInnerCar(one.input, one.source)
     grown.f = 'abcd'
-    await assert.rejects(collect(emitInnerCar(planned, one.source)), {
+    await expect(
+      collect(emitInnerCar(planned, one.source))
+    ).rejects.toMatchObject({
       code: 'changed',
     })
   })
@@ -886,15 +897,15 @@ describe('pass 2 checks every place a leaf is used', () => {
       }
       const sink = memorySink()
       await unpackInnerCar(reusing(), sink)
-      assert.equal(text(sink.files.get('d/a')), 'alpha')
-      assert.equal(text(sink.files.get('d/b')), big)
+      assert.strictEqual(text(sink.files.get('d/a')), 'alpha')
+      assert.strictEqual(text(sink.files.get('d/b')), big)
     }
   })
 
   test('refuse a CAR header with a key the profile never writes, as openArchive does', async () => {
     const { bytes } = await packed({ f: 'abc' })
     const [length, size] = readVarint(bytes, 0) ?? [0, 0]
-    assert.equal(bytes[size], 0xa2)
+    assert.strictEqual(bytes[size], 0xa2)
     // Rewrite canonical CBOR map(2) { roots, version: 1 } into map(3) { extra: 1, roots, version: 1 }.
     const body = concat([
       Uint8Array.from([0xa3, 0x65, ...new TextEncoder().encode('extra'), 0x01]),
@@ -925,9 +936,9 @@ describe('pass 2 checks every place a leaf is used', () => {
       const plan = await planInnerCar(input, reusing)
       const sink = memorySink()
       await unpackInnerCar(emitInnerCar(plan, reusing), sink)
-      assert.equal(text(sink.files.get('d/b')), 'first')
+      assert.strictEqual(text(sink.files.get('d/b')), 'first')
       tree['d/b'] = 'other'
-      await assert.rejects(collect(emitInnerCar(plan, reusing)), {
+      await expect(collect(emitInnerCar(plan, reusing))).rejects.toMatchObject({
         code: 'changed',
       })
     }
@@ -953,7 +964,7 @@ describe('pass 2 checks every place a leaf is used', () => {
       },
     }
     const plan = await planInnerCar(input, reusing)
-    assert.equal(plan.root.toString(), expected.root.toString())
+    assert.strictEqual(plan.root.toString(), expected.root.toString())
     await collect(emitInnerCar(plan, source))
   })
 
@@ -968,7 +979,9 @@ describe('pass 2 checks every place a leaf is used', () => {
         return source.read(path, offset, length)
       },
     }
-    await assert.rejects(collect(emitInnerCar(plan, growingSibling)), {
+    await expect(
+      collect(emitInnerCar(plan, growingSibling))
+    ).rejects.toMatchObject({
       code: 'changed',
     })
 
@@ -993,7 +1006,9 @@ describe('pass 2 checks every place a leaf is used', () => {
         return rep.source.read(path, offset, length)
       },
     }
-    await assert.rejects(collect(emitInnerCar(repPlan, growingRepeated)), {
+    await expect(
+      collect(emitInnerCar(repPlan, growingRepeated))
+    ).rejects.toMatchObject({
       code: 'changed',
     })
   })
@@ -1001,10 +1016,9 @@ describe('pass 2 checks every place a leaf is used', () => {
   test("refuse a tree whose metadata a default reader wouldn't hold", async () => {
     const { input, source } = memoryInput({ d: null, 'd/a': 'alpha' })
     await planInnerCar(input, source)
-    await assert.rejects(
-      planInnerCar(input, source, { maxMetadataBytes: 100 }),
-      { code: 'too-large' }
-    )
+    await expect(
+      planInnerCar(input, source, { maxMetadataBytes: 100 })
+    ).rejects.toMatchObject({ code: 'too-large' })
   })
 
   test('keep a directory listed after its own child', async () => {
@@ -1051,10 +1065,9 @@ describe('reader limits', () => {
     assert.ok(last != null)
     const prefix = last.offset + last.len
     await unpackInnerCar([bytes], memorySink(), { maxMetadataBytes: prefix })
-    await assert.rejects(
-      unpackInnerCar([bytes], memorySink(), { maxMetadataBytes: prefix - 1 }),
-      { code: 'layout-limit' }
-    )
+    await expect(
+      unpackInnerCar([bytes], memorySink(), { maxMetadataBytes: prefix - 1 })
+    ).rejects.toMatchObject({ code: 'layout-limit' })
   })
 
   test("check a section's declared length before reading its body", async () => {
@@ -1104,7 +1117,9 @@ describe('reader limits', () => {
     return car(wrapper.cid, [wrapper, ...chain, leaf])
   }
 
-  test('refuse file nodes or directories nested past MAX_DEPTH, without overflowing the stack', async () => {
+  test('refuse file nodes or directories nested past MAX_DEPTH, without overflowing the stack', {
+    timeout: 15_000,
+  }, async () => {
     const sink = memorySink()
     await unpackInnerCar([await fileChain(MAX_DEPTH - 2)], sink)
     assert.deepEqual([...(sink.files.get('x') ?? [])], [7])
@@ -1140,7 +1155,7 @@ describe('reader limits', () => {
     const { bytes } = await parts({ d: null, 'd/a': 'alpha' })
     const sink = memorySink()
     await unpackInnerCar(bytes, sink)
-    assert.equal(text(sink.files.get('d/a')), 'alpha')
+    assert.strictEqual(text(sink.files.get('d/a')), 'alpha')
   })
 })
 
@@ -1172,7 +1187,7 @@ describe('round 2 reader checks', () => {
     // About 6 KB of CAR that restores 1,024,000 bytes.
     const bytes = car(wrapper.cid, [wrapper, dir, file, leaf])
     let begun = false
-    await assert.rejects(
+    await expect(
       unpackInnerCar(
         [bytes],
         {
@@ -1182,13 +1197,12 @@ describe('round 2 reader checks', () => {
           write: () => undefined,
         },
         { maxOutputBytes: 1_000_000 }
-      ),
-      { code: 'layout-limit' }
-    )
-    assert.equal(begun, false)
+      )
+    ).rejects.toMatchObject({ code: 'layout-limit' })
+    assert.strictEqual(begun, false)
     const sink = memorySink()
     await unpackInnerCar([bytes], sink, { maxOutputBytes: 1_024_000 })
-    assert.equal(sink.files.size, 10)
+    assert.strictEqual(sink.files.size, 10)
   })
 
   test('refuse dag-pb nodes in another order than the layout, as openArchive does', async () => {
@@ -1215,13 +1229,15 @@ describe('round 2 reader checks', () => {
     assert.ok(sharded, 'the importer did not shard the folder')
     const sink = memorySink()
     await unpackInnerCar([bytes], sink)
-    assert.equal(sink.files.size, 2500)
-    assert.equal(text(sink.files.get(name(1234))), '1234')
+    assert.strictEqual(sink.files.size, 2500)
+    assert.strictEqual(text(sink.files.get(name(1234))), '1234')
   })
 
   test('refuse an input that would restore more than maxOutputBytes, on write', async () => {
     const { input, source } = memoryInput({ d: null, 'd/a': 'alpha' })
-    await assert.rejects(planInnerCar(input, source, { maxOutputBytes: 4 }), {
+    await expect(
+      planInnerCar(input, source, { maxOutputBytes: 4 })
+    ).rejects.toMatchObject({
       code: 'too-large',
     })
   })
@@ -1230,12 +1246,11 @@ describe('round 2 reader checks', () => {
     // The walk says 4 bytes, but pass 1 reads 5, or 1.
     for (const content of ['abcde', 'x']) {
       const { source } = memoryInput({ f: content })
-      await assert.rejects(
+      await expect(
         planInnerCar({ type: 'file', name: 'f', size: 4 }, source, {
           maxOutputBytes: 4,
-        }),
-        { code: 'changed' }
-      )
+        })
+      ).rejects.toMatchObject({ code: 'changed' })
     }
   })
 })
@@ -1255,8 +1270,8 @@ describe('isUnsafeName', () => {
       'a\uD800',
       '\uDC00b',
     ])
-      assert.equal(isUnsafeName(name), true, name)
-    assert.equal(isUnsafeName('a\uFEFF'), false)
+      assert.strictEqual(isUnsafeName(name), true, name)
+    assert.strictEqual(isUnsafeName('a\uFEFF'), false)
     for (const name of [
       'CON',
       'nul.txt',
@@ -1270,11 +1285,11 @@ describe('isUnsafeName', () => {
       'trailing ',
       ' leading',
     ]) {
-      assert.equal(isUnsafeName(name), false, name)
-      assert.equal(isUnsafeName(name, { windows: true }), true, name)
+      assert.strictEqual(isUnsafeName(name), false, name)
+      assert.strictEqual(isUnsafeName(name, { windows: true }), true, name)
     }
-    assert.equal(isUnsafeName('.hidden'), false)
+    assert.strictEqual(isUnsafeName('.hidden'), false)
     for (const name of ['COM10', 'LPT⁴', 'console', 'nul-1'])
-      assert.equal(isUnsafeName(name, { windows: true }), false, name)
+      assert.strictEqual(isUnsafeName(name, { windows: true }), false, name)
   })
 })

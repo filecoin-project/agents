@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { assert, describe, expect, test } from 'vitest'
 import { GroupKeyChoiceError } from '../src/errors.ts'
 import {
   chooseGroupKey,
@@ -27,12 +26,14 @@ const encrypted = (
 
 describe('defaultGroupKeyId', () => {
   test("matches the console's and filecoin-pin's id for the Anvil owner, in any case", () => {
-    assert.equal(defaultGroupKeyId(OWNER.address), GROUP_KEY)
-    assert.equal(
+    assert.strictEqual(defaultGroupKeyId(OWNER.address), GROUP_KEY)
+    assert.strictEqual(
       defaultGroupKeyId(OWNER.address.toLowerCase() as `0x${string}`),
       GROUP_KEY
     )
-    assert.throws(() => defaultGroupKeyId('0x1234'), { code: 'bad-address' })
+    expect(() => defaultGroupKeyId('0x1234')).toThrow(
+      expect.objectContaining({ code: 'bad-address' })
+    )
   })
 })
 
@@ -55,8 +56,8 @@ describe('encrypted data set metadata', () => {
       ['foc/gkid', 'foc/ks', 'foc/kc', 'foc/enc']
     )
     for (const key of ENCRYPTED_DATA_SET_KEYS)
-      assert.equal(isEncryptedDataSet({ [key]: 'x' }), true)
-    assert.equal(isEncryptedDataSet({ source: 'filecoin-cli' }), false)
+      assert.strictEqual(isEncryptedDataSet({ [key]: 'x' }), true)
+    assert.strictEqual(isEncryptedDataSet({ source: 'filecoin-cli' }), false)
   })
 })
 
@@ -93,7 +94,7 @@ describe('chooseGroupKey', () => {
       encrypted(5n, `0x${'cc'.repeat(16)}`, `v2.${'0c'.repeat(16)}`),
       { ...encrypted(0n, `0x${'dd'.repeat(16)}`), isLive: false },
     ]
-    assert.equal(
+    assert.strictEqual(
       oldestValidGroupKey(sets, (s) => skipped.push(s))?.groupKeyId,
       `0x${'cc'.repeat(16)}`
     )
@@ -131,10 +132,9 @@ describe('chooseGroupKey', () => {
       ]
     )
     // With no valid group key left, the default id still can't be grown.
-    assert.throws(
-      () => chooseGroupKey(OWNER.address, [encrypted(5n, GROUP_KEY, 'v2.b')]),
-      { code: 'invalid-default-group-key' }
-    )
+    expect(() =>
+      chooseGroupKey(OWNER.address, [encrypted(5n, GROUP_KEY, 'v2.b')])
+    ).toThrow(expect.objectContaining({ code: 'invalid-default-group-key' }))
   })
 
   test('refuses to grow an invalid default group key', () => {
@@ -144,12 +144,13 @@ describe('chooseGroupKey', () => {
         metadata: { 'foc/gkid': GROUP_KEY, 'foc/kc': `v2.${'0c'.repeat(16)}` },
       },
     ]
-    assert.throws(
-      () => chooseGroupKey(OWNER.address, sets),
-      (error: unknown) =>
-        error instanceof GroupKeyChoiceError &&
-        error.code === 'invalid-default-group-key' &&
-        error.dataSetIds.includes(7n)
+    expect(() => chooseGroupKey(OWNER.address, sets)).toThrow(
+      expect.toSatisfy(
+        (error: unknown) =>
+          error instanceof GroupKeyChoiceError &&
+          error.code === 'invalid-default-group-key' &&
+          error.dataSetIds.includes(7n)
+      )
     )
   })
 })
