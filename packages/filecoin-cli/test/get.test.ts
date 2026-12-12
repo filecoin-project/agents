@@ -10,10 +10,10 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, afterEach, before, test } from 'node:test'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
+import { afterAll, afterEach, beforeAll, test } from 'vitest'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
 import {
   API,
@@ -50,7 +50,7 @@ async function pack(name: string): Promise<Packed> {
   return { dir, car, rootCid: rootCid.toString(), ...asPiece(bytes) }
 }
 
-before(async () => {
+beforeAll(async () => {
   // Not tempDir(): its cleanup would run when this hook ends.
   work = await mkdtemp(join(tmpdir(), 'filecoin-get-'))
   const configDir = join(work, 'filecoin')
@@ -65,7 +65,7 @@ before(async () => {
   server.listen({ onUnhandledFrame: 'error' })
 })
 afterEach(() => server.resetHandlers())
-after(async () => {
+afterAll(async () => {
   server.close()
   await rm(work, { recursive: true, force: true })
 })

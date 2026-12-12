@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { openDatabase } from '../src/state/db.ts'
 import {
   acquireOperation,

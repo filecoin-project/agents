@@ -6,8 +6,8 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import { HttpResponse, http } from 'msw'
+import { test } from 'vitest'
 import { API, apiPiece, ROOT, setupApiTest } from './api-harness.ts'
 
 const { server, run, saveTestResource } = setupApiTest()

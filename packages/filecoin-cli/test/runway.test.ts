@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import { maxUint256 } from 'viem'
+import { test } from 'vitest'
 import { describeRunway } from '../src/runway.ts'
 
 /** Epochs per day: one every 30 seconds. */

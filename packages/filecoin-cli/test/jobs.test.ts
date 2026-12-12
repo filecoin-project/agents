@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdir, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { test } from 'node:test'
 import { SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
 import { CliError } from 'clipact'
+import { test } from 'vitest'
 import { invalidInput, operationError } from '../src/errors.ts'
 import {
   createOperation,

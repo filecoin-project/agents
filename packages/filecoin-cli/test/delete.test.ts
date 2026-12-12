@@ -8,7 +8,6 @@
  * @see https://mswjs.io/docs/api/setup-server
  */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import type { DataSet, PieceWithDataSet } from '@filecoin-project/api-client'
 import { calibration } from '@filoz/synapse-core/chains'
 import { HttpResponse, http } from 'msw'
@@ -20,6 +19,7 @@ import {
   type Hex,
   zeroAddress,
 } from 'viem'
+import { test } from 'vitest'
 import type { Resource } from '../src/state/resources.ts'
 import {
   API,

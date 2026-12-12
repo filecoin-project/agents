@@ -7,13 +7,13 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { before, test } from 'node:test'
 import {
   assertContract,
   assertDefinitions,
   invoke,
   schemas,
 } from 'clipact/testing'
+import { beforeAll, test } from 'vitest'
 import { cli } from '../src/cli.ts'
 import { formatDisplayPath, safeToEcho } from '../src/errors.ts'
 import { openConfig, tempDir } from './helpers.ts'
@@ -52,7 +52,7 @@ function config() {
   return openConfig(globalsEnv.FILECOIN_CONFIG_DIR)
 }
 
-before(async () => {
+beforeAll(async () => {
   // The folder, like globals and command input, comes from `invoke`'s env,
   // not process.env.
   globalsEnv.FILECOIN_CONFIG_DIR = join(await tempDir(), 'filecoin')
