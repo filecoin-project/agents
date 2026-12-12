@@ -63,6 +63,9 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-CI-
 
+      - name: Set up Chromium
+        uses: ./.github/actions/setup-chromium
+
       # The filecoin.page zone is in another Cloudflare account than the other
       # apps. Its token and account id have names of their own, so a missing
       # secret fails this step and never falls back to the other account.

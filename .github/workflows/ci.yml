@@ -50,31 +50,14 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-CI-
 
+      - name: Set up Chromium
+        uses: ./.github/actions/setup-chromium
+
       - name: Build and run checks
         run: pnpm turbo run build typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin
 
-      # filecoin-page also has tests that need a browser. Each Playwright
-      # version downloads its own Chromium build, so the version is the cache key.
-      - name: Read the Playwright version
-        id: playwright
-        run: echo "version=$(node -p "require('./apps/filecoin-page/package.json').devDependencies.playwright")" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Chromium
-        id: chromium
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
-
-      # ubuntu-latest already ships the shared libraries headless Chromium needs,
-      # so skip install-deps (which otherwise upgrades system packages and
-      # downloads font packs on every run).
-      - name: Install Chromium
-        if: steps.chromium.outputs.cache-hit != 'true'
-        run: pnpm --filter filecoin-page exec playwright install chromium
-
-      - name: Run the browser and end-to-end tests
-        run: pnpm test:browser
+      - name: Run filecoin-page browser and end-to-end tests
+        run: pnpm test:browser --filter=filecoin-page
 
       - name: Save Turborepo cache
         if: github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true'

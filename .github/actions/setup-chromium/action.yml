@@ -1,0 +1,22 @@
+name: Set up Chromium
+description: Restore or install the Chromium build for the workspace's Playwright version on Ubuntu.
+runs:
+  using: composite
+  steps:
+    - name: Read the Playwright version
+      id: playwright
+      shell: bash
+      run: node -p "'version=' + require('playwright/package.json').version" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Chromium
+      id: chromium
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
+
+    # ubuntu-latest already includes the system libraries headless Chromium needs.
+    - name: Install Chromium
+      if: steps.chromium.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm exec playwright install chromium
