@@ -8,7 +8,7 @@ This document describes how the `filecoin` prototype in [`packages/filecoin-cli`
 
 - **One command for files and folders.** `filecoin put <path>` packs a file or a folder into a UnixFS CAR in an IPFS-indexed data set. `--raw` stores a file as its exact bytes instead.
 - **Two copies.** Each upload has two copies on two providers, as in synapse-sdk. The second provider pulls the piece from the first, so the machine uploads it once. [Second copy](#second-copy) describes the flow and how to remove it.
-- **synapse-core for the chain and providers.** The CLI calls [synapse-core](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) directly and does not use synapse-sdk. Only `datasets` reads filecoin-api instead, through `@filecoin-project/api-client`.
+- **synapse-core for the chain and providers.** The CLI calls [synapse-core](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) directly and does not use synapse-sdk. For piece and data set lookups, `ls`, `inspect`, `datasets`, and `delete` use `@filecoin-project/api-client` to read filecoin-api.
 - **Delegated signing.** A session key signs uploads and removals. The wallet owner approves the key in the [Filecoin Pay console](https://pay.filecoin.cloud/console), and the owner's wallet pays for storage.
 - **Recoverable operations.** `filecoin` saves each `put` and `delete` as an operation in SQLite before it changes anything outside the machine. `filecoin operations resume` never commits an interrupted operation twice.
 - **Machine contract.** [clipact](https://github.com/hugomrdias/agents/blob/main/packages/clipact/README.md) implements the [CLI guidelines for agents](https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/guidelines.md). It gives `filecoin` one JSON result on stdout, exit codes `0` and `1`, and errors with `retryable` and `next` steps marked `by: "agent"` or `by: "user"`. A `by: "user"` step stops the agent, so `filecoin` never puts a command on one. When the user decides and the agent runs the command, a `by: "user"` step names the decision and a `by: "agent"` step that follows carries the command. clipact's own `confirmation_required` follows the same two-step shape. Every `filecoin login` command in a step passes `--network` with the network of the command that failed, so the step acts on the same saved key. clipact also provides offline `schema` and `completion` commands, interactive prompts (`ctx.prompt`), confirmation prompts, opt-in update checks and `upgrade`, signal handling, and lazily loaded handlers.
@@ -22,7 +22,7 @@ flowchart LR
   owner([Wallet owner]) -- approves key, funds account --> app[Filecoin Pay console<br/>/console]
   app -- login tx --> chain
   cli -- get downloads /public --> curio
-  cli -. returns /get links, inspect --check, datasets reads .-> api[filecoin-api<br/>/get/cid, REST]
+  cli -- piece and data set lookups, retrieval links --> api[filecoin-api<br/>/get/cid, REST]
   api -- redirects --> curio
   cli --- local[(config.json<br/>state.db<br/>staging/)]
 ```
@@ -554,7 +554,7 @@ Errors are clipact `CliError`s with a stable snake_case `code`, a `retryable` fl
 
 ## Testing
 
-The tests use the Node test runner and need no network. msw replaces `fetch` for the filecoin-api tests. `pnpm --filter filecoin test` runs them, and `pnpm check` runs them with the other checks.
+Vitest runs the CLI tests in Node.js. They need no external network. MSW intercepts requests to filecoin-api. From the repository root, `pnpm test --filter=filecoin` builds the CLI for the contract tests and runs the suite. `pnpm check` includes the same tests.
 
 | Test                       | Covers                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -8,6 +8,7 @@ Use Node.js 24 or newer and pnpm 12.28.0, which provisions the configured Node.j
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
 pnpm build
 pnpm check
 ```
@@ -23,10 +24,11 @@ Each app's README covers its own development commands and the `.env` file it rea
 - Before changing `apps/filecoin-api`, `apps/filecoin-app`, or `apps/filecoin-page` server code, `cloudflare.config.ts`, or Cloudflare resources, read the Cloudflare [Workers best practices](https://developers.cloudflare.com/workers/best-practices/workers-best-practices/) and [Cloudflare CLI](https://developers.cloudflare.com/cf/) docs. Agents load `workers-best-practices` as a skill.
 - Edit the published agent skills only in `plugins/filecoin/skills/`. The CLI build, filecoin-app's build, and `npx skills add` all read that directory.
 
-Before you push, run the checks CI runs:
+Before you push, run the [test suites](../README.md#run-tests) and checks that CI runs.
 
 ```sh
 pnpm check
+pnpm turbo run test:e2e
 ```
 
 `pnpm check` runs TypeScript, tests, and Biome in every workspace through Turborepo, then lints the root configuration and checks the published agent skills and the plugin manifests. `pnpm check:fix` applies Biome fixes. Also run `pnpm build` when you change package exports or compilation settings.
@@ -59,7 +61,7 @@ release-please reads these messages to pick each release's version and write its
 
 1. Branch from `main` and push your branch.
 2. Open a pull request against `main` with a Conventional Commits title. Describe what changed and why, and link any issue it closes.
-3. The [CI workflow](workflows/ci.yml) runs `pnpm build` and `pnpm check`.
+3. The [CI workflow](workflows/ci.yml) builds the workspace and runs the checks and end-to-end tests.
 4. A pull request that changes `apps/filecoin-api` or `apps/filecoin-app` gets a Cloudflare preview deployment, and a comment links to it. Fork pull requests have no access to the Cloudflare secret, so they get no preview. Closing the pull request deletes the preview.
 5. After approval, rebase-merge the pull request, or squash-merge it when its commits belong together as one. Pushing to `main` deploys filecoin-api or filecoin-app to production when the merged change touches that app or the root workspace files, such as `pnpm-lock.yaml`.
 

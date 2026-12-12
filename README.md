@@ -83,11 +83,31 @@ Use Node.js 24 or newer and pnpm 12.28.0, which provisions the configured Node.j
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
 pnpm build
 pnpm check
 ```
 
 `pnpm check` runs TypeScript, tests, and Biome in every workspace through Turborepo, then lints the root configuration and checks the published agent skills and the plugin manifests. `pnpm check:fix` applies Biome fixes. Each package's and app's README covers its own development commands.
+
+### Run tests
+
+`pnpm test` and `pnpm check` run the Node.js and Workers suites through Turborepo. They also run the CAR, UnixFS, encryption, and filecoin-page suites in Chromium. Each of these four workspaces has `test:node` and `test:browser` scripts to run one environment at a time.
+
+CI also runs the filecoin-page end-to-end tests. To run just those tests from the root, use `pnpm turbo run test:e2e`. To run all Chromium suites and the end-to-end tests, use `pnpm test:browser`.
+
+For local changes, run [Vitest](https://vitest.dev/guide/cli.html#changed) directly from the root after the build. The [root config](vitest.config.ts) includes every project. The CLI contract tests need a current build, and the browser and end-to-end tests need Chromium.
+
+```sh
+pnpm vitest run --changed       # Tests affected by uncommitted changes
+pnpm vitest run --sinceLastRun  # Tests with changed dependencies or a previous failure
+```
+
+`--sinceLastRun` runs each test file that has no local dependency record. Vitest 5.1.2 saves no such records for Browser Mode, so those files run every time. To skip Chromium and end-to-end tests, add `--project='!*browser*' --project='!*e2e*'`.
+
+Both filters can miss changes to fixtures, generated files, or services accessed over HTTP. Run the full suites before you push.
+
+You can also pass either flag through Turbo with `pnpm test -- --changed` or `pnpm test -- --sinceLastRun`. Turbo builds dependencies and caches each command separately from the full suite. A cache hit skips Vitest's selection step. Run Vitest directly to recheck the current Git diff or local dependency records.
 
 ## Contributing and releases
 
