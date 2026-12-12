@@ -100,6 +100,9 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-CI-
 
+      - name: Set up Chromium
+        uses: ./.github/actions/setup-chromium
+
       - name: Build and check packages
         run: pnpm turbo run build typecheck test lint --filter='./packages/*'
 
