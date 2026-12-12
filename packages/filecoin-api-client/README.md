@@ -43,5 +43,5 @@ openapi-typescript needs the TypeScript 5 compiler API, which the repository's T
 
 - `pnpm gen`: regenerates `src/schema.ts`
 - `pnpm build`: compiles `src` to `dist` with `tsconfig.build.json`, for publishing
-- `pnpm test`: checks `src/schema.ts`, then runs `node --test` over `test/**/*.test.ts`
+- `pnpm test` checks `src/schema.ts`, then runs Vitest in Node.js over `test/**/*.test.ts`.
 - `pnpm typecheck` and `pnpm lint`

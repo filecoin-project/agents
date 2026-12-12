@@ -37,7 +37,7 @@
     "build": "pnpm clean && tsc -p tsconfig.build.json",
     "gen": "node scripts/generate.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node scripts/generate.ts --check && node --test 'test/**/*.test.ts'",
+    "test": "node scripts/generate.ts --check && vitest run",
     "lint": "biome check .",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
@@ -46,7 +46,8 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "publishConfig": {
     "access": "public",
