@@ -9,7 +9,7 @@ const alias = { '@': fileURLToPath(new URL('./src', import.meta.url)) }
 /**
  * Three kinds of test, each a Vitest project:
  *
- * - `unit` runs the retrieval engine and the shared code in Node.js.
+ * - `node` runs the retrieval engine and the shared code in Node.js.
  * - `browser` runs the same tests again in Chromium, where the code runs
  *   for real, and renders components there with Vitest Browser Mode.
  * - `e2e` builds and serves the app, and drives whole pages with Playwright.
@@ -27,7 +27,7 @@ export default defineConfig({
       {
         resolve: { alias },
         test: {
-          name: 'unit',
+          name: 'node',
           environment: 'node',
           include: ['test/*.test.ts'],
         },
