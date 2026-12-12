@@ -14,7 +14,7 @@
     "test": "turbo run test",
     "test:browser": "turbo run test:browser test:e2e",
     "lint": "turbo run lint",
-    "lint:root": "biome check package.json tsconfig.json biome.json pnpm-workspace.yaml turbo.json skills-lock.json .github/release-please-config.json .github/release-please-manifest.json .claude-plugin plugins scripts",
+    "lint:root": "biome check package.json tsconfig.json vitest.config.ts biome.json pnpm-workspace.yaml turbo.json skills-lock.json .github/release-please-config.json .github/release-please-manifest.json .claude-plugin plugins scripts",
     "check:skills": "node scripts/check-skills.ts",
     "check:plugin": "node scripts/check-plugin.ts",
     "check": "turbo run typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin",
@@ -25,8 +25,11 @@
     "@hugomrdias/configs": "2.0.0",
     "@hugomrdias/vite-plugin-agent-skills": "catalog:",
     "@tanstack/intent": "0.5.7",
+    "@vitest/browser-playwright": "catalog:",
+    "playwright": "catalog:",
     "turbo": "2.11.14",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "devEngines": {
     "runtime": {
