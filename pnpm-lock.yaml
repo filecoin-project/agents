@@ -39,6 +39,9 @@ catalogs:
     '@vitejs/plugin-react':
       specifier: 6.3.1
       version: 6.3.1
+    '@vitest/browser-playwright':
+      specifier: 5.1.2
+      version: 5.1.2
     cf:
       specifier: 1.0.0
       version: 1.0.0
@@ -51,6 +54,9 @@ catalogs:
     lucide-react:
       specifier: 1.89.0
       version: 1.89.0
+    playwright:
+      specifier: 1.65.2
+      version: 1.65.2
     playwright-test:
       specifier: 16.0.0
       version: 16.0.0
@@ -101,15 +107,24 @@ importers:
       '@tanstack/intent':
         specifier: 0.5.7
         version: 0.5.7
+      '@vitest/browser-playwright':
+        specifier: 'catalog:'
+        version: 5.1.2(msw@3.0.10(@types/node@26.6.11)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2)
       node:
         specifier: runtime:^26.15.0
         version: runtime:26.15.0
+      playwright:
+        specifier: 'catalog:'
+        version: 1.65.2
       turbo:
         specifier: 2.11.14
         version: 2.11.14
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(msw@3.0.10(@types/node@26.6.11)(supports-color@10.2.2)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   apps/filecoin-api:
     dependencies:
