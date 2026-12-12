@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "cf-typegen": "cf workers types",
     "typecheck": "cf workers types && tsc -p tsconfig.json --noEmit",
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "vitest run",
     "lint": "biome check .",
     "deploy": "cf deploy --prebuilt",
     "cf-preview": "cf previews deploy",
@@ -56,6 +56,7 @@
     "shadcn": "catalog:",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
-    "vite": "catalog:"
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

@@ -29,7 +29,7 @@ Built with:
 | `src/hooks-synapse` | Hooks missing from `@filoz/synapse-react`, kept here until they move upstream. See [its README](src/hooks-synapse/README.md)                                  |
 | `src/components/ui` | shadcn components                                                                                                                                             |
 | `public/_headers`   | Headers for static assets, which skip the Worker: immutable caching for `/assets/*`, and CORS and content types for the agent skills                          |
-| `test`              | Node test runner tests for the pure `src/lib` modules                                                                                                         |
+| `test`              | Vitest tests for the pure `src/lib` modules                                                                                                                   |
 
 ## Development
 
@@ -43,7 +43,7 @@ The app advertises `https://api.filecoin.io`, but its API client calls `https://
 
 Scripts:
 
-- `pnpm test`: `node --test` over `test/**/*.test.ts`
+- `pnpm test` runs Vitest in Node.js over `test/**/*.test.ts`.
 - `pnpm typecheck` and `pnpm lint`
 
 Session keys created in the dashboard are stored in the browser's `localStorage`, scoped by chain and wallet. They sign Warm Storage operations (create data set, add pieces, schedule piece removals, terminate service). They cannot withdraw or transfer funds, but they can spend the Filecoin Pay deposit on storage fees and lockups until they expire or you revoke them. The "Sign storage actions with" choice in the dashboard account menu (bottom of the sidebar) chooses whether those operations use the session key or the wallet. The wallet is used whenever the key lacks the needed permission.
