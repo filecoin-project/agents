@@ -213,11 +213,13 @@ try {
 
 ## Development
 
-- `pnpm test` runs the tests in Node.js, then in Chromium.
-- `pnpm test:node` runs `node --test` over `test/**/*.test.ts`.
-- `pnpm test:browser` runs the same files in Chromium with [playwright-test](https://github.com/hugomrdias/playwright-test), which downloads the browser on its first run. Add `--browser firefox` or `--browser webkit` for the others. Node-only tests (such as `SharedArrayBuffer` without cross-origin isolation and filesystem import checks) are skipped in browsers.
+Before the first run, install Chromium with `pnpm exec playwright install chromium` from the repository root.
+
+- `pnpm test` runs Vitest in Node.js and Chromium over `test/**/*.test.ts`.
+- `pnpm test:node` runs only the Node.js suite.
+- `pnpm test:browser` runs the same files in Chromium with [Vitest Browser Mode](https://vitest.dev/guide/browser/). Chromium skips filesystem checks and, without cross-origin isolation, the `SharedArrayBuffer` test.
 - `pnpm typecheck` checks `src` and the tests with Node's types.
 - `pnpm build` compiles `src` to `dist` with `tsconfig.build.json`, for publishing. It compiles without Node's types, so it fails if `src` uses a Node API. CI runs it before `pnpm check`. Inside this repository, `exports` points to the TypeScript source.
 - `pnpm lint` runs Biome.
 
-The tests decrypt filecoin-pin's golden envelopes and rebuild their inner CARs byte for byte, open its golden Grant, and open its pinned share links. [`test/fixtures/filecoin-pin/NOTICE.md`](test/fixtures/filecoin-pin/NOTICE.md) records where the fixtures come from and their license. The tests read the fixtures through `fixture` in `test/helpers.ts`: from disk under `node --test`, and from playwright-test's server in a browser.
+The tests decrypt filecoin-pin's golden envelopes and rebuild their inner CARs byte for byte, open its golden Grant, and open its pinned share links. [`test/fixtures/filecoin-pin/NOTICE.md`](test/fixtures/filecoin-pin/NOTICE.md) records where the fixtures come from and their license. The `fixture` helper in `test/helpers.ts` reads the files from disk in Node.js and fetches them from Vite in Chromium.

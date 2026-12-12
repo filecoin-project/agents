@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
 import { encodeCarHeader } from '@filecoin-project/car/header'
 import { KeysmithError } from '@filoz/keysmith'
 import type {
@@ -7,6 +5,7 @@ import type {
   RandomAccessSource,
 } from 'filecoin-encryption-envelope'
 import * as fee from 'filecoin-encryption-envelope'
+import { assert, describe, expect, test } from 'vitest'
 import { type Archive, openArchive } from '../src/archive.ts'
 import { emitInnerCar } from '../src/car/index.ts'
 import {
@@ -70,9 +69,9 @@ function watched(resolver: KeyResolver) {
 
 /** Assert an archive call fails with `code`, naming nothing from inside. */
 async function fails(promise: Promise<unknown>, code: string): Promise<void> {
-  await assert.rejects(promise, (error: unknown) => {
+  await expect(promise).rejects.toSatisfy((error: unknown) => {
     assert.ok(error instanceof DecryptError, String(error))
-    assert.equal(error.code, code)
+    assert.strictEqual(error.code, code)
     assert.ok(!error.message.includes(SECRET), error.message)
     return true
   })
@@ -99,8 +98,8 @@ describe('openArchive', () => {
   test('lists the tree and reads each file', async () => {
     const { bytes } = await seal(TREE)
     const archive = await openArchive(bytes, ownerKeyResolver(OWNER))
-    assert.equal(archive.name, SECRET)
-    assert.equal(archive.kind, 'directory')
+    assert.strictEqual(archive.name, SECRET)
+    assert.strictEqual(archive.kind, 'directory')
     assert.deepEqual(
       archive.list().map((e) => [e.path, e.directory, e.size]),
       [
@@ -111,9 +110,9 @@ describe('openArchive', () => {
         [`${SECRET}/zero.txt`, false, 0],
       ]
     )
-    assert.equal(text(await readAll(archive, `${SECRET}/a.txt`)), 'alpha')
+    assert.strictEqual(text(await readAll(archive, `${SECRET}/a.txt`)), 'alpha')
     assert.ok(sameBytes(await readAll(archive, `${SECRET}/big.bin`), BIG))
-    assert.equal((await readAll(archive, `${SECRET}/zero.txt`)).length, 0)
+    assert.strictEqual((await readAll(archive, `${SECRET}/zero.txt`)).length, 0)
     archive.close()
   })
 
@@ -141,28 +140,28 @@ describe('openArchive', () => {
     }
     // An empty range inside the file reads nothing from the source.
     const idle = counter.served
-    assert.equal((await read(1, 0)).length, 0)
-    assert.equal(counter.served, idle)
+    assert.strictEqual((await read(1, 0)).length, 0)
+    assert.strictEqual(counter.served, idle)
     assert.ok(
       counter.served - before < BIG.length / 2,
       `served ${counter.served - before} of ${BIG.length}`
     )
     assert.ok(sameBytes(await read(3_000_000), BIG.subarray(3_000_000)))
     assert.ok(sameBytes(await read(undefined, 9), BIG.subarray(0, 9)))
-    assert.equal((await read(BIG.length + 5, 10)).length, 0)
-    assert.equal((await read(100, 0)).length, 0)
-    assert.equal(
+    assert.strictEqual((await read(BIG.length + 5, 10)).length, 0)
+    assert.strictEqual((await read(100, 0)).length, 0)
+    assert.strictEqual(
       text(await collect(archive.open(`${SECRET}/a.txt`, { offset: 2 }))),
       'pha'
     )
-    assert.throws(() => archive.open(path, { offset: -1 }), RangeError)
-    assert.throws(() => archive.open(path, { length: 1.5 }), RangeError)
+    expect(() => archive.open(path, { offset: -1 })).toThrow(RangeError)
+    expect(() => archive.open(path, { length: 1.5 })).toThrow(RangeError)
     archive.close()
   })
 
   test('lists a folder of empty folders, which has no leaf', async () => {
     const { bytes, plan } = await seal({ d: null, 'd/e': null })
-    assert.equal(plan.layout.leaves.length, 0)
+    assert.strictEqual(plan.layout.leaves.length, 0)
     const archive = await openArchive(bytes, ownerKeyResolver(OWNER))
     assert.deepEqual(
       archive.list().map((e) => [e.path, e.directory]),
@@ -189,17 +188,20 @@ describe('openArchive', () => {
   test('reads a single file and filecoin-pin golden envelope', async () => {
     const single = await seal({ 'one.txt': 'just one' })
     const one = await openArchive(single.bytes, ownerKeyResolver(OWNER))
-    assert.equal(one.kind, 'file')
-    assert.equal(text(await readAll(one, 'one.txt')), 'just one')
+    assert.strictEqual(one.kind, 'file')
+    assert.strictEqual(text(await readAll(one, 'one.txt')), 'just one')
     one.close()
 
     const golden = await fixture('report.fee')
     const report = await openArchive(golden, ownerKeyResolver(OWNER))
-    assert.equal(
+    assert.strictEqual(
       text(await readAll(report, 'report/hello.txt')),
       'hello, filecoin\n'
     )
-    assert.equal(text(await readAll(report, 'report/notes/a.md')), '# a\n')
+    assert.strictEqual(
+      text(await readAll(report, 'report/notes/a.md')),
+      '# a\n'
+    )
     report.close()
   })
 
@@ -209,9 +211,11 @@ describe('openArchive', () => {
     const archive = await openArchive(bytes, resolve)
     archive.close()
     assert.ok(seen.key?.every((b) => b === 0))
-    assert.throws(() => archive.open(`${SECRET}/a.txt`), {
-      code: 'archive-closed',
-    })
+    expect(() => archive.open(`${SECRET}/a.txt`)).toThrow(
+      expect.objectContaining({
+        code: 'archive-closed',
+      })
+    )
   })
 
   test('zeroes the key when opening fails, and names nothing from inside', async () => {
@@ -271,7 +275,7 @@ describe('openArchive', () => {
     )
     const header = encodeCarHeader([plan.root])
     const reordered = concat([header, leafSection, nodes])
-    assert.equal(reordered.length, inner.length)
+    assert.strictEqual(reordered.length, inner.length)
     const { envelope } = await encrypt([reordered], {
       contentLength: reordered.length,
       credentials: { owner: OWNER },
@@ -291,7 +295,7 @@ describe('openArchive', () => {
     const one = await openArchive(file.bytes, ownerKeyResolver(OWNER), {
       maxMetadataBytes: 4096,
     })
-    assert.equal((await readAll(one, 'one.bin')).length, 72 * 1024)
+    assert.strictEqual((await readAll(one, 'one.bin')).length, 72 * 1024)
     one.close()
     // A folder whose sections each fit in 256 bytes but together don't.
     const { bytes, plan } = await seal(TREE)
@@ -386,12 +390,12 @@ describe('openArchive', () => {
     gates[0]?.release()
     await fails(reading, 'archive-closed')
     await gates[0]?.onCancel
-    assert.equal(gates[0]?.cancelled, true)
+    assert.strictEqual(gates[0]?.cancelled, true)
 
     // Closing after reading one leaf refuses the next read immediately.
     const second = await openArchive(bytes, ownerKeyResolver(OWNER))
     const reader = second.open(`${SECRET}/big.bin`).getReader()
-    assert.equal((await reader.read()).done, false)
+    assert.strictEqual((await reader.read()).done, false)
     second.close()
     await fails(reader.read(), 'archive-closed')
   })
@@ -409,10 +413,10 @@ describe('openArchive', () => {
     await big.cancel()
     await pendingBig
     for (const gate of gates) gate.release()
-    assert.equal(text(await small), 'alpha')
+    assert.strictEqual(text(await small), 'alpha')
     await gates[0]?.onCancel
-    assert.equal(gates[0]?.cancelled, true)
-    assert.equal(gates[1]?.cancelled, false)
+    assert.strictEqual(gates[0]?.cancelled, true)
+    assert.strictEqual(gates[1]?.cancelled, false)
     archive.close()
   })
 
@@ -439,16 +443,14 @@ describe('openArchive', () => {
 
   test('refuses a batch smaller than one leaf, an empty plaintext, and an envelope with no labels, before asking for a key', async () => {
     const { bytes } = await seal(TREE)
-    await assert.rejects(
-      openArchive(bytes, ownerKeyResolver(OWNER), { maxBatchBytes: 1024 }),
-      RangeError
-    )
-    await assert.rejects(
+    await expect(
+      openArchive(bytes, ownerKeyResolver(OWNER), { maxBatchBytes: 1024 })
+    ).rejects.toThrow(RangeError)
+    await expect(
       openArchive(bytes, ownerKeyResolver(OWNER), {
         maxBatchBytes: 1049000.5,
-      }),
-      RangeError
-    )
+      })
+    ).rejects.toThrow(RangeError)
     const { resolve, seen } = watched(ownerKeyResolver(OWNER))
     const empty = fee.encrypt({
       cek: new Uint8Array(randomBytes(32)),
@@ -463,7 +465,7 @@ describe('openArchive', () => {
       ),
       'not-encrypted'
     )
-    assert.equal(seen.key, undefined)
+    assert.strictEqual(seen.key, undefined)
     const unlabeled = fee.encrypt({
       cek: new Uint8Array(randomBytes(32)),
       contentLength: 5,
@@ -485,7 +487,7 @@ describe('openArchive', () => {
     const archive = await openArchive(bytes, ownerKeyResolver(OWNER))
     const reader = archive.open(`${SECRET}/a.txt`).getReader()
     const { value } = await reader.read()
-    assert.equal(text(value), 'alpha')
+    assert.strictEqual(text(value), 'alpha')
     await reader.closed
     archive.close()
   })
@@ -508,7 +510,7 @@ describe('openArchive', () => {
     const before = { requests, served: counter.served }
     const read = await readAll(archive, 'zeros.bin')
     assert.ok(sameBytes(read, repeated))
-    assert.equal(requests - before.requests, 1)
+    assert.strictEqual(requests - before.requests, 1)
     assert.ok(counter.served - before.served < 2 * chunk.length)
     archive.close()
   })

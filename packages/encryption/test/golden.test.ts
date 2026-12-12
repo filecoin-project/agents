@@ -1,7 +1,6 @@
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
 import { decodeCarHeader } from '@filecoin-project/car/header'
 import { sha256 } from '@filecoin-project/unixfs/cid'
+import { assert, describe, test } from 'vitest'
 import { emitInnerCar, planInnerCar } from '../src/car/index.ts'
 import {
   decrypt,
@@ -39,8 +38,8 @@ describe('filecoin-pin golden envelopes', () => {
   test('report.fee opens with the Anvil owner key and restores its tree', async () => {
     const envelope = await fixture('report.fee')
     const header = await readEnvelopeHeader(envelope)
-    assert.equal(header?.view.groupKeyId, VECTOR_GROUP_KEY)
-    assert.equal(header?.view.salt, '0x000102030405060708090a0b0c0d0e0f')
+    assert.strictEqual(header?.view.groupKeyId, VECTOR_GROUP_KEY)
+    assert.strictEqual(header?.view.salt, '0x000102030405060708090a0b0c0d0e0f')
 
     const sink = memorySink()
     const result = await decryptToSink(
@@ -57,9 +56,12 @@ describe('filecoin-pin golden envelopes', () => {
       bytes: 20,
     })
     assert.deepEqual(sink.dirs, ['report', 'report/notes'])
-    assert.equal(text(sink.files.get('report/hello.txt')), 'hello, filecoin\n')
-    assert.equal(text(sink.files.get('report/notes/a.md')), '# a\n')
-    assert.equal(sink.files.get('report/empty.bin')?.length, 0)
+    assert.strictEqual(
+      text(sink.files.get('report/hello.txt')),
+      'hello, filecoin\n'
+    )
+    assert.strictEqual(text(sink.files.get('report/notes/a.md')), '# a\n')
+    assert.strictEqual(sink.files.get('report/empty.bin')?.length, 0)
   })
 
   test('big.fee opens across several chunks and pins its inner root and content', async () => {
@@ -79,7 +81,7 @@ describe('filecoin-pin golden envelopes', () => {
       bytes: 1_100_000,
     })
     const content = sink.files.get('big.bin') ?? new Uint8Array()
-    assert.equal(
+    assert.strictEqual(
       hexOf(await sha256(content)),
       '055f73580b10983d35429f869533fa41074a23477646ad9d09264b8be2fcc936'
     )
@@ -101,8 +103,8 @@ describe('filecoin-pin golden envelopes', () => {
       const rebuilt = await collect(emitInnerCar(plan, source))
       const golden = await innerCar(await fixture(name))
 
-      assert.equal(plan.contentLength, golden.length)
-      assert.equal(rebuilt.length, golden.length)
+      assert.strictEqual(plan.contentLength, golden.length)
+      assert.strictEqual(rebuilt.length, golden.length)
       assert.ok(sameBytes(rebuilt, golden))
     })
   }

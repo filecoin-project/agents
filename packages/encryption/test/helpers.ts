@@ -175,30 +175,20 @@ export function hasBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
 export const hexOf = (bytes: Uint8Array): string =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
-/** Kept in a variable, so a browser bundle doesn't try to resolve it. */
-const NODE_FS = 'node:fs/promises'
-
 /**
- * A file under `test/fixtures/filecoin-pin/`. playwright-test serves the
- * package folder and names the server in `PW_SERVER`, in browsers and in its
- * node mode. Plain `node --test` reads the file from disk.
- * See {@link https://github.com/hugomrdias/playwright-test#http-server | playwright-test's HTTP server}.
- *
- * @param name - The fixture's file name.
+ * Read a filecoin-pin fixture from Vite in Chromium or from disk in Node.js.
+ * @see https://vitest.dev/guide/browser/
  */
 export async function fixture(name: string): Promise<Uint8Array> {
-  const server = process.env.PW_SERVER
-  if (server != null && server !== '') {
-    const response = await fetch(`${server}/test/fixtures/filecoin-pin/${name}`)
+  if (typeof window !== 'undefined') {
+    const response = await fetch(`/test/fixtures/filecoin-pin/${name}`)
     if (!response.ok)
       throw new Error(`fixture ${name}: HTTP ${response.status}`)
     return new Uint8Array(await response.arrayBuffer())
   }
-  const fs = (await import(NODE_FS)) as typeof import('node:fs/promises')
+  const { readFile } = await import('node:fs/promises')
   return new Uint8Array(
-    await fs.readFile(
-      new URL(`./fixtures/filecoin-pin/${name}`, import.meta.url)
-    )
+    await readFile(new URL(`./fixtures/filecoin-pin/${name}`, import.meta.url))
   )
 }
 
