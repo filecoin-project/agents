@@ -367,17 +367,6 @@ export default async function setup(project: TestProject): Promise<() => void> {
     },
   }
 
-  const fixture = await startFixture(
-    [site, folder, envelopeDag, redirects, brokenRedirects],
-    {
-      'site.test': `/ipfs/${site.root}`,
-      'spa.test': `/ipfs/${redirects.root}`,
-      'alias.test': '/ipns/site.test',
-      'key.test':
-        '/ipns/k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
-    },
-    pieces
-  )
   const pieceShare = await createShare({
     sender: { owner },
     rootCid: pieceEnvelopeDag.root,
@@ -401,6 +390,18 @@ export default async function setup(project: TestProject): Promise<() => void> {
     viewer: `http://localhost:${APP_PORT}/`,
   })
 
+  const fixture = await startFixture(
+    [site, folder, envelopeDag, redirects, brokenRedirects],
+    {
+      'site.test': `/ipfs/${site.root}`,
+      'spa.test': `/ipfs/${redirects.root}`,
+      'alias.test': '/ipns/site.test',
+      'key.test':
+        '/ipns/k51qzi5uqu5dlvj2baxnqndepeb86cbk3ng7n3i46uzyxzyqj2xjonzllnv0v8',
+    },
+    pieces
+  )
+
   // Vitest marks its own process as a test run. The app is built for production.
   const {
     NODE_ENV: _mode,
@@ -420,64 +421,108 @@ export default async function setup(project: TestProject): Promise<() => void> {
     VITE_FILECOIN_API: fixture.origin,
     VITE_MAX_PIECE_BYTES: String(MAX_PIECE_BYTES),
   }
-  const built = spawnSync('pnpm', ['build'], {
-    cwd: here,
-    env,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  })
-  if (built.status !== 0) throw new Error('the build failed')
-  const preview = spawn(
-    'pnpm',
-    ['exec', 'vite', 'preview', '--port', String(APP_PORT), '--strictPort'],
-    {
+  let previewPid: number | undefined
+  let stopped = false
+
+  /** Stop the preview group even if Vitest exits before it can run teardown. */
+  function cleanup() {
+    if (stopped) return
+    stopped = true
+    process.off('exit', cleanup)
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    try {
+      if (previewPid) process.kill(-previewPid)
+    } catch (error) {
+      // The preview may have exited before it started listening.
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+    } finally {
+      fixture.close()
+      // Never leave a build that points at the test gateway ready to deploy.
+      rmSync(`${here}.cloudflare/output`, { recursive: true, force: true })
+    }
+  }
+
+  /** Preserve the default signal action when no other handler owns it. */
+  function interrupt(signal: NodeJS.Signals) {
+    cleanup()
+    if (!process.listenerCount(signal)) process.kill(process.pid, signal)
+  }
+
+  process.once('exit', cleanup)
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', interrupt)
+  try {
+    const built = spawnSync('pnpm', ['build'], {
       cwd: here,
       env,
-      stdio: ['ignore', 'pipe', 'inherit'],
-      // Its own process group, so stopping it also stops the Vite process that pnpm starts.
-      detached: true,
-    }
-  )
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error('vite preview did not start')),
-      60_000
-    )
-    preview.stdout.on('data', (chunk: Buffer) => {
-      if (chunk.toString().includes(String(APP_PORT))) {
-        clearTimeout(timer)
-        resolve()
-      }
+      stdio: ['ignore', 'ignore', 'inherit'],
     })
-  })
+    if (built.error) throw built.error
+    if (built.status !== 0) throw new Error('the build failed')
+    const preview = spawn(
+      'pnpm',
+      ['exec', 'vite', 'preview', '--port', String(APP_PORT), '--strictPort'],
+      {
+        cwd: here,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // Its own process group, so stopping it also stops the Vite process that pnpm starts.
+        detached: true,
+      }
+    )
+    previewPid = preview.pid
+    // A detached child that inherits stderr keeps Turbo waiting after Vitest exits.
+    preview.stderr.pipe(process.stderr, { end: false })
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('vite preview did not start')),
+        60_000
+      )
+      preview.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      preview.once('exit', (code, signal) => {
+        clearTimeout(timer)
+        reject(
+          new Error(`vite preview exited before startup (${signal ?? code})`)
+        )
+      })
+      preview.stdout.on('data', (chunk: Buffer) => {
+        if (chunk.toString().includes(String(APP_PORT))) {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    })
 
-  project.provide('e2e', {
-    port: APP_PORT,
-    site: site.root.toString(),
-    folder: folder.root.toString(),
-    redirects: redirects.root.toString(),
-    brokenRedirects: brokenRedirects.root.toString(),
-    envelope: envelopeRoot.toString(),
-    envelopeFolder: envelopeDag.root.toString(),
-    ownerKey,
-    shareLink: share.link,
-    restrictedLink: restricted.link,
-    accessKey: restricted.accessKey as string,
-    pieces: Object.fromEntries(
-      Object.entries(stored).map(([name, piece]) => [
-        name,
-        { cid: piece.cid.toString(), label: pieceLabel(piece.cid) as string },
-      ])
-    ) as E2eContext['pieces'],
-    pieceFolderRoot: pieceFolder.root.toString(),
-    pieceShareFragment: pieceShare.link.slice(pieceShare.link.indexOf('#')),
-    provider: fixture.origin,
-  })
+    project.provide('e2e', {
+      port: APP_PORT,
+      site: site.root.toString(),
+      folder: folder.root.toString(),
+      redirects: redirects.root.toString(),
+      brokenRedirects: brokenRedirects.root.toString(),
+      envelope: envelopeRoot.toString(),
+      envelopeFolder: envelopeDag.root.toString(),
+      ownerKey,
+      shareLink: share.link,
+      restrictedLink: restricted.link,
+      accessKey: restricted.accessKey as string,
+      pieces: Object.fromEntries(
+        Object.entries(stored).map(([name, piece]) => [
+          name,
+          { cid: piece.cid.toString(), label: pieceLabel(piece.cid) as string },
+        ])
+      ) as E2eContext['pieces'],
+      pieceFolderRoot: pieceFolder.root.toString(),
+      pieceShareFragment: pieceShare.link.slice(pieceShare.link.indexOf('#')),
+      provider: fixture.origin,
+    })
 
-  return () => {
-    process.kill(-(preview.pid as number))
-    fixture.close()
-    // The build in `.cloudflare/output` asks the local router and gateway of these tests. It goes, so that
-    // nothing deploys it by mistake. A real build comes from `pnpm build`, or from Turborepo's cache.
-    rmSync(`${here}.cloudflare/output`, { recursive: true, force: true })
+    return cleanup
+  } catch (error) {
+    cleanup()
+    throw error
   }
 }
