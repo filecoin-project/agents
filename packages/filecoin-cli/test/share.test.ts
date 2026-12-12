@@ -30,7 +30,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { encodeCar, writeCar } from '@filecoin-project/car'
+import { encodeCar } from '@filecoin-project/car'
 import { readEnvelopeHeader } from '@filecoin-project/encryption/envelope'
 import {
   accessKeyText,
@@ -592,42 +592,18 @@ describe('filecoin share', () => {
     const blocks: Block[] = []
     for await (const block of dfsBlocks(bigUpload.car)) blocks.push(block)
     assert.ok(blocks.length >= 4, `expected >= 4 blocks, got ${blocks.length}`)
-    let blocksSent = 0
+    const prefix = encodeCar([parseCid(bigUpload.rootCid)], blocks.slice(0, 2))
+    const cancelled = Promise.withResolvers<void>()
     server.use(
       http.get(`${SP}/ipfs/:cid`, () => {
-        let cancelled = false
         const body = new ReadableStream<Uint8Array>({
-          async start(controller) {
-            async function* paced(): AsyncGenerator<Block> {
-              for (const block of blocks) {
-                if (cancelled) return
-                if (blocksSent >= 2) {
-                  // Pause briefly so the client's abort after block 2 arrives.
-                  await new Promise((r) => setTimeout(r, 40))
-                }
-                if (cancelled) return
-                blocksSent++
-                yield block
-              }
-            }
-            for await (const chunk of writeCar(
-              [parseCid(bigUpload.rootCid)],
-              paced()
-            )) {
-              try {
-                controller.enqueue(chunk)
-              } catch {
-                return
-              }
-            }
-            try {
-              controller.close()
-            } catch {
-              // Cancelled after prefix verified.
-            }
+          /** Leave the response open after the root and first leaf. */
+          start(controller) {
+            controller.enqueue(prefix)
           },
+          /** Only the client can end the transfer. */
           cancel() {
-            cancelled = true
+            cancelled.resolve()
           },
         })
         return new HttpResponse(body, {
@@ -637,10 +613,7 @@ describe('filecoin share', () => {
     )
     const result = await run(['share', 'res_big'], envWith(grant))
     assert.ok(result.json.data, JSON.stringify(result.json))
-    assert.ok(
-      blocksSent < blocks.length,
-      `expected prefix stop before all ${blocks.length} blocks, sent ${blocksSent}`
-    )
+    await cancelled.promise
   })
 
   test('refuses a forged header / tampered chunk 0 before minting a share', async () => {
