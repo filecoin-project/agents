@@ -103,7 +103,9 @@ export function ConnectGate(props: { title?: string; description?: string }) {
             ) : (
               <WalletIcon className="size-5" />
             )}
-            <span className="flex-1 text-left">{connector.name}</span>
+            <span className="flex-1 text-left">
+              {connector.id === 'injected' ? 'Browser wallet' : connector.name}
+            </span>
             {pending ? <Spinner /> : null}
           </Button>
         )

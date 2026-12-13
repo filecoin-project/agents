@@ -1,5 +1,10 @@
 import type { Permission } from '@filoz/synapse-core/session-key'
-import { createFileRoute, Outlet, useLocation } from '@tanstack/react-router'
+import {
+  createFileRoute,
+  Outlet,
+  useLocation,
+  useSearch,
+} from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { useConnection, useSwitchChain } from 'wagmi'
 import { SearchTrigger } from '@/components/command-menu'
@@ -22,6 +27,7 @@ import { ConnectGate, GateFrame } from '@/components/wallet-gate'
 import { SetupGateStatusTool } from '@/components/webmcp-tools'
 import { useStoredSessionKeys } from '@/hooks/use-session-key-store'
 import { useSessionKey } from '@/hooks-synapse'
+import { parseLinkNetwork } from '@/lib/console-links'
 import {
   CHAINS,
   NETWORK_LABELS,
@@ -46,15 +52,19 @@ function DashboardLayout() {
   const connection = useConnection()
   const { mutate: switchChain, isPending } = useSwitchChain()
   const pathname = useLocation({ select: (location) => location.pathname })
-  const isSetup = pathname === '/dashboard/setup'
+  const isSetup = pathname.replace(/\/$/, '') === '/dashboard/setup'
+  const requested = useSearch({
+    strict: false,
+    select: (search) => (isSetup ? parseLinkNetwork(search.network) : null),
+  })
 
   if (connection.status !== 'connected' || !connection.address) {
     return isSetup ? (
       <>
         <SetupGateStatusTool />
         <ConnectGate
-          description="A tool or agent asked to set up your wallet. Connect the wallet that should approve it; you review every step before anything is signed."
-          title="Connect a wallet to review a setup request"
+          description={`Choose the wallet you want to use${requested ? ` on ${NETWORK_LABELS[requested]}` : ''}. Connecting lets you review the request without signing anything.`}
+          title="Connect to review setup"
         />
       </>
     ) : (
@@ -70,7 +80,7 @@ function DashboardLayout() {
         title="Switch your wallet to Filecoin"
       >
         {isSetup && <SetupGateStatusTool />}
-        {NETWORKS.map((name) => (
+        {(requested ? [requested] : NETWORKS).map((name) => (
           <Button
             className="h-12 justify-start gap-3 px-4"
             disabled={isPending}

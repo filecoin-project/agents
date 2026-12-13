@@ -14,7 +14,7 @@ import { CHAINS, NETWORK_LABELS, type Network } from '@/lib/networks'
  */
 export function SwitchNetwork(props: { network: Network }) {
   const { network } = useDashboard()
-  const { mutate: switchChain, isPending } = useSwitchChain()
+  const { mutate: switchChain, isPending, isError } = useSwitchChain()
   return (
     <Alert>
       <ArrowLeftRightIcon />
@@ -32,6 +32,12 @@ export function SwitchNetwork(props: { network: Network }) {
           {isPending ? <Spinner /> : <NetworkDot network={props.network} />}
           Switch to {NETWORK_LABELS[props.network]}
         </Button>
+        {isError ? (
+          <span role="alert">
+            Couldn’t switch networks. Select {NETWORK_LABELS[props.network]} in
+            your wallet, then return here.
+          </span>
+        ) : null}
       </AlertDescription>
     </Alert>
   )

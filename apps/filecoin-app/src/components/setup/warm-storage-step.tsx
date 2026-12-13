@@ -28,7 +28,6 @@ import {
   REQUIRED_MAX_LOCKUP_PERIOD,
   SETUP_POLL_MS,
   type Shortfall,
-  shortfallLabel,
   unlimitedApprovalTerms,
 } from '@/lib/setup-status'
 import { cn } from '@/lib/utils'
@@ -71,9 +70,9 @@ const APPROVAL_STATUS: Record<
   { tone: StepTone; label: string }
 > = {
   loading: { tone: 'waiting', label: 'Checking' },
-  unreadable: { tone: 'problem', label: 'Could not read the approval' },
+  unreadable: { tone: 'problem', label: 'Status unavailable' },
   approved: { tone: 'done', label: 'Approved' },
-  'not-approved': { tone: 'todo', label: 'Not approved' },
+  'not-approved': { tone: 'todo', label: 'Needs approval' },
   limited: { tone: 'problem', label: 'Approved with limits' },
 }
 
@@ -129,7 +128,7 @@ function LimitsTable(props: { terms: OperatorApprovalTerms }) {
     },
   ]
   return (
-    <table className="w-full text-sm">
+    <table className="w-full text-sm wrap-anywhere">
       <thead>
         <tr className="text-left text-muted-foreground">
           <th className="py-1.5 pr-4 font-normal">Limit</th>
@@ -223,12 +222,14 @@ function RemoveLimits(props: { terms: OperatorApprovalTerms }) {
  */
 function describe(state: ApprovalState, deposit: Shortfall | null) {
   if (state === 'limited') {
-    return 'The tool needs Warm Storage approved without spending limits before it can upload. Yours has limits.'
+    return 'This request would lift your current spending limits. Compare the changes before you approve.'
   }
+  if (state === 'approved')
+    return 'Warm Storage can charge your Filecoin Pay balance for storage.'
   if (deposit) {
-    return `One transaction approves Warm Storage to charge for your data sets and deposits ${shortfallLabel(deposit)} from your wallet into Filecoin Pay to pay for them.`
+    return 'Allow Warm Storage to charge your Filecoin Pay balance without a spending limit. The same transaction deposits the amount below from your wallet.'
   }
-  return 'Lets Warm Storage open payment rails for your data sets and charge for storage.'
+  return 'Allow Warm Storage to charge your Filecoin Pay balance for your data sets without a spending limit.'
 }
 
 /**
@@ -257,8 +258,12 @@ export function WarmStorageStep(props: {
     <SetupStep
       description={describe(approval.state, deposit)}
       number={props.number}
-      status={APPROVAL_STATUS[approval.state]}
-      title="Approve Warm Storage"
+      status={
+        fund.isPending
+          ? { tone: 'waiting', label: 'Approving' }
+          : APPROVAL_STATUS[approval.state]
+      }
+      title="Warm Storage approval"
     >
       {approval.state === 'limited' && approval.terms ? (
         <div className="flex flex-col gap-4">
@@ -292,14 +297,15 @@ export function WarmStorageStep(props: {
       ) : null}
       {approval.state === 'not-approved' && !deposit ? (
         <Button
+          className="w-full"
           disabled={fund.isPending}
           onClick={() =>
             fund.mutate({ amount: 0n, needsFwssMaxApproval: true })
           }
-          size="sm"
+          size="lg"
         >
           {fund.isPending ? <Spinner /> : <ShieldCheckIcon />}
-          Approve Warm Storage
+          {fund.isPending ? 'Approving…' : 'Approve Warm Storage'}
         </Button>
       ) : null}
     </SetupStep>

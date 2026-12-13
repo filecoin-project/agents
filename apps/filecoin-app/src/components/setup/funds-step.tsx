@@ -1,6 +1,6 @@
 import { useERC20Balance } from '@filoz/synapse-react'
 import { Link } from '@tanstack/react-router'
-import { WalletIcon } from 'lucide-react'
+import { ExternalLinkIcon } from 'lucide-react'
 import { AmountForm } from '@/components/amount-form'
 import { useDashboard } from '@/components/dashboard-context'
 import { txToasts } from '@/components/tx-toast'
@@ -95,6 +95,7 @@ function balanceStatus(
  * when that step still has to run, or a pointer to get USDFC first.
  *
  * @param props.number - Step number.
+ * @param props.balance - Requested available balance, if any.
  * @param props.deposit - The decimal deposit the request names, or `null`.
  * @param props.funds - {@link AvailableFunds}
  * @param props.wallet - {@link WalletUsdfc}
@@ -103,6 +104,7 @@ function balanceStatus(
  */
 export function FundsStep(props: {
   number: number
+  balance: string | null
   deposit: string | null
   funds: AvailableFunds
   wallet: WalletUsdfc
@@ -118,36 +120,49 @@ export function FundsStep(props: {
   return (
     <SetupStep
       description={
-        props.deposit
-          ? `The tool needs ${props.deposit} USDFC more in Filecoin Pay. Storage is paid from that balance.`
-          : 'Storage is paid from your Filecoin Pay balance, so the tool needs some there to upload.'
+        offer === 'done'
+          ? 'Your Filecoin Pay balance covers this request.'
+          : props.balance
+            ? `You need ${props.balance} USDFC available for storage. Deposits cover any outstanding debt first.`
+            : props.deposit
+              ? `This request adds ${props.deposit} USDFC to Filecoin Pay for storage.`
+              : 'Deposit USDFC from your wallet to pay for storage.'
       }
       number={props.number}
       status={balanceStatus(props.funds, offer === 'done')}
-      title="Fund Filecoin Pay"
+      title="Filecoin Pay balance"
     >
       {offer === 'with-approval' ? (
-        <p className="text-sm text-muted-foreground">
-          Approving Warm Storage above also deposits the {label} from your
-          wallet, in the same transaction.
+        <p className="text-sm wrap-anywhere text-muted-foreground">
+          Use the Warm Storage step to approve and deposit {label} in one
+          transaction.
         </p>
       ) : null}
       {offer === 'get-usdfc' ? (
         <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm wrap-anywhere text-muted-foreground">
             {wallet.state === 'ready'
-              ? `Your wallet holds ${formatUnitsDisplay(wallet.balance)} USDFC, less than the ${label} still missing.`
+              ? `Your wallet holds ${formatUnitsDisplay(wallet.balance)} USDFC, less than you need.`
               : 'Your wallet balance could not be read.'}{' '}
+            {missing?.kind === 'amount'
+              ? `You still need to deposit ${label}. `
+              : null}
             Add USDFC to this wallet, then deposit it here.
           </p>
           <Button
             nativeButton={false}
-            render={<Link to="/dashboard/account" />}
+            render={
+              <Link
+                rel="noopener noreferrer"
+                target="_blank"
+                to="/dashboard/account"
+              />
+            }
             size="sm"
             variant="outline"
           >
-            <WalletIcon />
             Open Pay account
+            <ExternalLinkIcon />
           </Button>
         </div>
       ) : null}
