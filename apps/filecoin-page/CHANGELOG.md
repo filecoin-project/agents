@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.2.1...filecoin-page-v0.2.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **filecoin-page:** keep providers racing until the first requested block verifies ([#279](https://github.com/filecoin-project/agents/issues/279)) ([31bbdfd](https://github.com/filecoin-project/agents/commit/31bbdfd4b6aa5c6422a120d060f8b947b02a417f))
+
 ## [0.2.1](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.2.0...filecoin-page-v0.2.1) (2026-12-11)
 
 
