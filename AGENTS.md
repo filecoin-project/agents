@@ -13,7 +13,8 @@ Before editing files for a substantial task:
 - Multiple matches: prefer the most specific local skill for the package or concern you are changing; load additional skills only when the task spans multiple packages or concerns.
 <!-- intent-skills:end -->
 
-- Cloudflare: before changing `apps/filecoin-api`, `apps/filecoin-app`, or `apps/filecoin-page` server code, `cloudflare.config.ts`, or Cloudflare resources, load the `workers-best-practices` skill and consult the [Cloudflare CLI docs](https://developers.cloudflare.com/cf/index.md).
+- Before changing server code in `apps/filecoin-api`, `apps/filecoin-app`, or `apps/filecoin-page`, a `cloudflare.config.ts` file, or Cloudflare resources, load `workers-best-practices` and consult the [Cloudflare CLI docs](https://developers.cloudflare.com/cf/index.md).
+- For Cloudflare commands, load `cf-cli` and run `pnpm exec cf` in the relevant app. The skill still describes the beta. For flags and exit codes, follow the installed CLI's `--help` and the [current agent guide](https://developers.cloudflare.com/cf/agents/index.md#run-commands-safely).
 
 ## Changes and validation
 
