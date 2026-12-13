@@ -60,7 +60,7 @@ export interface NetworkOptions {
   maxMemoryBytes?: number
   /** Milliseconds an open CAR may go without delivering its next block. Defaults to 15 seconds. */
   carIdleMs?: number
-  /** Milliseconds to wait for one provider's response headers before asking the next one too. Defaults to 1.5 seconds. */
+  /** Milliseconds to wait for one provider's first verified block before asking the next one too. Defaults to 1.5 seconds. */
   hedgeMs?: number
 }
 
@@ -74,12 +74,12 @@ const PROVIDERS_FRESH_MS = 10 * 60 * 1000
 export const EMPTY_SEED_FRESH_MS = 5000
 /** Milliseconds a stale provider list may still be used while a new lookup runs. */
 const PROVIDERS_STALE_MS = 24 * 60 * 60 * 1000
-/** Milliseconds to wait for one provider's response headers before asking the next one too. */
+/** Milliseconds to wait for one provider's first verified block before asking the next one too. */
 const HEDGE_MS = 1500
 /** Providers asked at once for a root's first request, before any of them has answered one. */
 const RACE_WIDTH = 2
-/** Milliseconds one provider may take to send response headers. */
-const HEADERS_TIMEOUT_MS = 15_000
+/** Milliseconds one provider may take to deliver the first requested block. */
+const FIRST_BLOCK_TIMEOUT_MS = 15_000
 /** Blocks a CAR stream may deliver that the walk did not ask for, before the stream is dropped. */
 const MAX_SKIPPED_BLOCKS = 512
 /** CAR requests one retrieval may see fail before it asks only for single blocks. */
@@ -100,7 +100,7 @@ export class Providers {
   /** The listed origins found so far. Fallback gateways are kept separately on {@link Network}. */
   readonly origins: string[] = []
   #done = false
-  #waiting: (() => void)[] = []
+  readonly #waiting = new Set<() => void>()
   /** Origins that do not serve CARs. They get single block requests. */
   readonly noCar = new Set<string>()
   /**
@@ -125,7 +125,7 @@ export class Providers {
     this.#wake()
   }
 
-  /** Mark the lookup as finished: no further origin arrives. */
+  /** Mark the lookup as finished. The page can still supply more providers through {@link Network.seed}. */
   finish(): void {
     this.#done = true
     this.#wake()
@@ -136,24 +136,15 @@ export class Providers {
     return this.#done
   }
 
+  /** Notify pending requests when a provider arrives or the lookup finishes. */
   #wake(): void {
-    for (const resolve of this.#waiting.splice(0)) resolve()
+    for (const resume of [...this.#waiting]) resume()
   }
 
-  /**
-   * The origin at a position, waiting for the lookup when it has not found
-   * that many yet. `undefined` when the lookup ends with fewer.
-   */
-  async at(index: number, signal?: AbortSignal): Promise<string | undefined> {
-    while (index >= this.origins.length && !this.#done) {
-      signal?.throwIfAborted()
-      await new Promise<void>((resolve) => {
-        this.#waiting.push(resolve)
-        signal?.addEventListener('abort', () => resolve(), { once: true })
-      })
-    }
-    signal?.throwIfAborted()
-    return this.origins[index]
+  /** Listen for changes until the request starts another attempt or settles. */
+  onChange(resume: () => void): () => void {
+    this.#waiting.add(resume)
+    return () => this.#waiting.delete(resume)
   }
 
   /** Move an origin that answered first to the front, so later requests start with it. */
@@ -253,7 +244,7 @@ export class Network {
     return this.#options.carIdleMs ?? CAR_IDLE_MS
   }
 
-  /** Milliseconds to wait for one provider's response headers before asking the next one too. */
+  /** Milliseconds to wait for one provider's first verified block before asking the next one too. */
   get hedgeMs(): number {
     return this.#options.hedgeMs ?? HEDGE_MS
   }
@@ -524,8 +515,6 @@ interface CarStream {
   abort: AbortController
   /** Blocks delivered that the walk did not ask for. */
   skipped: number
-  /** Blocks delivered that the walk asked for. */
-  hits: number
 }
 
 /**
@@ -543,19 +532,19 @@ async function firstSuccess<T>(
   isFinal: (error: unknown) => boolean = () => false,
   onFailure: (origin: string, error: unknown) => void = () => undefined,
   hedgeMs: number = HEDGE_MS
-): Promise<{ value: T; origin: string }> {
+): Promise<T> {
   signal.throwIfAborted()
   return await new Promise((resolve, reject) => {
     const running = new Map<string, AbortController>()
     const tried = new Set<string>()
-    let scanning = false
-    let exhausted = false
+    let unsubscribe: (() => void) | undefined
     let settled = false
     let lastError: unknown
     let onlyBadBlocks = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const finish = (): void => {
       settled = true
+      unsubscribe?.()
       clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
     }
@@ -567,7 +556,6 @@ async function firstSuccess<T>(
     }
     signal.addEventListener('abort', onAbort, { once: true })
     const fail = (): void => {
-      if (settled || !exhausted || running.size > 0) return
       finish()
       reject(
         tried.size === 0
@@ -588,46 +576,36 @@ async function firstSuccess<T>(
               )
       )
     }
-    const launch = async (): Promise<void> => {
-      if (settled || exhausted || scanning) return
-      scanning = true
-      let origin: string | undefined
-      try {
-        // A failed origin moves to the back of the list, so each launch scans from the front.
-        for (let index = 0; ; index++) {
-          origin = await providers.at(index, signal)
-          if (origin == null || !(tried.has(origin) || skip(origin))) break
-        }
-      } catch {
-        return
-      } finally {
-        scanning = false
-      }
+    const launch = (): void => {
       if (settled) return
+      // Failures reorder the list. A second router can also add origins after the
+      // page seeded the first list, while the first provider is still pending.
+      const origin = providers.origins.find(
+        (item) => !tried.has(item) && !skip(item)
+      )
       if (origin == null) {
-        exhausted = true
-        fail()
+        if (providers.done && running.size === 0) fail()
+        else unsubscribe ??= providers.onChange(launch)
         return
       }
+      unsubscribe?.()
+      unsubscribe = undefined
       tried.add(origin)
       const controller = new AbortController()
       running.set(origin, controller)
       clearTimeout(timer)
-      timer = setTimeout(() => void launch(), hedgeMs)
-      // The next launch starts only now, after this origin is marked as tried.
-      if (!providers.proven && running.size < RACE_WIDTH) void launch()
-      const headers = setTimeout(
+      timer = setTimeout(launch, hedgeMs)
+      const deadline = setTimeout(
         () =>
           controller.abort(
             new RetrievalError('unavailable', 'The provider timed out')
           ),
-        HEADERS_TIMEOUT_MS
+        FIRST_BLOCK_TIMEOUT_MS
       )
-      const chosen = origin
-      attempt(chosen, controller.signal).then(
+      attempt(origin, controller.signal).then(
         (value) => {
-          clearTimeout(headers)
-          running.delete(chosen)
+          clearTimeout(deadline)
+          running.delete(origin)
           if (settled) {
             controller.abort()
             return
@@ -640,12 +618,12 @@ async function firstSuccess<T>(
             () => controller.abort(signal.reason),
             { once: true }
           )
-          providers.prefer(chosen)
-          resolve({ value, origin: chosen })
+          providers.prefer(origin)
+          resolve(value)
         },
         (error: unknown) => {
-          clearTimeout(headers)
-          running.delete(chosen)
+          clearTimeout(deadline)
+          running.delete(origin)
           if (settled) return
           if (isFinal(error)) {
             // The answer would be the same everywhere, so no other provider is asked.
@@ -657,16 +635,14 @@ async function firstSuccess<T>(
           lastError = error
           if (!(error instanceof RetrievalError && error.code === 'bad-block'))
             onlyBadBlocks = false
-          providers.demote(chosen)
-          onFailure(chosen, error)
-          if (running.size === 0) {
-            if (exhausted) fail()
-            else void launch()
-          }
+          providers.demote(origin)
+          onFailure(origin, error)
+          if (running.size === 0) launch()
         }
       )
+      if (!providers.proven && running.size < RACE_WIDTH) launch()
     }
-    void launch()
+    launch()
   })
 }
 
@@ -758,8 +734,19 @@ export class Retrieval {
     if (stored != null) return stored
     this.signal.throwIfAborted()
     if (this.#stream != null) {
-      const bytes = await this.#take(cid)
-      if (bytes != null) return bytes
+      const stream = this.#stream
+      try {
+        const bytes = await this.#take(stream, cid)
+        if (bytes != null) {
+          this.#keep(cid, bytes)
+          return bytes
+        }
+      } catch {
+        this.signal.throwIfAborted()
+        this.#carFailed.add(stream.origin)
+        this.#providers.demote(stream.origin)
+      }
+      this.#dropStream()
     }
     if (
       this.plan != null &&
@@ -767,14 +754,10 @@ export class Retrieval {
       this.#failedPlans < MAX_FAILED_PLANS
     ) {
       const plan = this.plan
-      // A CAR that ends before the block costs its provider the plan, and one other provider gets it.
-      for (
-        let attempt = 0;
-        attempt < 2 && (await this.#open(plan));
-        attempt++
-      ) {
-        const bytes = await this.#take(cid)
-        if (bytes != null) return bytes
+      const bytes = await this.#open(plan, cid)
+      if (bytes != null) {
+        this.#keep(cid, bytes)
+        return bytes
       }
       this.#failedPlan = plan
       this.#failedPlans++
@@ -818,38 +801,22 @@ export class Retrieval {
         .catch(() => undefined)
   }
 
-  /** Read the open CAR until it delivers `cid`. `undefined` when it ends, fails, or strays. */
-  async #take(cid: Cid): Promise<Uint8Array | undefined> {
-    const stream = this.#stream
-    if (stream == null) return undefined
-    try {
-      for (;;) {
-        const { done, value } = await this.#next(stream)
-        if (done === true) break
-        await verifyBlock(value.cid, value.bytes)
-        if (equalBytes(value.cid.multihash.bytes, cid.multihash.bytes)) {
-          // The walk's CID decides what is stored. The provider's copy of it may name another codec.
-          this.#keep(cid, value.bytes)
-          stream.hits++
-          return value.bytes
-        }
-        if (++stream.skipped > MAX_SKIPPED_BLOCKS) break
-        // A block the walk did not ask for stays in memory, under its byte limit, and out of the
-        // store. A provider could otherwise fill the origin's storage with blocks of its choosing.
-        this.#network.memory.set(blockKey(value.cid), value.bytes)
-      }
-      // A stream that ends after it helped is spent. One that never helped is a provider to pass over.
-      if (stream.hits === 0) this.#carFailed.add(stream.origin)
-    } catch {
-      this.signal.throwIfAborted()
-      // A bad or broken stream costs this provider its turn, not the request. That holds for a block
-      // with a hash this gateway cannot check too: `get` has refused such a CID already, so the walk
-      // did not ask for this block, and another provider can still answer.
-      this.#carFailed.add(stream.origin)
-      this.#providers.demote(stream.origin)
+  /** Read and verify blocks up to the requested CID. A spent CAR returns `undefined`. */
+  async #take(stream: CarStream, cid: Cid): Promise<Uint8Array | undefined> {
+    for (;;) {
+      const { done, value } = await this.#next(stream)
+      if (done === true) return undefined
+      await verifyBlock(value.cid, value.bytes)
+      if (equalBytes(value.cid.multihash.bytes, cid.multihash.bytes))
+        return value.bytes
+      if (++stream.skipped > MAX_SKIPPED_BLOCKS)
+        throw new RetrievalError(
+          'unavailable',
+          'The CAR skipped too many blocks'
+        )
+      // Keep other verified blocks in memory only, so a provider cannot fill the persistent store.
+      this.#network.memory.set(blockKey(value.cid), value.bytes)
     }
-    this.#dropStream()
-    return undefined
   }
 
   /** The next block of an open CAR. Fails when the provider sends nothing for {@link Network.carIdleMs}. */
@@ -874,9 +841,9 @@ export class Retrieval {
     }
   }
 
-  #dropStream(): void {
-    const stream = this.#stream
-    this.#stream = undefined
+  /** Stop a failed contender or close the CAR in use. */
+  #dropStream(stream = this.#stream): void {
+    if (stream === this.#stream) this.#stream = undefined
     if (stream == null) return
     stream.abort.abort()
     // A stalled read never returns, so the generator is not waited for.
@@ -904,7 +871,7 @@ export class Retrieval {
       onFailure?: (origin: string, error: unknown) => void
       allowFallbacks?: () => boolean
     } = {}
-  ): Promise<{ value: T; origin: string }> {
+  ): Promise<T> {
     const { isFinal, onFailure, allowFallbacks } = options
     try {
       return await firstSuccess(
@@ -947,9 +914,8 @@ export class Retrieval {
     }
   }
 
-  /** Open the CAR of a plan on the first provider that answers with one. */
-  async #open(plan: Plan): Promise<boolean> {
-    this.#dropStream()
+  /** Keep the first CAR that delivers the requested block and passes verification. */
+  async #open(plan: Plan, cid: Cid): Promise<Uint8Array | undefined> {
     const path = plan.path
       .map((segment) => `/${encodeURIComponent(segment)}`)
       .join('')
@@ -957,7 +923,7 @@ export class Retrieval {
     if (plan.bytes != null)
       query += `&entity-bytes=${plan.bytes[0]}:${plan.bytes[1] ?? '*'}`
     try {
-      const { value, origin } = await this.#race(
+      const value = await this.#race(
         this.signal,
         (origin) =>
           this.#providers.noCar.has(origin) || this.#carFailed.has(origin),
@@ -990,7 +956,25 @@ export class Retrieval {
               `The provider answered ${response.status}`
             )
           }
-          return { body: response.body, abort }
+          const stream: CarStream = {
+            origin,
+            blocks: readCar(response.body),
+            abort,
+            skipped: 0,
+          }
+          try {
+            const bytes = await this.#take(stream, cid)
+            if (bytes == null)
+              throw new RetrievalError(
+                'unavailable',
+                'The CAR ended before the requested block'
+              )
+            signal.throwIfAborted()
+            return { stream, bytes }
+          } catch (error) {
+            this.#dropStream(stream)
+            throw error
+          }
         },
         {
           isFinal: (error) => error instanceof PlanMiss && plan.guess === true,
@@ -1005,17 +989,11 @@ export class Retrieval {
             ),
         }
       )
-      this.#stream = {
-        origin,
-        blocks: readCar(value.body),
-        abort: value.abort,
-        skipped: 0,
-        hits: 0,
-      }
-      return true
+      this.#stream = value.stream
+      return value.bytes
     } catch {
       this.signal.throwIfAborted()
-      return false
+      return undefined
     }
   }
 
@@ -1066,7 +1044,7 @@ export class Retrieval {
           },
         }
       )
-        .then(({ value }) => {
+        .then((value) => {
           this.#keep(cid, value)
           return value
         })

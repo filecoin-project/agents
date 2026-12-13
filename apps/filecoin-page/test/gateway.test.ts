@@ -289,6 +289,20 @@ describe('gateway', async () => {
     )
   })
 
+  it('uses a late provider from the second router while the first request is pending', async () => {
+    const slow = 'https://slow.test'
+    const fast = 'https://fast.test'
+    const web = fakeWeb([dag], { [slow]: { delay: 300 }, [fast]: {} })
+    const network = new Network({ routers: [], fetch: web.fetch, hedgeMs: 20 })
+    network.seed(dag.root, [slow])
+    const pending = new Gateway(network).stat(dag.root, [])
+    // The page sends the remaining providers after the worker has tried its whole list.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    network.seed(dag.root, [slow, fast], true)
+    expect((await pending).kind).toBe('directory')
+    expect(web.log.map((entry) => entry.origin)).toStrictEqual([fast])
+  })
+
   it('gives up when the only provider fails after the hedge timer fired', async () => {
     const web = fakeWeb([dag], {
       'https://slow.test': { down: true, delay: 40 },
@@ -482,18 +496,37 @@ describe('gateway', async () => {
     expect(store.map.has(`blocks/${blockKey(other.root)}`)).toBe(false)
   })
 
-  it('leaves a provider whose CAR stalls after its headers', async () => {
+  it('keeps the other CAR request alive when the first stalls after headers', async () => {
     const web = fakeWeb([dag], {
       'https://stall.test': { stall: true },
       'https://sp1.test': { delay: 30 },
     })
+    let attempts = 0
+    const fetch: typeof web.fetch = (input, init) => {
+      if (String(input).startsWith('https://sp1.test')) attempts++
+      return web.fetch(input, init)
+    }
     const gateway = new Gateway(
-      new Network({ routers: [web.router], fetch: web.fetch, carIdleMs: 100 })
+      new Network({ routers: [web.router], fetch, carIdleMs: 300 })
     )
     const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
     expect(new TextDecoder().decode(await collect(file.body))).toBe(
       files['docs/readme.md']
     )
+    expect(attempts).toBe(1)
+  })
+
+  it('falls back to raw blocks when the only CAR stalls after headers', async () => {
+    const web = fakeWeb([dag], { 'https://stall.test': { stall: true } })
+    const gateway = new Gateway(
+      new Network({ routers: [web.router], fetch: web.fetch, carIdleMs: 20 })
+    )
+    expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
+    expect(web.log.map((entry) => entry.kind)).toStrictEqual([
+      'routing',
+      'car',
+      'raw',
+    ])
   })
 
   it('keeps a shared block request alive when one of its readers cancels', async () => {
@@ -529,7 +562,7 @@ describe('gateway', async () => {
       store,
     })
     const providers = network.providers(dag.root)
-    await providers.at(5)
+    await vi.waitFor(() => expect(providers.done).toBe(true))
     const read = (): string[] =>
       (
         JSON.parse(
@@ -562,7 +595,7 @@ describe('gateway', async () => {
       fallbacks: [fallback],
     })
     const before = network.providers(dag.root)
-    await before.at(5)
+    await vi.waitFor(() => expect(before.done).toBe(true))
     expect(before.origins).not.toContain(fallback)
     expect(network.fallbacks).toStrictEqual([fallback])
     const now = Date.now
@@ -570,7 +603,7 @@ describe('gateway', async () => {
     try {
       const after = network.providers(dag.root)
       expect(after).not.toBe(before)
-      await after.at(5)
+      await vi.waitFor(() => expect(after.done).toBe(true))
       expect(after.origins).not.toContain(fallback)
       // A provider found late joins the listed origins, while fallbacks remain separate.
       network.seed(dag.root, ['https://late.test'])
