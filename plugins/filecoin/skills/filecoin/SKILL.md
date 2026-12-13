@@ -16,6 +16,7 @@ Every command writes one JSON object to stdout: `data` on success or `error` on 
 Don't guess flags or fields. The installed CLI describes itself:
 
 - `filecoin --help` lists the commands, and `filecoin <command> --help` shows examples and flags.
+- `filecoin schema` lists commands in JSON and shows which require confirmation or support `--dry-run`.
 - `filecoin schema <command>` gives the input and output JSON Schemas, and what each error code means.
 
 ## Workflow
