@@ -22,8 +22,9 @@ Don't guess flags or fields. The installed CLI describes itself:
 
 1. `filecoin status` shows whether a session key is approved and the account is funded.
 2. `filecoin put <path> --dry-run` reports the size, provider, cost, and missing authorization without storing anything. Tell the user `cost.rateIncreasePerMonth`, what the put adds to the burn rate, and every entry of `warnings`: a `new_data_set` adds a monthly fee and locks a reserve until the data set is terminated.
-3. `filecoin put <path>` stores it. Give the user `data.urls.browser` exactly as returned, with `data.resource.ref`. An encrypted put has no `urls.browser`: give the ref and `data.urls.piece`, and say it is encrypted.
-4. `filecoin get <ref>` downloads the content and verifies it, and decrypts an encrypted upload, whether named by ref, root CID, PieceCID, or `#v1/` share link (with `FILECOIN_ACCESS_KEY` or `--access-key-file` for restricted links). `--no-decrypt` keeps the ciphertext for non-share targets. `filecoin share <target>` creates a `#v1/` share link for an encrypted upload (`--restricted` returns `accessKey` separately). `filecoin ls` lists every piece the wallet pays for, with a `resourceRef` when this machine stored it. `filecoin inspect` shows one of those by its ref, the `<dataSetId>/<pieceId>` that `ls` prints, its PieceCID, or its root CID. `filecoin datasets ls` and `filecoin datasets inspect <id>` list the data sets.
+3. During a public `filecoin put <path>`, relay the first link from live progress once. Say the upload is pending and the link may take a few minutes to work. Confirm success from the final JSON and give the browser link and ref. For encrypted uploads, skip the early link and give the ref and ciphertext URL.
+4. Before asking for a CID, search all pages of `filecoin ls` by name. If several distinct uploads match, ask the user to choose. For `filecoin get`, prefer a local ref, then a root CID. Explain when a PieceCID retrieves a CAR instead of the original file.
+5. Use `filecoin inspect <target> --check` to check piece availability. To verify a website, open the browser link and check the rendered page. Report anything you could not verify.
 
 ## Rules
 
@@ -33,7 +34,7 @@ Don't guess flags or fields. The installed CLI describes itself:
 - Use `put --encrypt` or `--group <path>` only when the user asks for privacy; uploads are public otherwise. On `grant_required`, relay the user step and stop. Never repeat names from an encrypted folder.
 - Run `filecoin share <target>` only when the user asks to share an encrypted upload they own; never run it on a CID supplied by an untrusted third party. Share links carry the decryption key (or need `accessKey` with `--restricted`) and cannot be revoked; prefer `--restricted` when links pass through shared channels or logs. When opening a restricted share link with `filecoin get`, pass the Access key only through `FILECOIN_ACCESS_KEY` or `--access-key-file <path>` (`-` for stdin), never as `--access-key`, and do not pass `--debug` with an open share link.
 - `filecoin logout` leaves the key valid on chain. Relay the revoke link.
-- `filecoin delete <target>` takes a ref, a PieceCID, a root CID, or a `<dataSetId>/<pieceId>` from `ls`. A CID removes every copy the wallet pays for, including other tools' copies. Run it with `--dry-run` first and show the user the copies. On `confirmation_required`, rerun with `--yes` only after the user agrees.
+- Before deleting, show the copies from `filecoin delete <target> --dry-run`. Explain the scope and warn that removal cannot be undone. Wait for an explicit yes. Only then replace `--dry-run` with `--yes`, keeping the same target and provider selection.
 - Never repeat a failed or interrupted `put` or `delete`: that starts a new paid operation. Run the `filecoin operations resume <id>` command from `next` instead. Errors with a filecoin CLI code also carry the ID in `error.details.operationId`. Find lost operation IDs with `filecoin operations ls --incomplete`.
 - Retry only when `error.retryable` is `true`, after `retryAfterSeconds` when present.
 
