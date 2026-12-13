@@ -88,10 +88,9 @@ function findProvidersEarly(
       preloaded: true,
       onProvider(origin) {
         origins.push(origin)
-        // One router's answer is enough to start. A preloaded answer arrives whole, so the
-        // other providers it lists follow in the same task, and the worker can race two of them.
-        if (origins.length === 1)
-          setTimeout(() => resolve({ origins: [...origins] }), 0)
+        // Wait one task for the rest of this router's answer. Keep the list live until
+        // postMessage copies it, in case the other router also answers before control.
+        if (origins.length === 1) setTimeout(() => resolve({ origins }), 0)
       },
     })
       .then(
@@ -102,8 +101,8 @@ function findProvidersEarly(
       )
       .finally(() => {
         // With no gateway listed, the worker learns that the routers were asked, and does not ask again.
-        resolve({ origins: [...origins], complete })
-        // The slower router may list more. They become the fallbacks of later requests.
+        resolve({ origins, complete })
+        // A provider that arrives after the first request starts can still serve it.
         navigator.serviceWorker?.controller?.postMessage({
           type: 'fp-providers',
           cid: cid.toString(),
