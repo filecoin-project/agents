@@ -70,7 +70,7 @@ filecoin grants import                        # paste a Grant at a terminal prom
 - `filecoin grants ls` inspects Grants offline (and any pending Grant request on a saved session). `filecoin status` also lists the Grants under `session.encryption`.
 - For CI or one-off runs, pass Grants with `--grant` (repeatable or comma-separated) or `FILECOIN_GRANT` on `put`, `get`, `share`, `status`, and `grants ls`.
 
-The production console doesn't issue these Grants yet. Until it does, set `FILECOIN_CONSOLE_URL` to the staging console.
+The default [Filecoin Pay console](https://pay.filecoin.cloud/console) issues format 2 Grants.
 
 ### Store an encrypted file or folder
 

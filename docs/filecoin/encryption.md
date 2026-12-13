@@ -8,14 +8,14 @@ This page explains how encrypted uploads work on Filecoin Onchain Cloud, as back
 
 `filecoin` encrypts with the same format: `filecoin login --encrypt` asks the console for a Grant during initial login, `filecoin grants` lists, requests, and imports Grants on an approved session, `put --encrypt` encrypts a file or folder before upload, `get` decrypts encrypted uploads and `#v1/` share links, and `share` creates `#v1/` share links. [What the CLI has to match](#what-the-cli-has-to-match) maps filecoin-pin's design onto the CLI's login, grants, put, get, and share flows, and [The encryption package](#the-encryption-package) describes `@filecoin-project/encryption`, which implements the format for the CLI to call.
 
-The page describes these versions, read on 2026-11-27:
+The table lists the versions reviewed on 2026-11-27, with the console deployment updated on 2026-12-11.
 
 | Project                                                                                                                     | Version                                                                                                                                                                                    | Format                                                                    |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
 | [`filecoin-encryption-envelope`](https://github.com/FilOzone/synapse-sdk/tree/master/packages/filecoin-encryption-envelope) | 0.1.2                                                                                                                                                                                      | Draft FRC [FIPs#1294](https://github.com/filecoin-project/FIPs/pull/1294) |
 | [`@filoz/keysmith`](https://github.com/FilOzone/synapse-sdk/tree/master/packages/keysmith)                                  | 0.3.0                                                                                                                                                                                      | Format 2                                                                  |
 | [filecoin-pin](https://github.com/filecoin-project/filecoin-pin)                                                            | The `feat/encryption-v2` branch, after [filecoin-pin#839](https://github.com/filecoin-project/filecoin-pin/pull/839) and [#840](https://github.com/filecoin-project/filecoin-pin/pull/840) | Keysmith format 2                                                         |
-| [Filecoin Pay console](https://github.com/FilOzone/filecoin-pay-explorer)                                                   | `staging`, after [filecoin-pay-explorer#635](https://github.com/FilOzone/filecoin-pay-explorer/pull/635)                                                                                   | Issues format 2 Grants                                                    |
+| [Filecoin Pay console](https://github.com/FilOzone/filecoin-pay-explorer)                                                   | Production, [filecoin-pay-explorer#630](https://github.com/FilOzone/filecoin-pay-explorer/pull/630) ([deployment](https://github.com/FilOzone/filecoin-pay-explorer/actions/runs/48811264659)) | Issues format 2 Grants                                                    |
 
 filecoin-pin 2.4.0, the latest release, still writes Keysmith format 1. Format 2 reaches a release when [filecoin-pin#837](https://github.com/filecoin-project/filecoin-pin/pull/837) merges `feat/encryption-v2` into `master`. Keysmith 0.2 refuses format 1 uploads, Grants, and share links. filecoin-pin's own [encryption guide](https://github.com/filecoin-project/filecoin-pin/blob/master/documentation/encryption.md) still describes format 1, so this page follows the format 2 code instead.
 
@@ -210,7 +210,7 @@ sequenceDiagram
   CLI->>CLI: openDelivery and check, save the Grant text
 ```
 
-The console link carries the setup parameters and these four Grant parameters, from the console's [`setupLink.ts`](https://github.com/FilOzone/filecoin-pay-explorer/blob/staging/apps/explorer/src/utils/setupLink.ts):
+The console link carries the setup parameters and these four Grant parameters, from the console's [`setupLink.ts`](https://github.com/FilOzone/filecoin-pay-explorer/blob/main/apps/explorer/src/utils/setupLink.ts):
 
 | Parameter   | Value                                                                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -350,4 +350,3 @@ Its tests decrypt filecoin-pin's golden envelopes, rebuild their inner CARs byte
 ## Open questions
 
 - When do filecoin-pin and the console skip a malformed `foc/kc`, as the package does? Until then, an owner whose oldest group key records one writes under another group key with the package than with filecoin-pin, and the console issues no working Grant.
-- When does the console's format 2 Grant flow reach the production console? filecoin-pay-explorer#635 merged into `staging` on 2026-11-24, and its notes hold promotion until filecoin-pin releases format 2.
