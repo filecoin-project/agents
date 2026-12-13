@@ -3,6 +3,7 @@ import { createRouter } from '@tanstack/react-router'
 import { setupRouterSsrQueryIntegration } from '@tanstack/react-router-ssr-query'
 import { NotFound } from '@/components/empty-state'
 import { ApiError } from '@/lib/api/client'
+import { rewriteConsoleLink } from '@/lib/console-links'
 import { routeTree } from './routeTree.gen'
 
 /**
@@ -28,6 +29,7 @@ export function getRouter() {
   })
   const router = createRouter({
     routeTree,
+    rewrite: { input: rewriteConsoleLink },
     context: { queryClient },
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 0,

@@ -1,35 +1,32 @@
+import { verifyKeyAgreementKey } from '@filecoin-project/encryption/grant'
+import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import {
-  ArrowLeftRightIcon,
-  CircleCheckIcon,
-  TriangleAlertIcon,
-} from 'lucide-react'
+import { CircleCheckIcon, TriangleAlertIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { formatUnits } from 'viem'
-import { useSwitchChain } from 'wagmi'
 import { useDashboard } from '@/components/dashboard-context'
-import { NetworkDot } from '@/components/network-switcher'
 import { PageHeader } from '@/components/page-header'
 import {
   type AvailableFunds,
   FundsStep,
   useSetupFunds,
 } from '@/components/setup/funds-step'
+import { GroupKeyStep } from '@/components/setup/group-key-step'
 import {
   SessionKeyStep,
   useKeyGrant,
 } from '@/components/setup/session-key-step'
+import { SwitchNetwork } from '@/components/setup/switch-network'
 import {
   useWarmStorageApproval,
   WarmStorageStep,
 } from '@/components/setup/warm-storage-step'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { SETUP_STATUS_DESCRIPTION } from '@/components/webmcp-tools'
 import { useWebMcpTool } from '@/hooks/use-webmcp-tool'
 import { shortHex } from '@/lib/format'
-import { CHAINS, NETWORK_LABELS, type Network } from '@/lib/networks'
+import { NETWORK_LABELS } from '@/lib/networks'
 import {
   parseSetupLink,
   SETUP_LINK_ERRORS,
@@ -52,37 +49,6 @@ export const Route = createFileRoute('/dashboard/setup')({
 
 /** USDFC base units as a decimal string, for tool results. */
 const usdfc = (value: bigint) => formatUnits(value, 18)
-
-/**
- * Ask the user to switch the wallet to the network the request is for.
- *
- * @param props.network - Requested network.
- */
-function SwitchNetwork(props: { network: Network }) {
-  const { network } = useDashboard()
-  const { mutate: switchChain, isPending } = useSwitchChain()
-  return (
-    <Alert>
-      <ArrowLeftRightIcon />
-      <AlertTitle>
-        This request is for {NETWORK_LABELS[props.network]}
-      </AlertTitle>
-      <AlertDescription className="flex flex-col items-start gap-3">
-        Your wallet is on {NETWORK_LABELS[network]}. Nothing here applies until
-        you switch: approving on the wrong network would set up a different
-        account.
-        <Button
-          disabled={isPending}
-          onClick={() => switchChain({ chainId: CHAINS[props.network].id })}
-          size="sm"
-        >
-          {isPending ? <Spinner /> : <NetworkDot network={props.network} />}
-          Switch to {NETWORK_LABELS[props.network]}
-        </Button>
-      </AlertDescription>
-    </Alert>
-  )
-}
 
 /**
  * `get_setup_status` while the page offers no steps: the link cannot be
@@ -160,16 +126,18 @@ function useDepositBaseline(request: SetupRequest, funds: AvailableFunds) {
 }
 
 /**
- * The steps a request needs, in a fixed order (key, approval, funds), each
- * with its live status from the chain. Only what each step offers changes as
- * the reads come in.
+ * Read permissions, approval and funds from the chain. Only this visit
+ * knows whether the owner issued an off-chain encryption Grant.
  *
  * @param props.request - The setup request.
  */
 function SetupSteps(props: { request: SetupRequest }) {
   const { address, network } = useDashboard()
   const { request } = props
-  const { grant, expirations } = useKeyGrant(request.sessionKey)
+  const key = request.sessionKey
+  const authorization = key?.scopes.length ? key : null
+  const { grant, expirations } = useKeyGrant(authorization)
+  const [issued, setIssued] = useState(false)
   const approval = useWarmStorageApproval(request.unlimitedApproval)
   // An approval-only request never shows funds, so it reads none.
   const { funds, wallet } = useSetupFunds(!request.approvalOnly)
@@ -208,12 +176,13 @@ function SetupSteps(props: { request: SetupRequest }) {
     approval: approval.state,
   })
   const complete = isSetupComplete({
-    keyRequested: request.sessionKey !== null,
+    keyRequested: authorization !== null,
+    grantPending: !!key?.keyAgreement && !issued,
     grant,
     approved: approval.state === 'approved',
     fundsCovered: request.approvalOnly || missing?.kind === 'none',
   })
-  const first = request.sessionKey ? 2 : 1
+  const first = authorization ? 2 : 1
 
   useWebMcpTool({
     name: 'get_setup_status',
@@ -226,14 +195,14 @@ function SetupSteps(props: { request: SetupRequest }) {
       requestedNetwork: request.network ?? network,
       wrongNetwork: false,
       complete,
-      sessionKey: request.sessionKey
+      sessionKey: authorization
         ? {
-            signer: request.sessionKey.address,
-            requestedScopes: request.sessionKey.scopes,
+            signer: authorization.address,
+            requestedScopes: authorization.scopes,
             state: grant.state,
             grantedScopes:
               grant.state === 'authorized'
-                ? request.sessionKey.scopes
+                ? authorization.scopes
                 : grant.state === 'partial'
                   ? grant.granted
                   : [],
@@ -243,6 +212,9 @@ function SetupSteps(props: { request: SetupRequest }) {
                 ? new Date(Number(grant.expiresAt) * 1000).toISOString()
                 : null,
           }
+        : null,
+      encryptionGrant: key?.keyAgreement
+        ? { signer: key.address, issued }
         : null,
       warmStorage: {
         state: approval.state,
@@ -268,7 +240,9 @@ function SetupSteps(props: { request: SetupRequest }) {
             offer,
           },
       nextStep: complete
-        ? 'Setup is complete. The tool that sent the link can carry on.'
+        ? issued
+          ? 'Ask the user to copy the Grant into their CLI before leaving this page.'
+          : 'Setup is complete. The tool that sent the link can carry on.'
         : 'The user approves each step on this page in their wallet. Agents cannot sign for them.',
     }),
     annotations: { readOnlyHint: true },
@@ -277,12 +251,12 @@ function SetupSteps(props: { request: SetupRequest }) {
   return (
     <>
       <ol className="flex flex-col">
-        {request.sessionKey ? (
+        {authorization ? (
           <SessionKeyStep
             expiries={expirations.data}
             grant={grant}
             number={1}
-            request={request.sessionKey}
+            request={authorization}
           />
         ) : null}
         <WarmStorageStep
@@ -294,12 +268,28 @@ function SetupSteps(props: { request: SetupRequest }) {
           number={first}
           walletUsdfc={wallet.state === 'ready' ? wallet.balance : undefined}
         />
+        {key?.keyAgreement ? (
+          <GroupKeyStep
+            agreement={key.keyAgreement}
+            bearer={key.address}
+            days={key.days}
+            expires={grant.state === 'authorized' ? grant.expiresAt : null}
+            number={first + 1}
+            onIssued={() => setIssued(true)}
+            waiting={
+              !!authorization &&
+              (grant.state !== 'authorized' ||
+                expirations.isError ||
+                expirations.isFetching)
+            }
+          />
+        ) : null}
         {request.approvalOnly ? null : (
           <FundsStep
             deposit={request.deposit}
             funds={funds}
             missing={missing}
-            number={first + 1}
+            number={first + (key?.keyAgreement ? 2 : 1)}
             offer={offer}
             wallet={wallet}
           />
@@ -312,8 +302,9 @@ function SetupSteps(props: { request: SetupRequest }) {
             <CircleCheckIcon className="text-green-700 dark:text-success" />
             <AlertTitle>Setup complete</AlertTitle>
             <AlertDescription>
-              Go back to the tool that sent this link. A command that is still
-              waiting carries on by itself; otherwise run it again.
+              {issued
+                ? 'Copy the Grant into your CLI before leaving this page.'
+                : 'Go back to the tool that sent this link. If the command stopped waiting, run it again.'}
             </AlertDescription>
           </Alert>
         ) : null}
@@ -324,20 +315,36 @@ function SetupSteps(props: { request: SetupRequest }) {
 
 /**
  * Review page for a setup request from a link or an agent: authorize a
- * session key, approve Warm Storage, and fund Filecoin Pay. Each step is its
- * own wallet transaction and shows its live status from the chain, so
- * reloading the link only shows what is already done.
+ * session key, approve Warm Storage, issue a Grant, or fund Filecoin Pay.
+ * Verify the Grant recipient before offering any wallet action.
  */
 function SetupPage() {
   const { address, network } = useDashboard()
   const search = Route.useSearch()
-  const request = useMemo(() => parseSetupLink(search), [search])
+  const parsed = useMemo(() => parseSetupLink(search), [search])
+  const key = 'error' in parsed ? null : parsed.sessionKey
+  const agreement = key?.keyAgreement
+  const signature = useQuery({
+    queryKey: [
+      'setup-signature',
+      key?.address,
+      agreement?.pubkey,
+      agreement?.pubkeysig,
+    ],
+    enabled: !!agreement,
+    queryFn: () =>
+      key && agreement ? verifyKeyAgreementKey(key.address, agreement) : false,
+    staleTime: Infinity,
+  })
+  if (agreement && signature.isPending) return <Spinner />
+  const request =
+    agreement && !signature.data ? { error: 'bad-signature' as const } : parsed
   const requested = 'error' in request ? network : (request.network ?? network)
 
   return (
     <>
       <PageHeader
-        description={`A tool or agent asked to set up ${shortHex(address)} on ${NETWORK_LABELS[requested]}. Each step is its own wallet transaction, and you can change what it asked for before you approve.`}
+        description={`A tool or agent asked to set up ${shortHex(address)} on ${NETWORK_LABELS[requested]}. Review each request before you sign it in your wallet.`}
         title="Review setup request"
       />
       {'error' in request ? (

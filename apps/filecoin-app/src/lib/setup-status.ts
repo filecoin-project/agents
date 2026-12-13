@@ -279,18 +279,21 @@ export function fundsOffer(options: {
 /**
  * Whether every step the request asks for is done.
  *
- * @param options.keyRequested - Whether the request names a session key.
+ * @param options.keyRequested - Whether the request asks for on-chain permissions.
  * @param options.grant - {@link KeyGrant}
  * @param options.approved - Whether Warm Storage is approved as the request needs.
  * @param options.fundsCovered - Whether funds are covered or not asked for.
  */
 export function isSetupComplete(options: {
   keyRequested: boolean
+  /** A requested encryption Grant has yet to be issued this visit. */
+  grantPending?: boolean
   grant: KeyGrant
   approved: boolean
   fundsCovered: boolean
 }) {
   return (
+    !options.grantPending &&
     (!options.keyRequested || options.grant.state === 'authorized') &&
     options.approved &&
     options.fundsCovered

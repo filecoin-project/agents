@@ -19,6 +19,7 @@
   "dependencies": {
     "@base-ui/react": "catalog:",
     "@filecoin-project/api-client": "workspace:*",
+    "@filecoin-project/encryption": "workspace:*",
     "@filoz/synapse-core": "catalog:",
     "@filoz/synapse-react": "0.7.0",
     "@fontsource-variable/inter": "catalog:",

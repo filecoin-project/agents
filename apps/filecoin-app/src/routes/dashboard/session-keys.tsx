@@ -3,7 +3,7 @@ import {
   type Permission,
 } from '@filoz/synapse-core/session-key'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import {
   CheckIcon,
   KeyRoundIcon,
@@ -22,6 +22,7 @@ import { useDashboard } from '@/components/dashboard-context'
 import { type Column, columnHelper, DataTable } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
+import { SwitchNetwork } from '@/components/setup/switch-network'
 import { StatusBadge } from '@/components/status-badge'
 import { txToasts } from '@/components/tx-toast'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -70,11 +71,16 @@ import {
   sessionKeyEventsInfinite,
   sessionKeysInfinite,
 } from '@/lib/api/queries'
+import { parseRevokeLink, revokeSearchSchema } from '@/lib/console-links'
 import { formatTimestamp, shortHex } from '@/lib/format'
+import { NETWORK_LABELS } from '@/lib/networks'
 import { permissionLabel } from '@/lib/permissions'
 import { isPrivateKey, type StoredSessionKey } from '@/lib/session-key-store'
+import { SETUP_LINK_ERRORS } from '@/lib/setup-request'
+import { SETUP_POLL_MS } from '@/lib/setup-status'
 
 export const Route = createFileRoute('/dashboard/session-keys')({
+  validateSearch: revokeSearchSchema,
   component: SessionKeysPage,
 })
 
@@ -417,8 +423,83 @@ function AddKeyDialog() {
   )
 }
 
-/** Session keys: local keys, on-chain authorizations and history. */
+/** Review the exact key from a CLI logout link, even when it is absent from the index. */
+function RevokeRequest(props: { address: Address }) {
+  const { address, network } = useDashboard()
+  const query = useSessionKeyExpirations({
+    address,
+    sessionKeyAddress: props.address,
+    query: { refetchInterval: SETUP_POLL_MS },
+  })
+  const now = BigInt(Math.floor(Date.now() / 1000))
+  const active = DefaultFwssPermissions.filter(
+    (permission) => (query.data?.[permission] ?? 0n) > now
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Revoke session key on {NETWORK_LABELS[network]}</CardTitle>
+        <CardDescription className="break-all">
+          Check that <span className="font-mono">{props.address}</span> matches
+          the key your tool printed. Revoking it removes all its Warm Storage
+          permissions for {address}. It cannot undo encryption Grants.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col items-start gap-4">
+        {query.isPending ? (
+          <Spinner />
+        ) : query.isError ? (
+          <Button onClick={() => void query.refetch()} variant="outline">
+            Retry reading permissions
+          </Button>
+        ) : active.length ? (
+          <>
+            <ul>
+              {active.map((permission) => (
+                <li key={permission}>{permissionLabel(permission)}</li>
+              ))}
+            </ul>
+            <RevokeButton address={props.address} />
+          </>
+        ) : (
+          <p>
+            This key has no active Warm Storage permissions for this wallet.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Keep other keys and revoke actions out of the review for a specific request. */
 function SessionKeysPage() {
+  const { network } = useDashboard()
+  const request = parseRevokeLink(Route.useSearch())
+  if (!request) return <SessionKeyList />
+  return (
+    <>
+      <PageHeader title="Review revocation request" />
+      {request.error ? (
+        <Alert variant="destructive">
+          <AlertTitle>This revoke link cannot be used</AlertTitle>
+          <AlertDescription>
+            {SETUP_LINK_ERRORS[request.error]}
+          </AlertDescription>
+        </Alert>
+      ) : request.network === network ? (
+        <RevokeRequest address={request.address} key={request.address} />
+      ) : (
+        <SwitchNetwork network={request.network} />
+      )}
+      <Link className="text-sm underline" to="/dashboard/session-keys">
+        View all session keys
+      </Link>
+    </>
+  )
+}
+
+/** Session keys: local keys, on-chain authorizations and history. */
+function SessionKeyList() {
   const { address, network, storedKeys } = useDashboard()
   const rootAddress = address.toLowerCase()
   const onChain = useInfiniteQuery(

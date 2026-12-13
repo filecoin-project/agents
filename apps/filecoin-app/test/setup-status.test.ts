@@ -258,6 +258,7 @@ describe('isSetupComplete', () => {
       fundsCovered: true,
     }
     assert.equal(isSetupComplete(done), true)
+    assert.equal(isSetupComplete({ ...done, grantPending: true }), false)
     assert.equal(isSetupComplete({ ...done, grant: { state: 'none' } }), false)
     assert.equal(
       isSetupComplete({

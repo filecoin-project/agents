@@ -39,7 +39,7 @@ flowchart LR
   gateway -- retrieves and verifies content --> providers
 ```
 
-**Approval.** On first use, `filecoin login` generates a local session key and directs the owner to the [Filecoin Pay console](https://pay.filecoin.cloud/console). The setup link carries the session address and requested permissions. With `login --encrypt`, the link also carries public parameters for a Keysmith Grant. Browser agents can prepare a separate request on the [web app's setup page](../../apps/filecoin-app/README.md#setup-links). The owner reviews and signs it.
+**Approval.** On first use, `filecoin login` generates a local session key and by default directs the owner to the [Filecoin Pay console](https://pay.filecoin.cloud/console). The setup link carries the session address and requested permissions. With `login --encrypt`, the link also carries public parameters for a Keysmith Grant. Set `FILECOIN_CONSOLE_URL=https://poc.filecoin.cloud` to open CLI links in the [web app](../../apps/filecoin-app/README.md#setup-links). Browser agents can also prepare a request there. The owner reviews and signs each request.
 
 **Storage.** The CLI signs requests with the session key. Curio providers submit the transactions. The CLI saves checkpoints in SQLite so `operations resume` can check which transactions succeeded before retrying. The dashboard can sign storage requests with the connected wallet or a browser session key that has the required permission.
 
@@ -74,7 +74,7 @@ For the installed version's flags, errors, and output fields, use `filecoin <com
 
 - **The owner delegates storage.** The owner funds Filecoin Pay and approves Warm Storage. The CLI requests `createDataSet`, `addPieces`, and `schedulePieceRemovals` by default. Termination requires separate permission.
 - **An upload fits in one piece.** A raw file or complete CAR, including any encryption overhead, must fit between 127 bytes and 63.5 GiB. The CLI packs files and folders as CARs by default. `--raw` stores a file's exact bytes.
-- **Uploads are public by default.** With `put --encrypt`, anyone can fetch the ciphertext, but reading the contents requires a key. The Pay console issues format 2 Grants that let the CLI encrypt and decrypt with [`@filecoin-project/encryption`](../../packages/encryption/README.md). A share link grants access to one upload. A restricted link requires a separate Access key. Neither kind of link supports revocation.
+- **Uploads are public by default.** With `put --encrypt`, anyone can fetch the ciphertext, but reading the contents requires a key. The Pay console and the web app issue format 2 Grants that let the CLI encrypt and decrypt with [`@filecoin-project/encryption`](../../packages/encryption/README.md). A share link grants access to one upload. A restricted link requires a separate Access key. Neither kind of link supports revocation.
 - **Prototype site.** We test discovery, setup, and wallet workflows on poc.filecoin.cloud before proposing changes to the main Filecoin sites.
 
 ## Compromises in the proof of concept

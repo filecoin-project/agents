@@ -1,4 +1,8 @@
 import {
+  type GrantLinkRequest,
+  parseGrantLinkParams,
+} from '@filecoin-project/encryption/grant'
+import {
   AddPiecesPermission,
   CreateDataSetPermission,
   type Permission,
@@ -7,6 +11,7 @@ import {
 } from '@filoz/synapse-core/session-key'
 import { type Address, isAddress } from 'viem'
 import * as z from 'zod'
+import { parseLinkAddress, parseLinkNetwork } from './console-links.ts'
 import { NETWORKS, type Network } from './networks.ts'
 
 /**
@@ -103,6 +108,10 @@ export const setupSearchSchema = z.object({
   balance: z.string().optional().catch(undefined),
   operator: z.string().optional().catch(undefined),
   approval: z.string().optional().catch(undefined),
+  pubkey: z.string().optional(),
+  pubkeysig: z.string().optional(),
+  node: z.string().optional(),
+  maxdepth: z.string().optional(),
 })
 
 /** Raw search params of `/dashboard/setup`. */
@@ -118,8 +127,10 @@ export type SetupLinkError =
   | 'bad-balance'
   | 'bad-operator'
   | 'bad-approval'
+  | 'bad-grant'
+  | 'bad-signature'
 
-/** The session key a setup link asks to authorize. */
+/** The session key that receives permissions, an encryption Grant, or both. */
 export interface SessionKeyRequest {
   /** Session-key address, lowercased. */
   address: Address
@@ -129,13 +140,15 @@ export interface SessionKeyRequest {
   name: string | null
   /** Suggested expiry in days, or `null` to use {@link DEFAULT_DAYS}. The owner can edit it. */
   days: number | null
+  /** Public Grant parameters, verified against the address before setup. */
+  keyAgreement?: GrantLinkRequest
 }
 
 /** A setup request, as {@link parseSetupLink} reads it from a link. */
 export interface SetupRequest {
   /** The network the request is for; `null` only for a bare link, which uses the wallet's network. */
   network: Network | null
-  /** The session key to authorize; `null` when the link asks for none. */
+  /** The session key named by the link; `null` when the link asks for none. */
   sessionKey: SessionKeyRequest | null
   /** Decimal USDFC to add on top of what Filecoin Pay holds; `null` when the link names none. */
   deposit: string | null
@@ -154,6 +167,9 @@ export interface SetupRequest {
   unlimitedApproval: boolean
 }
 
+/** Fields read together by {@link parseGrantLinkParams}. */
+const GRANT_PARAMS = ['pubkey', 'pubkeysig', 'node', 'maxdepth'] as const
+
 /** Params that make a link a request; a link with none of them is bare. */
 const REQUEST_PARAMS = [
   'network',
@@ -164,6 +180,7 @@ const REQUEST_PARAMS = [
   'balance',
   'operator',
   'approval',
+  ...GRANT_PARAMS,
 ] as const satisfies (keyof SetupSearch)[]
 
 /** A plain positive decimal with at most 18 fraction digits (USDFC decimals). */
@@ -231,29 +248,40 @@ export function parseSetupLink(
   }
 
   let sessionKey: SessionKeyRequest | null = null
-  // Scopes without an address is still a session-key request, just a broken one.
   if (has('authorize') || has('signer') || has('scopes')) {
-    const address = (search.authorize ?? search.signer ?? '').trim()
-    if (!isAddress(address, { strict: false })) {
-      return { error: 'not-an-address' }
-    }
-    // Strict mode accepts all-lowercase hex or a correct EIP-55 checksum.
-    if (!isAddress(address)) return { error: 'bad-checksum' }
+    const target = parseLinkAddress(search.authorize ?? search.signer ?? '')
+    if (target.error) return target
     sessionKey = {
-      address: address.toLowerCase() as Address,
-      // Checked after the network, so a link with neither reports the network.
+      address: target.address,
       scopes: parseScopes(search.scopes ?? '') ?? [],
       name: parseName(search.name),
       days: parseDays(search.days),
     }
   }
+  const network = parseLinkNetwork(search.network)
+  if (!network) return { error: 'no-network' }
 
-  // Without it, a calibration link approved by a mainnet wallet would grant on mainnet.
-  const network = search.network?.trim().toLowerCase()
-  if (!network || !(NETWORKS as readonly string[]).includes(network)) {
-    return { error: 'no-network' }
+  const params = new URLSearchParams()
+  for (const key of GRANT_PARAMS) {
+    const value = search[key]
+    if (value !== undefined) params.set(key, value)
   }
-  if (sessionKey && sessionKey.scopes.length === 0) {
+  if (params.size) {
+    if (!sessionKey) return { error: 'not-an-address' }
+    try {
+      const agreement = parseGrantLinkParams(params)
+      if (!agreement) return { error: 'bad-grant' }
+      sessionKey.keyAgreement = agreement
+    } catch {
+      return { error: 'bad-grant' }
+    }
+  }
+  // A Grant-only link omits scopes. An explicit but unusable list is still invalid.
+  if (
+    sessionKey &&
+    !sessionKey.scopes.length &&
+    (has('scopes') || !sessionKey.keyAgreement)
+  ) {
     return { error: 'no-scopes' }
   }
 
@@ -275,7 +303,7 @@ export function parseSetupLink(
   }
 
   return {
-    network: network as Network,
+    network,
     sessionKey,
     deposit,
     balance,
@@ -293,6 +321,8 @@ export const SETUP_LINK_ERRORS: Record<SetupLinkError, string> = {
   'not-an-address': 'It does not contain a valid session key address.',
   'no-network': 'It does not say which network it is for.',
   'no-scopes': 'It does not say what the session key may do.',
+  'bad-grant': 'The encryption Grant parameters are incomplete or invalid.',
+  'bad-signature': 'The session key did not sign the encryption public key.',
   'bad-deposit': 'Its deposit amount cannot be read.',
   'bad-balance': 'The balance it asks for cannot be read.',
   'bad-operator': 'It names a service this page does not set up.',

@@ -98,11 +98,13 @@ Before a put, delete, or unfinished resume, `requireSession` checks the required
 
 `logout` removes the local session. The key stays valid on chain until it expires or the owner revokes it. The CLI keeps the address, known owner, and expiry in `forgotten.<network>` so another `logout` can repeat the revoke link. Saving or updating a session clears that record.
 
+Set `FILECOIN_CONSOLE_URL` to the [web app](../../apps/filecoin-app/README.md#setup-links) origin to use its dashboard. The router maps `/console` to `/dashboard`, `/console/setup` to `/dashboard/setup`, and `/console/session-keys` to `/dashboard/session-keys`. It keeps the query parameters. For a revoke link, the app checks the requested key against the connected wallet on the specified network before offering revocation.
+
 Console links include `utm_source=filecoin-cli`, `utm_medium=cli`, the flow in `utm_term`, and the detected agent, `human`, or `automation` in `utm_content`. `DO_NOT_TRACK=1` or `FILECOIN_TELEMETRY=0` omits the tags.
 
 ### Grants for encrypted uploads
 
-On-chain scopes authorize storage operations. A [Keysmith format 2 Grant](encryption.md#the-owner-wallet-signs-and-a-session-key-opens-a-grant) lets a session key open the owner's group key or a subtree. The [production console](https://github.com/FilOzone/filecoin-pay-explorer/pull/630) issues these Grants.
+On-chain scopes authorize storage operations. A [Keysmith format 2 Grant](encryption.md#the-owner-wallet-signs-and-a-session-key-opens-a-grant) lets a session key open the owner's group key or a subtree. Both the [production console](https://github.com/FilOzone/filecoin-pay-explorer/pull/630) and the web app issue these Grants. The app verifies the session key's signature before offering any step. For a combined request, the Grant expires with the earliest requested permission. A Grant-only link omits `scopes` and lets the owner choose the expiry.
 
 `login --encrypt` requests the whole group key. `--group <path>` requests a subtree and implies `--encrypt`. The setup link adds the public key, its signature, the requested node, and `maxdepth=0`. The CLI saves these as `grantRequest` so a pending login can reuse them. A replacement key requests the pending node or the widest saved Grant.
 
