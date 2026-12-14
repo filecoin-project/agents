@@ -1,31 +1,14 @@
-import { CheckIcon } from 'lucide-react'
+import { Accordion } from '@base-ui/react/accordion'
+import { CheckIcon, ChevronDownIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { StatusBadge, type StatusTone } from '@/components/status-badge'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 
 /** How far a setup step has got. */
 export type StepTone = 'done' | 'todo' | 'waiting' | 'problem'
 
-/** Badge tone for each {@link StepTone}. */
-const BADGE_TONE: Record<StepTone, StatusTone> = {
-  done: 'success',
-  todo: 'neutral',
-  waiting: 'neutral',
-  problem: 'warning',
-}
-
-/**
- * One step of the setup rail: a numbered marker that becomes a check once the
- * chain shows the step done, joined to the next step by a line that turns
- * green below a done step, so the page reads how far setup has got. Render
- * steps inside an `<ol>`.
- *
- * @param props.number - Step number.
- * @param props.title - Step title.
- * @param props.description - What the step does.
- * @param props.status - Live status: its tone and label.
- * @param props.children - What the step offers.
+/** A review step that keeps its status visible when the form is closed.
+ * @see https://base-ui.com/react/components/accordion
  */
 export function SetupStep(props: {
   number: number
@@ -34,45 +17,56 @@ export function SetupStep(props: {
   status: { tone: StepTone; label: ReactNode }
   children?: ReactNode
 }) {
-  const done = props.status.tone === 'done'
+  const { tone, label } = props.status
   return (
-    <li className="group/step relative flex gap-4 pb-10 last:pb-0">
-      <span
-        aria-hidden
-        className={cn(
-          'absolute top-10 bottom-1 left-4 w-0.5 -translate-x-1/2 rounded-full transition-colors duration-500 group-last/step:hidden',
-          done ? 'bg-success' : 'bg-border'
-        )}
-      />
-      <span
-        aria-hidden
-        className={cn(
-          'relative flex size-8 shrink-0 items-center justify-center rounded-full border-2 text-sm font-semibold tabular-nums transition-colors duration-500',
-          done
-            ? 'border-success bg-success text-white'
-            : 'border-border bg-background'
-        )}
-      >
-        {done ? <CheckIcon className="size-4" strokeWidth={3} /> : props.number}
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <h2 className="text-base font-medium">
-            <span className="sr-only">Step {props.number}: </span>
-            {props.title}
-          </h2>
-          <StatusBadge tone={BADGE_TONE[props.status.tone]}>
-            {props.status.tone === 'waiting' ? (
-              <Spinner className="size-3" />
-            ) : null}
-            {props.status.label}
-          </StatusBadge>
-        </div>
-        <div className="max-w-prose text-sm text-muted-foreground">
+    <Accordion.Item className="group/step" value={props.number}>
+      <h2>
+        <Accordion.Trigger className="flex w-full items-center gap-3 px-4 py-4 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:gap-4 sm:px-6 sm:py-5">
+          <span
+            aria-hidden
+            className={cn(
+              'grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold tabular-nums',
+              tone === 'done'
+                ? 'bg-success/10 text-green-700 dark:text-success'
+                : 'bg-muted text-muted-foreground group-data-open/step:bg-primary group-data-open/step:text-primary-foreground'
+            )}
+          >
+            {tone === 'done' ? (
+              <CheckIcon className="size-4" strokeWidth={3} />
+            ) : (
+              props.number
+            )}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="font-semibold tracking-tight">
+              <span className="sr-only">Step {props.number}: </span>
+              {props.title}
+            </span>
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 text-xs font-medium tabular-nums',
+                tone === 'problem'
+                  ? 'text-amber-700 dark:text-warning'
+                  : tone === 'done'
+                    ? 'text-green-700 dark:text-success'
+                    : 'text-muted-foreground'
+              )}
+            >
+              {tone === 'waiting' ? (
+                <Spinner className="size-3 motion-reduce:animate-none" />
+              ) : null}
+              {label}
+            </span>
+          </span>
+          <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-data-open/step:rotate-180" />
+        </Accordion.Trigger>
+      </h2>
+      <Accordion.Panel className="px-4 pt-3 pb-5 sm:px-6 sm:pb-6 sm:pl-18 [&_button]:transition-[background-color,scale] [&_button]:duration-150 [&_button]:ease-out-strong [&_button:focus-visible]:transition-none motion-safe:[&_button:active:not(:focus-visible)]:scale-[0.98] motion-reduce:[&_[data-slot=spinner]]:animate-none">
+        <p className="max-w-prose text-sm leading-relaxed text-pretty wrap-anywhere text-muted-foreground">
           {props.description}
-        </div>
-        {props.children ? <div className="mt-3">{props.children}</div> : null}
-      </div>
-    </li>
+        </p>
+        {props.children ? <div className="mt-4">{props.children}</div> : null}
+      </Accordion.Panel>
+    </Accordion.Item>
   )
 }

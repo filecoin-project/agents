@@ -4,7 +4,7 @@
 
 - **Explorer** (`/mainnet`, `/calibration`): public pages for data sets, pieces, storage providers, Filecoin Pay rails and settlements, session keys, and each address. Search with `/` or ⌘K from any page.
 - **Dashboard** (`/dashboard`): connect a wallet to manage your Filecoin Pay account, the Warm Storage approval, data sets, uploads, rails, and session keys.
-- **Setup page** (`/dashboard/setup`): review and approve a request from a browser agent.
+- **Setup page** (`/dashboard/setup`): review a request from the CLI or a browser agent.
 
 ## Session keys
 
@@ -14,15 +14,23 @@ The session keys page lists every key your wallet approved, with when each permi
 
 ## Setup links
 
-Browser agents send the wallet owner to `/dashboard/setup`, through a link or the `prepare_setup_request` tool. The page lists what the link asks for as steps, each with its status read from the chain: authorize a session key, approve Warm Storage, and fund Filecoin Pay. You review each step, change what you need, and approve it with your wallet. Each step is its own transaction, so nothing is signed until you click. When the wallet holds the USDFC still missing, one transaction approves Warm Storage and deposits it. When every step is done, go back to the tool.
+Set `FILECOIN_CONSOLE_URL=https://poc.filecoin.cloud` to open the CLI's [Filecoin Pay console](https://pay.filecoin.cloud/console) links in the app. Use the origin without a path. The default CLI destination remains `https://pay.filecoin.cloud`.
 
-The parameters follow the [Filecoin Pay console](https://pay.filecoin.cloud/console)'s setup links, which the `filecoin` CLI sends, so the same link works on both:
+- `/console` opens the dashboard.
+- `/console/setup` opens `/dashboard/setup` for login, encryption Grants, or funding. Browser agents can also open this page with `prepare_setup_request`.
+- `/console/session-keys?revoke=<address>&network=<network>` opens a review of that key's active permissions. Check the address and network before you click **Revoke**.
+
+Review each requested step before you sign. You can shorten a session key's lifetime or drop permissions. If your wallet holds enough USDFC, you can approve Warm Storage and deposit in one transaction.
+
+For encrypted login, the app checks the session key's signature before you can approve anything. The Grant expires with the earliest requested permission. A Grant-only request skips authorization and lets you choose the expiry. Copy the Grant into your CLI before you leave or reload the page. The app keeps it only for this visit. Revoking a session key cannot take back encryption keys the recipient already has.
 
 | Parameter               | Meaning                                                                                                                                                                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `network`               | `mainnet` or `calibration`. Required when the link includes any parameter. A bare `/dashboard/setup` link uses the wallet's network. The page asks to switch the wallet when it is on the other network                          |
 | `authorize` or `signer` | Session key address to approve. The private key stays with the tool that made it                                                                                                                                                 |
-| `scopes`                | Comma-separated permissions: `createDataSet`, `addPieces`, `schedulePieceRemovals`, `terminateService`. Required with a session key. You can drop a permission but not add one                                                   |
+| `scopes`                | Comma-separated permissions from `createDataSet`, `addPieces`, `schedulePieceRemovals`, and `terminateService`. Omit for a Grant-only request. The app drops unknown IDs and refuses an empty list.                              |
+| `pubkey`, `pubkeysig`   | The session key's public encryption key and its signature over that key                                                                                                                                                          |
+| `node`, `maxdepth`      | The requested `groupKey` or `group:<path>` and the maximum delegation depth. The CLI requests zero further delegations.                                                                                                          |
 | `name`                  | Suggested session key name, up to 64 characters, recorded on chain. Default: `filecoin-app`                                                                                                                                      |
 | `days`                  | Suggested days until the approval expires, up to 365. Default: 30                                                                                                                                                                |
 | `deposit`               | USDFC to add to Filecoin Pay, as a decimal amount                                                                                                                                                                                |
@@ -30,20 +38,20 @@ The parameters follow the [Filecoin Pay console](https://pay.filecoin.cloud/cons
 | `operator`              | `fwss`. Without `deposit` or `balance`, the link asks only for the Warm Storage approval                                                                                                                                         |
 | `approval`              | `unlimited`: Warm Storage counts as approved only without spending limits. If yours has limits, the page shows them and offers to remove them. Without `deposit` or `balance`, this also asks only for the Warm Storage approval |
 
-An unreadable `network`, session key, `scopes`, `deposit`, `balance`, `operator`, or `approval` refuses the whole link, and the page says why. Ask the tool for a new link. Unusable `name` or `days` values fall back to their defaults.
+If a required parameter is missing or invalid, the app refuses the whole request and explains why. Ask the tool for a new link. Unusable `name` or `days` values fall back to their defaults.
 
 ## WebMCP tools
 
 filecoin-app registers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools, so a browser agent can prepare a setup request and read the account and its storage:
 
-| Tool                    | Where              | What it does                                                                                           |
-| ----------------------- | ------------------ | ------------------------------------------------------------------------------------------------------ |
-| `prepare_setup_request` | Every page         | Checks a request with the parameters above and opens the prefilled setup page. It never signs anything |
-| `get_setup_status`      | `/dashboard/setup` | Reports whether a wallet is connected and on the right network, and the status of each step            |
-| `get_account_summary`   | Every page         | Reports a wallet's Filecoin Pay funds, monthly spend, runway, and Warm Storage approval                |
-| `list_data_sets`        | Every page         | Lists a wallet's data sets                                                                             |
-| `list_pieces`           | Every page         | Lists a data set's pieces, each with a retrieval link                                                  |
-| `lookup_piece`          | Every page         | Finds the data sets that hold a PieceCID v2                                                            |
-| `list_session_keys`     | Every page         | Lists the session keys a wallet approved                                                               |
+| Tool                    | Where              | What it does                                                                                |
+| ----------------------- | ------------------ | ------------------------------------------------------------------------------------------- |
+| `prepare_setup_request` | Every page         | Opens setup for authorization, approval, or funding. It never signs anything                |
+| `get_setup_status`      | `/dashboard/setup` | Reports whether a wallet is connected and on the right network, and the status of each step |
+| `get_account_summary`   | Every page         | Reports a wallet's Filecoin Pay funds, monthly spend, runway, and Warm Storage approval     |
+| `list_data_sets`        | Every page         | Lists a wallet's data sets                                                                  |
+| `list_pieces`           | Every page         | Lists a data set's pieces, each with a retrieval link                                       |
+| `lookup_piece`          | Every page         | Finds the data sets that hold a PieceCID v2                                                 |
+| `list_session_keys`     | Every page         | Lists the session keys a wallet approved                                                    |
 
 The read tools default to the connected wallet. For the network, they use the network in the page address, then the wallet's network, then `mainnet`. WebMCP is an early preview. It works in Chrome 149 and later on poc.filecoin.cloud, and in the ChatGPT desktop app's browser, where the tools are called site tools. Other browsers ignore the tools, and agents use setup links instead.

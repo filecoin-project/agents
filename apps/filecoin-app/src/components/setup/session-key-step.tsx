@@ -1,24 +1,17 @@
 import type { Expirations } from '@filoz/synapse-core/session-key'
 import { ShieldCheckIcon, TriangleAlertIcon } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
-import { type Address, isAddressEqual } from 'viem'
-import { CopyButton } from '@/components/copy-button'
+import { useState } from 'react'
+import { isAddressEqual } from 'viem'
 import { useDashboard } from '@/components/dashboard-context'
 import { txToasts } from '@/components/tx-toast'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Field,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-} from '@/components/ui/field'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useSessionKeyExpirations, useSessionKeyLogin } from '@/hooks-synapse'
 import { formatTimestamp } from '@/lib/format'
-import { permissionLabel } from '@/lib/permissions'
 import {
   DEFAULT_DAYS,
   DEFAULT_NAME,
@@ -26,7 +19,6 @@ import {
   isValidDays,
   MAX_DAYS,
   MAX_NAME_LENGTH,
-  SCOPE_IDS,
   SCOPE_PERMISSIONS,
   type ScopeId,
   type SessionKeyRequest,
@@ -39,13 +31,12 @@ import {
 } from '@/lib/setup-status'
 import { SetupStep, type StepTone } from './setup-step'
 
-/** What each scope lets a session key do, shown under its checkbox. */
-const SCOPE_HELP: Record<ScopeId, string> = {
-  createDataSet: 'Create data sets paid by your wallet.',
-  addPieces: 'Add pieces to your data sets.',
-  schedulePieceRemovals: 'Remove pieces from your data sets.',
-  terminateService:
-    'End the storage service of your data sets. Few tools need this.',
+/** What the requested permissions let the tool do. */
+const SCOPE_LABEL: Record<ScopeId, string> = {
+  createDataSet: 'Create data sets billed to your wallet',
+  addPieces: 'Add pieces to your data sets',
+  schedulePieceRemovals: 'Schedule pieces for removal',
+  terminateService: 'Terminate storage for your data sets',
 }
 
 /** Current Unix time in seconds. */
@@ -96,32 +87,17 @@ function grantStatus(grant: KeyGrant): { tone: StepTone; label: string } {
     case 'loading':
       return { tone: 'waiting', label: 'Checking' }
     case 'unreadable':
-      return { tone: 'problem', label: 'Could not read its status' }
+      return { tone: 'problem', label: 'Status unavailable' }
     case 'none':
-      return { tone: 'todo', label: 'Not authorized' }
+      return { tone: 'todo', label: 'Needs authorization' }
     case 'partial':
       return { tone: 'problem', label: 'Partly authorized' }
     case 'authorized':
       return {
         tone: 'done',
-        label: `Authorized until ${formatTimestamp(grant.expiresAt)}`,
+        label: 'Authorized',
       }
   }
-}
-
-/**
- * One row of the key summary.
- *
- * @param props.term - Row label.
- * @param props.children - Row value.
- */
-function Detail(props: { term: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-1 py-2.5 sm:grid-cols-[7rem_1fr] sm:gap-4">
-      <dt className="text-muted-foreground">{props.term}</dt>
-      <dd className="min-w-0">{props.children}</dd>
-    </div>
-  )
 }
 
 /**
@@ -159,129 +135,154 @@ export function SessionKeyStep(props: {
 
   return (
     <SetupStep
-      description="Lets the tool sign storage actions and spend your Filecoin Pay deposit on storage fees and lockups until it expires. It cannot withdraw or transfer funds, and you can revoke it from Session keys."
+      description="This key can use your Filecoin Pay deposit for storage fees and lockups. It cannot transfer or withdraw funds. You can revoke access from Session keys."
       number={props.number}
-      status={grantStatus(grant)}
-      title="Authorize a session key"
+      status={
+        login.isPending
+          ? { tone: 'waiting', label: 'Authorizing' }
+          : grantStatus(grant)
+      }
+      title="Session key access"
     >
-      <FieldGroup>
-        <dl className="divide-y rounded-lg border px-4 text-sm">
-          <Detail term="Key">
-            <span className="flex items-start gap-1 font-mono text-xs break-all">
-              {request.address}
-              <CopyButton value={request.address} />
-            </span>
-            <span className="mt-0.5 block text-xs text-muted-foreground">
-              Check that it matches the address your tool printed.
-            </span>
-          </Detail>
-          {grant.state === 'authorized' ? (
-            <Detail term="Permissions">
-              <ul className="flex flex-col gap-0.5">
-                {request.scopes.map((scope) => (
-                  <li key={scope}>
-                    {permissionLabel(SCOPE_PERMISSIONS[scope])}
-                  </li>
-                ))}
-              </ul>
-            </Detail>
-          ) : null}
-        </dl>
-        {isSelf ? (
-          <Alert variant="destructive">
-            <TriangleAlertIcon />
-            <AlertTitle>This is your wallet address</AlertTitle>
-            <AlertDescription>
-              A session key must be a separate address. Ask the tool for a new
-              key.
-            </AlertDescription>
-          </Alert>
-        ) : grant.state === 'authorized' ? null : (
-          <>
-            <Field>
-              <FieldLabel htmlFor="setup-name">Name</FieldLabel>
+      {isSelf ? (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>This is your wallet address</AlertTitle>
+          <AlertDescription>
+            A session key must be a separate address. Ask the tool for a new
+            key.
+          </AlertDescription>
+        </Alert>
+      ) : grant.state === 'authorized' ? (
+        <div className="space-y-2 text-sm">
+          <p>Authorized until {formatTimestamp(grant.expiresAt)}</p>
+          <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+            {request.scopes.map((scope) => (
+              <li key={scope}>{SCOPE_LABEL[scope]}</li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-start gap-3">
+            <Field className="gap-2">
+              <FieldLabel htmlFor="setup-name">Key name</FieldLabel>
               <Input
+                aria-describedby="setup-name-help"
                 aria-invalid={!validName}
+                disabled={login.isPending}
                 id="setup-name"
                 maxLength={MAX_NAME_LENGTH}
                 onChange={(event) => setName(event.target.value)}
                 value={name}
               />
-              <FieldDescription>
-                Recorded on chain with the authorization, so you can recognise
-                the key later.
-              </FieldDescription>
+              <p
+                className={
+                  validName
+                    ? 'text-xs text-muted-foreground'
+                    : 'text-xs text-destructive'
+                }
+                id="setup-name-help"
+              >
+                {validName ? 'Public on chain' : 'Enter a name'}
+              </p>
             </Field>
-            <Field>
-              <FieldLabel>Permissions</FieldLabel>
-              <div className="flex flex-col gap-3">
-                {SCOPE_IDS.map((scope) => {
-                  const expiry = expiries?.[SCOPE_PERMISSIONS[scope]] ?? 0n
-                  const requested = request.scopes.includes(scope)
-                  return (
-                    <Field key={scope} orientation="horizontal">
-                      <Checkbox
-                        checked={scopes.includes(scope)}
-                        // Reduce-only: the owner never grants more than the link asked for.
-                        disabled={!requested}
-                        id={`setup-scope-${scope}`}
-                        onCheckedChange={(checked) =>
-                          setScopes((prev) =>
-                            SCOPE_IDS.filter((id) =>
-                              id === scope ? checked : prev.includes(id)
-                            )
-                          )
-                        }
-                      />
-                      <div className="flex flex-col gap-0.5">
-                        <FieldLabel htmlFor={`setup-scope-${scope}`}>
-                          {permissionLabel(SCOPE_PERMISSIONS[scope])}
-                          {expiry > now ? (
-                            <span className="text-xs font-normal text-green-700 dark:text-success">
-                              until {formatTimestamp(expiry)}
-                            </span>
-                          ) : null}
-                        </FieldLabel>
-                        <FieldDescription>
-                          {requested
-                            ? SCOPE_HELP[scope]
-                            : 'Not requested by this link.'}
-                        </FieldDescription>
-                      </div>
-                    </Field>
-                  )
-                })}
+            <Field className="gap-2">
+              <FieldLabel htmlFor="setup-days">Expires in</FieldLabel>
+              <div className="relative">
+                <Input
+                  aria-describedby="setup-days-help"
+                  aria-invalid={!isValidDays(days)}
+                  aria-label="Expires in days"
+                  className="pr-12 tabular-nums"
+                  disabled={login.isPending}
+                  id="setup-days"
+                  inputMode="numeric"
+                  onChange={(event) => setDays(event.target.value)}
+                  value={days}
+                />
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
+                >
+                  {Number(days) === 1 ? 'day' : 'days'}
+                </span>
               </div>
+              <p
+                className={
+                  isValidDays(days) ? 'sr-only' : 'text-xs text-destructive'
+                }
+                id="setup-days-help"
+              >
+                Enter 1 to {MAX_DAYS} days
+              </p>
             </Field>
-            <Field>
-              <FieldLabel htmlFor="setup-days">Expires in (days)</FieldLabel>
-              <Input
-                aria-invalid={!isValidDays(days)}
-                id="setup-days"
-                inputMode="numeric"
-                onChange={(event) => setDays(event.target.value)}
-                value={days}
-              />
-              <FieldDescription>From 1 to {MAX_DAYS} days.</FieldDescription>
-            </Field>
-            <Button
-              className="self-start"
-              disabled={!canSubmit || grant.state === 'loading'}
-              onClick={() =>
-                login.mutate({
-                  address: request.address as Address,
-                  permissions: scopes.map((scope) => SCOPE_PERMISSIONS[scope]),
-                  expiresAt: expiryFromDays(Number(days)),
-                  origin: name.trim(),
-                })
-              }
-            >
-              {login.isPending ? <Spinner /> : <ShieldCheckIcon />}
-              {grant.state === 'partial' ? 'Authorize again' : 'Authorize'}
-            </Button>
-          </>
-        )}
-      </FieldGroup>
+          </div>
+          <fieldset className="min-w-0">
+            <legend className="mb-1 text-sm font-medium">
+              Requested permissions
+            </legend>
+            {request.scopes.map((scope) => {
+              const expiry = expiries?.[SCOPE_PERMISSIONS[scope]] ?? 0n
+              return (
+                <div className="flex items-center gap-3 border-b" key={scope}>
+                  <Checkbox
+                    checked={scopes.includes(scope)}
+                    disabled={login.isPending}
+                    id={`setup-scope-${scope}`}
+                    onCheckedChange={(checked) =>
+                      setScopes((prev) =>
+                        request.scopes.filter((id) =>
+                          id === scope ? checked : prev.includes(id)
+                        )
+                      )
+                    }
+                  />
+                  <FieldLabel
+                    className="min-h-11 flex-1 cursor-pointer flex-wrap gap-x-2 gap-y-1 py-2 font-normal"
+                    htmlFor={`setup-scope-${scope}`}
+                  >
+                    {SCOPE_LABEL[scope]}
+                    {expiry > now ? (
+                      <span className="text-xs text-green-700 dark:text-success">
+                        Active until {formatTimestamp(expiry)}
+                      </span>
+                    ) : null}
+                  </FieldLabel>
+                </div>
+              )
+            })}
+            <div aria-live="polite">
+              {scopes.length < request.scopes.length ? (
+                <p className="mt-2 text-sm text-amber-700 dark:text-warning">
+                  {scopes.length === 0
+                    ? 'Select at least one permission to authorize this key.'
+                    : 'Setup stays incomplete until the key has every requested permission.'}
+                </p>
+              ) : null}
+            </div>
+          </fieldset>
+          <Button
+            disabled={!canSubmit || grant.state === 'loading'}
+            onClick={() =>
+              login.mutate({
+                address: request.address,
+                permissions: scopes.map((scope) => SCOPE_PERMISSIONS[scope]),
+                expiresAt: expiryFromDays(Number(days)),
+                origin: name.trim(),
+              })
+            }
+            size="lg"
+          >
+            {login.isPending ? <Spinner /> : <ShieldCheckIcon />}
+            {login.isPending
+              ? 'Authorizing…'
+              : grant.state === 'partial'
+                ? 'Update permissions'
+                : 'Authorize session key'}
+          </Button>
+        </div>
+      )}
     </SetupStep>
   )
 }
