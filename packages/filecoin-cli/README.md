@@ -4,12 +4,21 @@
 
 `filecoin` calls [synapse-core](https://github.com/FilOzone/synapse-sdk/tree/master/packages/synapse-core) directly. It uses [clipact](https://github.com/hugomrdias/agents/blob/main/packages/clipact/README.md) for the agent output contract, its folder, and its configuration store. The design follows the [CLI guidelines for agents](https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/guidelines.md). The [architecture](../../docs/filecoin/architecture.md) describes the modules and flows.
 
-Install the standalone binary on macOS or glibc Linux without Node.js (verifies SHA-256 against `https://api.filecoin.io/latest.json` and installs atomically into `~/.local/bin/filecoin`; set `FILECOIN_INSTALL_DIR` or `FILECOIN_VERSION` to override; on musl Linux such as Alpine, use npm):
+Install the standalone binary without Node.js on macOS or glibc Linux:
 
 ```sh
 curl -fsSL https://api.filecoin.io/install | sh
 filecoin --help
 ```
+
+On Windows x64, run the PowerShell installer:
+
+```powershell
+powershell -c "irm https://api.filecoin.io/install.ps1 | iex"
+filecoin --help
+```
+
+Both installers verify SHA-256 checksums against `https://api.filecoin.io/latest.json` and replace the executable atomically. They install into `~/.local/bin/filecoin` on macOS and Linux, or `%USERPROFILE%\.local\bin\filecoin.exe` on Windows. The Windows installer adds that folder to your User `PATH` unless `FILECOIN_NO_MODIFY_PATH=1` is set. Set `FILECOIN_INSTALL_DIR` or `FILECOIN_VERSION` to override the target folder or version. On musl Linux (such as Alpine) or other Windows architectures, use npm.
 
 Releases also publish to npm as [`filecoin`](https://www.npmjs.com/package/filecoin), which needs Node.js 24 or newer. Install it, or run it without installing with `npx -y filecoin`:
 
