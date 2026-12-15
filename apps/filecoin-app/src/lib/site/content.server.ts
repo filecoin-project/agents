@@ -84,10 +84,10 @@ function llmsDetails(origin: string) {
       '**Pick a way in.** Each kind of agent has one:',
       '',
       `- Agents with a shell, local or in the cloud, follow the [agent setup guide](${origin}/agents/setup.md). It installs the agent skill, which covers storing, retrieving, and verifying with the CLI.`,
-      `- Browser agents open [filecoin-app](${origin}/). Its WebMCP tools read the account and prepare the wallet owner's approval.`,
+      `- Browser agents open [the web app](${origin}/). Its WebMCP tools read the account and prepare the wallet owner's approval.`,
       `- Agents that only call remote tools add the read-only MCP server at \`${env.mcpUrl}\`, over Streamable HTTP. It cannot store content.`,
     ].join('\n'),
-    `A person owns the wallet and approves every agent, which never holds the wallet key. [Agents](${origin}${markdownPath(AGENTS_PAGE.path)}) explains each way in. This is a prototype that runs on the calibration test network by default.`,
+    `A person owns the wallet and approves every agent, which never holds the wallet key. [Agents](${origin}${markdownPath(AGENTS_PAGE.path)}) explains each way in.`,
   ]
 }
 
@@ -109,12 +109,12 @@ export function llmsResponse(request: Request, full: boolean) {
       {
         title: 'OpenAPI document',
         url: `${env.filApiUrl}/openapi.json`,
-        description: 'filecoin-api REST API, OpenAPI 3.1',
+        description: 'REST API, OpenAPI 3.1',
       },
       {
         title: 'MCP server card',
         url: serverCardUrl(env.mcpUrl),
-        description: 'filecoin-api MCP server, Streamable HTTP',
+        description: 'MCP server, Streamable HTTP',
       },
       {
         title: 'AI Catalog',
@@ -122,15 +122,28 @@ export function llmsResponse(request: Request, full: boolean) {
         description: "The site's agent artifacts: the MCP server card",
       },
       {
+        title: 'filecoin CLI installer',
+        url: `${env.filApiUrl}/install`,
+        description:
+          'Standalone filecoin binary installer for macOS and glibc Linux, no Node.js required',
+      },
+      {
+        title: 'filecoin CLI Windows installer',
+        url: `${env.filApiUrl}/install.ps1`,
+        description:
+          'Standalone filecoin PowerShell installer for Windows x64, no Node.js required',
+      },
+      {
         title: 'filecoin on npm',
         url: 'https://www.npmjs.com/package/filecoin',
-        description: 'The filecoin CLI, Node.js 24 or newer',
+        description:
+          'Fallback npm package for the filecoin CLI, Node.js 24 or newer',
       },
       {
         title: '@filecoin-project/api-client on npm',
         url: 'https://www.npmjs.com/package/@filecoin-project/api-client',
         description:
-          'Typed filecoin-api REST client, generated from the OpenAPI document',
+          'Typed REST API client, generated from the OpenAPI document',
       },
       ...skills.map((skill) => ({
         title: `Agent skill: ${skill.name}`,

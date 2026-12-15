@@ -1,8 +1,8 @@
 # Getting started
 
-`filecoin` stores files and folders on Filecoin and returns links to share. Your agent can run it for you, or you can run it in a terminal. This is a prototype. It runs on the calibration test network unless you choose mainnet.
+`filecoin` stores files and folders on Filecoin and returns links to share. Your agent can run it for you, or you can run it in a terminal.
 
-You need Node.js 24 or newer, and a browser wallet that holds calibration FIL and test USDFC. The [Filecoin docs](https://docs.filecoin.cloud/) list the faucets.
+You need a wallet that holds FIL and USDFC.
 
 ## Set up your agent
 
@@ -31,12 +31,14 @@ For a browser agent, a chat app, or manual cloud-agent setup, start at [Agents](
 
 ## Use the CLI
 
-1. Install `filecoin`, then log in. `filecoin login` opens a page where you approve a session key with your wallet:
+1. Install the standalone `filecoin` binary, then log in. `filecoin login` opens a page where you approve a session key with your wallet:
 
    ```sh
-   npm install -g filecoin
+   curl -fsSL https://api.filecoin.io/install | sh
    filecoin login
    ```
+
+   For Windows, npm, or `npx`, see [CLI install](/docs/cli#install).
 
 2. Check the account. If it needs funds, `filecoin status` returns a funding link. Run `filecoin put <path> --dry-run` before your first upload to see the [lockup](/docs/cli#lockup) and exact deposit for two copies:
 

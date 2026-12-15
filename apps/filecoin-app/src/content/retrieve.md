@@ -1,46 +1,41 @@
 # Retrieve and verify
 
-Everything `filecoin` stores has a PieceCID. Unless you pass `--raw`, it also has a root CID:
+Everything `filecoin` stores has a **PieceCID** (`bafkzcib…`) for the exact stored bytes, which storage providers prove on chain. Unless you pass `--raw`, `filecoin` packs files and folders into an IPFS archive (CAR) and also gives them a **root CID** for IPFS retrieval.
 
-- The **PieceCID** (`bafkzcib…`) identifies the exact stored bytes. The storage provider proves on chain that it still holds them.
-- The **root CID** identifies the content on IPFS. By default, `filecoin` packs a file or a folder into a UnixFS CAR, and the PieceCID covers that CAR.
+## Retrieval links
 
-`filecoin put` returns two links on filecoin-api's [`/get/{cid}` route](/docs/api#retrieval), which redirects to a provider that stores the content:
+Public uploads return two links through the [API](/docs/api#retrieval), which redirects to a storage provider:
 
-- `urls.browser` is the link to share. A browser opens a CAR (a file or a folder) through [filecoin.page](https://filecoin.page), and renders a `--raw` file straight from the provider.
-- `urls.piece` returns the exact stored bytes.
+- **`urls.browser`** is the link to share. Normal uploads open through [filecoin.page](https://filecoin.page). `--raw` files open straight from the provider.
+- **`urls.piece`** returns the exact stored bytes.
 
-filecoin-api finds providers through its indexer, so a new piece link returns 404 until the indexer has the piece. `filecoin inspect <ref> --check` reports when the piece link answers, and `pieces` stays empty until the indexer has the put.
+Encrypted uploads return only `urls.piece`, because a browser cannot read ciphertext without a key. Run `filecoin share <ref>` to create a share link that opens in [filecoin.page](https://filecoin.page).
 
-While the commit confirms, `filecoin put` prints an early browser link to stderr as `filecoin: link: <url>`:
-
-- **A CAR's early link** (a file or a folder) comes once the commit is sent. It starts working shortly after, when the provider has indexed the CAR and announced it to IPFS.
-- **A `--raw` file's early link** works as soon as the provider has the piece. It names the provider, so filecoin-api can redirect before its indexer catches up.
+While an upload finishes, `filecoin put` prints an early link you can share right away. New links can return `404` for a few minutes while the provider and indexer catch up. Run `filecoin inspect <ref> --check` to see when a link is ready.
 
 ## What each way checks
 
-| Way                                               | Who can use it                  | Gets                                                                                | Checks                                                                                                                                                                                |
-| ------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `filecoin get <ref>` or `filecoin get <root CID>` | Agents with a shell, and people | The file or folder, extracted (or the raw file for a `--raw` ref)                   | For a CAR, each block against its CID, from the root CID down. For a `--raw` ref, the bytes against the PieceCID. On a mismatch it keeps nothing and fails with `verification_failed` |
-| `filecoin get <PieceCID>`                         | Agents with a shell, and people | The stored bytes as one file. For a file or folder stored as a CAR, that is the CAR | The bytes against the PieceCID                                                                                                                                                        |
-| A CAR's `urls.browser`                            | Browser agents, and people      | The file or folder, rendered                                                        | Each block, in the browser                                                                                                                                                            |
-| A `--raw` file's `urls.browser`, or `urls.piece`  | Anything that speaks HTTP       | The bytes                                                                           | Nothing                                                                                                                                                                               |
+| Way                                                                    | Gets                                                               | Checks                                                                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `filecoin get <ref>` or `filecoin get <root CID>`                      | The file or folder. Decrypts encrypted uploads with your Grants    | Each block against its CID, or the whole file against its PieceCID for `--raw`. Keeps nothing on failure |
+| `filecoin get <PieceCID>`                                              | The stored bytes as one file, or the decrypted upload if encrypted | All bytes against the PieceCID                                                                           |
+| `filecoin get <share link>` or a share link in a browser               | The decrypted file or folder without a login                       | Each block and its encryption tags                                                                       |
+| A normal `urls.browser` link in [filecoin.page](https://filecoin.page) | The file or folder rendered in the browser                         | Each block in the browser                                                                                |
+| `urls.piece`, or a `--raw` file's `urls.browser`                       | The raw bytes over HTTP                                            | Nothing                                                                                                  |
 
-Use `filecoin get` when the content must be intact. When you hand over a link that checks nothing, say so.
+Use `filecoin get` or a [filecoin.page](https://filecoin.page) link when integrity matters.
 
-`filecoin get <ref>` of a file or folder stored as a CAR works once the provider has indexed it, a few minutes after the commit. Before that, it fails with a retryable `not_found`, and `filecoin get <PieceCID>` returns the CAR.
+Extracting a new upload with `filecoin get <ref>` or `filecoin get <root CID>` works once the provider indexes it, a few minutes after upload. Until then, `filecoin get <PieceCID>` downloads the stored archive directly.
 
 ## Find stored content
 
-`filecoin ls` lists every piece the wallet pays for, from filecoin-api, whichever machine stored it. A piece gets a `resourceRef` only on the machine that stored it, because refs live in a local database. A new machine, or a cloud sandbox that was reset, has none. Other tools find the same pieces by wallet:
+`filecoin ls` lists everything your wallet has stored, whichever machine or tool stored it. Local `res_…` refs exist only on the machine that uploaded the file, so a new computer or a fresh cloud sandbox does not have them.
 
-- In a browser, the dashboard's data sets page, or the WebMCP tools `list_data_sets` and `list_pieces`.
-- Over MCP, `list_pieces` with the wallet as `payer`. Over HTTP, `GET /v1/{network}/pieces?payer=<wallet>` on filecoin-api.
+You can also browse your stored files by wallet in other places:
 
-Each piece comes with a retrieval link. `filecoin get <PieceCID>` downloads and checks one, and `filecoin get <root CID>` extracts a file or folder stored as a CAR. Neither needs a login: for content outside local state, `filecoin` finds the provider through filecoin-api.
+- In a browser, open the [dashboard](/dashboard) data sets page, or use the WebMCP tools `list_data_sets` and `list_pieces`.
+- Over [MCP](/agents/mcp), call `list_pieces`. Over HTTP, use the [REST API](/docs/api).
 
-`filecoin inspect` shows a piece that has no ref. Pass the `<dataSetId>/<pieceId>` that `ls` prints, the PieceCID, or the root CID. `--check` probes the piece link. Unlike `get`, it needs a login, because it lists only the wallet's own pieces.
+`filecoin get` downloads by local ref, root CID, PieceCID, or share link. Downloading public content or a share link needs no login. Encrypted uploads opened without a share link need a session with a matching Grant.
 
-## Store without the CLI
-
-The dashboard's [upload page](/dashboard/upload) stores files in one of the wallet's data sets. A person starts the upload in the browser. The dashboard signs with an active browser session key that has `addPieces`, or asks the wallet to sign when no such key is active. It stores files, not folders. The MCP server and the REST API cannot store anything.
+`filecoin inspect` shows details and links for any upload your wallet owns. Pass a ref, `<dataSetId>/<pieceId>` from `filecoin ls`, a PieceCID, or a root CID. Add `--check` to test whether the piece link answers.

@@ -1,6 +1,6 @@
 # API
 
-[filecoin-api](https://api.filecoin.io) serves read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails, and session keys. It reads from an indexer of the Filecoin chain, so the newest blocks appear only after the indexer reads them. `/health` reports the latest indexed block. The API cannot store, delete, or sign anything.
+The [API](https://api.filecoin.io) serves read-only Filecoin data: storage providers, data sets, pieces, Filecoin Pay rails, and session keys. It reads from an indexer of the Filecoin chain, so the newest blocks appear only after the indexer reads them. `/health` reports the latest indexed block. The API cannot store, delete, or sign anything.
 
 The interactive reference is at [`/docs`](https://api.filecoin.io/docs), and the OpenAPI 3.1 document is at [`/openapi.json`](https://api.filecoin.io/openapi.json).
 
@@ -13,6 +13,9 @@ To call the API from TypeScript, install [`@filecoin-project/api-client`](https:
 - `GET /health` reports the latest indexed block for each network.
 - [`GET /get/{cid}`](#retrieval) redirects to where content can be retrieved.
 - `POST /mcp` is the [MCP server](/agents/mcp).
+- `GET /install` serves the standalone `filecoin` CLI installer for macOS and glibc Linux.
+- `GET /install.ps1` serves the standalone `filecoin` CLI PowerShell installer for Windows x64.
+- `GET /latest.json` serves the latest `filecoin` CLI release manifest and SHA-256 checksums.
 
 Every data route starts with the API version and the network, `/v1/calibration/...` or `/v1/mainnet/...`. The data routes read these resources:
 
@@ -37,7 +40,7 @@ The API uses these conventions:
 
 ## Versioning
 
-The data routes carry their version in the path, `/v1`. The paths from before versioning, such as `/mainnet/providers`, still work as aliases of v1, so older CLIs and clients keep working. They stay for as long as v1 does. `/get/{cid}`, `/health`, and the MCP server have no version.
+The data routes carry their version in the path, `/v1`. The paths from before versioning, such as `/mainnet/providers`, still work as aliases of v1, so older CLIs and clients keep working. They stay for as long as v1 does. `/get/{cid}`, `/health`, `/install`, `/install.ps1`, `/latest.json`, and the MCP server have no version.
 
 New routes, new optional parameters, and new response fields can appear in v1 without notice. Ignore fields that your client doesn't know.
 
@@ -69,5 +72,5 @@ When several providers store the content, the route prefers endorsed providers, 
 ## Limits
 
 - **Rate limits.** The API and the MCP server each allow 120 requests a minute per IP. Responses send the limit in a `RateLimit-Policy` header, such as `"api";q=120;w=60`. Over the limit, requests get `429` with a `Retry-After` header.
-- **Caching.** Browsers do not cache data reads. filecoin-api can reuse a query result for up to 5 seconds, so a read can be up to 5 seconds behind the indexer.
+- **Caching.** Browsers do not cache data reads. The API can reuse a query result for up to 5 seconds, so a read can be up to 5 seconds behind the indexer.
 - **No authentication.** Every route is public and read-only.

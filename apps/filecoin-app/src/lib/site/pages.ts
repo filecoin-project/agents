@@ -40,7 +40,7 @@ export const START_PAGE: SitePage = {
   slug: 'getting-started',
   title: 'Getting started',
   description:
-    'Set up your agent with one prompt, or install the filecoin CLI and store a file on the calibration network.',
+    'Set up your agent with one prompt, or install the filecoin CLI and store a file.',
 }
 
 /** A top-level entry of the docs navigation. */
@@ -60,7 +60,7 @@ export const DOC_NAV: DocSection[] = [
       slug: 'cli',
       title: 'CLI',
       description:
-        'How the filecoin CLI works: log in, check the account, store, retrieve, delete, resume, and read its JSON output.',
+        'Install, upgrade, log in, store, encrypt, share, retrieve, delete, and resume uploads with the filecoin CLI.',
     },
     children: [
       {
@@ -68,7 +68,7 @@ export const DOC_NAV: DocSection[] = [
         slug: 'retrieve',
         title: 'Retrieve and verify',
         description:
-          'What the PieceCID, the root CID, and each retrieval link check, how to find stored content, and how to store without the CLI.',
+          'What each retrieval link and filecoin get check, and how to find stored content.',
       },
     ],
   },
@@ -111,7 +111,7 @@ export const DOC_NAV: DocSection[] = [
       slug: 'api',
       title: 'API',
       description:
-        'filecoin-api routes, conventions, versioning, retrieval redirects, and rate limits. The OpenAPI document lists the routes.',
+        'API routes, conventions, versioning, retrieval redirects, and rate limits. The OpenAPI document lists the routes.',
     },
     children: [],
   },
@@ -121,7 +121,7 @@ export const DOC_NAV: DocSection[] = [
       slug: 'app',
       title: 'Web app',
       description:
-        'The explorer, the wallet dashboard, setup links, and the WebMCP tools in filecoin-app.',
+        'The explorer, the wallet dashboard, setup links, and the WebMCP tools in the web app.',
     },
     children: [],
   },

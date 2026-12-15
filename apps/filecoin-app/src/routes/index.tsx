@@ -80,10 +80,6 @@ function Hero() {
             Set up an agent
           </Button>
         </div>
-        <p className="text-sm text-muted-foreground">
-          A prototype. It runs on the calibration test network unless you choose
-          mainnet.
-        </p>
       </div>
       <Transcript />
     </section>

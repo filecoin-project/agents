@@ -1,6 +1,6 @@
 # Web app
 
-[filecoin-app](https://poc.filecoin.cloud) has three parts:
+The [web app](https://poc.filecoin.cloud) has three parts:
 
 - **Explorer** (`/mainnet`, `/calibration`): public pages for data sets, pieces, storage providers, Filecoin Pay rails and settlements, session keys, and each address. Search with `/` or ⌘K from any page.
 - **Dashboard** (`/dashboard`): connect a wallet to manage your Filecoin Pay account, the Warm Storage approval, data sets, uploads, rails, and session keys.
@@ -42,7 +42,7 @@ If a required parameter is missing or invalid, the app refuses the whole request
 
 ## WebMCP tools
 
-filecoin-app registers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools, so a browser agent can prepare a setup request and read the account and its storage:
+The web app registers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools, so a browser agent can prepare a setup request and read the account and its storage:
 
 | Tool                    | Where              | What it does                                                                                |
 | ----------------------- | ------------------ | ------------------------------------------------------------------------------------------- |
