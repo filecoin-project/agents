@@ -8,6 +8,9 @@ import { defineConfig } from 'vite'
  */
 export default defineConfig({
   plugins: [cloudflare()],
+  build: {
+    minify: true,
+  },
   server: {
     // Keep the historical port so local filecoin-app (.env.example) does not
     // collide with Vite's default 5173.
