@@ -28,7 +28,7 @@ export function networkMiddleware(dbFactory: DbFactory) {
     try {
       await next()
     } finally {
-      c.executionCtx.waitUntil(opened.close())
+      if (opened.isOpen) c.executionCtx.waitUntil(opened.close())
     }
   })
 }

@@ -131,16 +131,26 @@ export async function listPieces(
   const [dataSetId, pieceId] = params.cursor
     ? decodeCursor(params.cursor, ['int8', 'int8'])
     : []
-  // Look up the matching data sets first and scan pieces only within them.
-  // As a join filter the planner instead walks the whole pieces index in
-  // order and keeps the few rows that match a small payer.
+  const hasCid = params.pieceCid !== undefined || params.rootCid !== undefined
+  // Without a CID filter, look up the matching data sets first and scan pieces
+  // only within them. As a join filter the planner instead walks the whole
+  // pieces index in order and keeps the few rows that match a small payer.
+  // When a CID filter is present, the CID index already narrows pieces, so
+  // filtering `d.payer` / `d.provider_id` on the join avoids scanning every
+  // matching data set into an array.
   const inDataSets =
+    !hasCid &&
     (params.payer !== undefined || params.providerId !== undefined) &&
     sql`p.data_set_id = any(array(select data_set_id
          from ${table(network, 'data_sets')} ${where([
            params.payer !== undefined && sql`payer = ${params.payer}`,
            params.providerId !== undefined &&
              sql`provider_id = ${params.providerId}::bigint`,
+           // In FilOzone/indexer (apps/ponder/src/pdp-verifier.ts), the
+           // PDPVerifier:DataSetDeleted handler marks every piece of a deleted
+           // data set removed atomically, so live pieces cannot belong to a
+           // deleted data set.
+           params.removed === false && raw('not deleted'),
            dataSetId !== undefined && sql`data_set_id <= ${dataSetId}::bigint`,
          ])}))`
   const rows = await db.query<PieceWithDataSetRow>(
@@ -152,6 +162,10 @@ export async function listPieces(
        params.rootCid !== undefined && sql`p.ipfs_root_cid = ${params.rootCid}`,
        params.removed !== undefined && sql`p.removed = ${params.removed}`,
        inDataSets,
+       hasCid && params.payer !== undefined && sql`d.payer = ${params.payer}`,
+       hasCid &&
+         params.providerId !== undefined &&
+         sql`d.provider_id = ${params.providerId}::bigint`,
        dataSetId !== undefined &&
          sql`(p.data_set_id, p.piece_id) < (${dataSetId}::bigint, ${pieceId}::bigint)`,
      ])}
