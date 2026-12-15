@@ -26,19 +26,36 @@ export interface Db {
 export type DbFactory = (hyperdrive: Hyperdrive) => Db
 
 /**
+ * postgres.js options extended with `no_subscribe`, which skips creating the
+ * second logical-replication client used by `sql.subscribe()`.
+ *
+ * @see https://github.com/porsager/postgres
+ */
+type PostgresOptions = postgres.Options<Record<string, never>> & {
+  no_subscribe?: boolean
+}
+
+/**
  * Create a postgres.js backed {@link Db} for a Hyperdrive connection string.
  *
- * `numeric` and `int8` values stay strings so uint256 amounts keep full
- * precision.
+ * Configures one short-lived connection per request (`max: 1`) without
+ * replication subscriptions or connection lifetime timers, since Hyperdrive
+ * manages the upstream pool. `numeric` and `int8` values stay strings so
+ * uint256 amounts keep full precision.
  *
  * @see https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/postgres-drivers-and-libraries/postgres-js/
  */
 export function createPostgresDb(connectionString: string): Db {
-  const sql = postgres(connectionString, {
-    max: 5,
+  const options: PostgresOptions = {
+    max: 1,
     fetch_types: false,
     prepare: true,
-  })
+    // Already the postgres.js default; stated explicitly alongside max_lifetime.
+    idle_timeout: null,
+    max_lifetime: null,
+    no_subscribe: true,
+  }
+  const sql = postgres(connectionString, options)
   return {
     async query<T extends object = Row>(query: Sql) {
       const { text, params } = render(query)
@@ -108,19 +125,22 @@ export function table(network: Network, name: string): Sql {
   return sql`${ident(network.schema)}.${raw(name)}`
 }
 
-/** A network with an open database client. */
+/** A network with a lazily opened database client. */
 export interface NetworkDb {
   network: Network
   /** Client that records query time in the request's {@link DbStats}. */
   db: Db
-  /** Release the connection; call once the request is done. */
+  /** Whether a query has opened the underlying database client. */
+  readonly isOpen: boolean
+  /** Release the connection if opened; call once the request is done. */
   close: () => Promise<void>
 }
 
 /**
- * Open a database client for a network. Returns `undefined` when the
- * network's Hyperdrive binding is not configured, so callers decide whether
- * that is an error or a status.
+ * Open a lazy database client for a network. The underlying client is created
+ * on the first query and {@link NetworkDb.close} is a no-op when no query ran.
+ * Returns `undefined` when the network's Hyperdrive binding is not configured,
+ * so callers decide whether that is an error or a status.
  */
 export function openNetworkDb(
   env: Bindings,
@@ -131,10 +151,24 @@ export function openNetworkDb(
   const network = NETWORKS[name]
   const hyperdrive = env[network.binding]
   if (!hyperdrive) return undefined
-  const client = dbFactory(hyperdrive)
+  let client: Db | undefined
+  const lazy: Db = {
+    query<T extends object = Row>(query: Sql) {
+      client ??= dbFactory(hyperdrive)
+      return client.query<T>(query)
+    },
+    close: () => {
+      const open = client
+      client = undefined
+      return open ? open.close() : Promise.resolve()
+    },
+  }
   return {
     network,
-    db: withStats(client, stats, { 'filecoin.network': name }),
-    close: () => client.close(),
+    db: withStats(lazy, stats, { 'filecoin.network': name }),
+    get isOpen() {
+      return client !== undefined
+    },
+    close: () => lazy.close(),
   }
 }

@@ -63,6 +63,14 @@ describe('sql helpers', () => {
       params: [1, 2],
     })
   })
+
+  it('caches rendered SQL per fragment instance', () => {
+    const query = sql`select ${1}`
+    const first = render(query)
+    const second = render(query)
+    expect(second).toBe(first)
+    expect(render(sql`select ${1}`)).not.toBe(first)
+  })
 })
 
 describe('pagination', () => {
@@ -165,6 +173,7 @@ describe('payer filters', () => {
     expect(q?.text).toMatch(
       /p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$1 and data_set_id <= \$2::bigint\)\)/
     )
+    expect(q?.text).not.toContain('not deleted')
     expect(q?.text).toContain(
       '(p.data_set_id, p.piece_id) < ($3::bigint, $4::bigint)'
     )
@@ -173,6 +182,43 @@ describe('payer filters', () => {
       '40938',
       '40938',
       '0',
+      6,
+    ])
+  })
+
+  it('excludes deleted data sets when listing live pieces by payer', async () => {
+    const { db, queries } = fakeDb()
+    await listPieces(db, network, {
+      payer: '0x305025d07c1dee47f25a4990179eff2becddca0b',
+      removed: false,
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toMatch(
+      /where p\.removed = \$1 and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$2 and not deleted\)\)/
+    )
+    expect(q?.params).toEqual([
+      false,
+      '0x305025d07c1dee47f25a4990179eff2becddca0b',
+      6,
+    ])
+  })
+
+  it('keeps deleted data sets when listing removed pieces by payer', async () => {
+    const { db, queries } = fakeDb()
+    await listPieces(db, network, {
+      payer: '0x305025d07c1dee47f25a4990179eff2becddca0b',
+      removed: true,
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toMatch(
+      /where p\.removed = \$1 and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$2\)\)/
+    )
+    expect(q?.text).not.toContain('not deleted')
+    expect(q?.params).toEqual([
+      true,
+      '0x305025d07c1dee47f25a4990179eff2becddca0b',
       6,
     ])
   })
@@ -200,7 +246,7 @@ describe('payer filters', () => {
     expect(q?.params).toEqual(['bafy', 6])
   })
 
-  it('combines an IPFS root CID with the payer data set lookup', async () => {
+  it('filters payer on the join when an IPFS root CID is supplied', async () => {
     const { db, queries } = fakeDb()
     await listPieces(db, network, {
       payer: '0x305025d07c1dee47f25a4990179eff2becddca0b',
@@ -208,14 +254,29 @@ describe('payer filters', () => {
       limit: 5,
     })
     const [q] = queries
-    expect(q?.text).toMatch(
-      /where p\.ipfs_root_cid = \$1 and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$2\)\)/
-    )
+    expect(q?.text).toContain('where p.ipfs_root_cid = $1 and d.payer = $2')
+    expect(q?.text).not.toContain('any(array(')
     expect(q?.params).toEqual([
       'bafy',
       '0x305025d07c1dee47f25a4990179eff2becddca0b',
       6,
     ])
+  })
+
+  it('filters provider on the join when a piece CID is supplied', async () => {
+    const { db, queries } = fakeDb()
+    await listPieces(db, network, {
+      pieceCid: 'bafk',
+      providerId: '1',
+      removed: false,
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toContain(
+      'where p.cid = $1 and p.removed = $2 and d.provider_id = $3::bigint'
+    )
+    expect(q?.text).not.toContain('any(array(')
+    expect(q?.params).toEqual(['bafk', false, '1', 6])
   })
 })
 
@@ -229,16 +290,27 @@ describe('rails', () => {
     )
   })
 
-  it('limits the page before looking up data sets', async () => {
+  it('limits the page before short-circuiting data set rail lookups', async () => {
     const { db, queries } = fakeDb()
     await listRails(db, network, { payer: '0xabc', limit: 2 })
     const text = queries[0]?.text ?? ''
+    const pdp = text.indexOf(
+      '(select data_set_id from "ozone".data_sets where pdp_rail_id = r.rail_id limit 1)'
+    )
+    const cacheMiss = text.indexOf(
+      '(select data_set_id from "ozone".data_sets where cache_miss_rail_id = r.rail_id limit 1)'
+    )
+    const cdn = text.indexOf(
+      '(select data_set_id from "ozone".data_sets where cdn_rail_id = r.rail_id limit 1)'
+    )
     const limit = text.indexOf('order by rail_id desc limit $2')
-    const dataSets = text.indexOf('"ozone".data_sets')
-    expect(limit).toBeGreaterThan(-1)
-    expect(dataSets).toBeGreaterThan(limit)
+    expect(text).toContain('coalesce(')
+    expect(text).not.toContain('left join lateral')
+    expect(pdp).toBeGreaterThan(-1)
+    expect(cacheMiss).toBeGreaterThan(pdp)
+    expect(cdn).toBeGreaterThan(cacheMiss)
+    expect(limit).toBeGreaterThan(cdn)
     expect(text).toContain('where payer = $1')
-    expect(text).toContain('or x.cdn_rail_id = r.rail_id')
   })
 
   it('computes the creation time from the block', async () => {

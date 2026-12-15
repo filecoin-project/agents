@@ -64,8 +64,16 @@ export interface RenderedSql {
   params: unknown[]
 }
 
-/** Render a fragment to SQL text and positional parameters. */
+const renderedCache = new WeakMap<Sql, RenderedSql>()
+
+/**
+ * Render a fragment to SQL text and positional parameters. Results are cached
+ * per {@link Sql} instance so tracing and execution do not walk the same
+ * fragment twice.
+ */
 export function render(query: Sql): RenderedSql {
+  const cached = renderedCache.get(query)
+  if (cached) return cached
   const params: unknown[] = []
   const walk = (fragment: Sql): string => {
     let text = fragment.strings[0] ?? ''
@@ -75,5 +83,7 @@ export function render(query: Sql): RenderedSql {
     })
     return text
   }
-  return { text: walk(query), params }
+  const result = { text: walk(query), params }
+  renderedCache.set(query, result)
+  return result
 }

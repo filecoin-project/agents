@@ -70,12 +70,19 @@ interface SettlementRow {
  * Rails matching `filter`, newest first, each with the Warm Storage data set
  * it pays for: the PDP, cache-miss or CDN rail of one data set. Rails of
  * other operators have none. The data set lookup runs for the returned page
- * only.
+ * only, short-circuiting on `pdp_rail_id` before checking the rarer rail
+ * columns.
  *
  * @see https://github.com/FilOzone/indexer/blob/main/packages/indexer/docs/rails.md
  */
 function railQuery(network: Network, filter: Sql, limit: Sql): Sql {
-  return sql`select r.*, d.data_set_id
+  const dataSets = table(network, 'data_sets')
+  return sql`select r.*,
+    coalesce(
+      (select data_set_id from ${dataSets} where pdp_rail_id = r.rail_id limit 1),
+      (select data_set_id from ${dataSets} where cache_miss_rail_id = r.rail_id limit 1),
+      (select data_set_id from ${dataSets} where cdn_rail_id = r.rail_id limit 1)
+    ) as data_set_id
   from (
     select rail_id, payer, payee, token, operator, validator,
       service_fee_recipient, commission_rate_bps, payment_rate, lockup_period,
@@ -86,12 +93,6 @@ function railQuery(network: Network, filter: Sql, limit: Sql): Sql {
     ${filter}
     order by rail_id desc limit ${limit}
   ) r
-  left join lateral (
-    select x.data_set_id from ${table(network, 'data_sets')} x
-    where x.pdp_rail_id = r.rail_id or x.cache_miss_rail_id = r.rail_id
-      or x.cdn_rail_id = r.rail_id
-    limit 1
-  ) d on true
   order by r.rail_id desc`
 }
 
