@@ -157,14 +157,23 @@ describe('markdownPath', () => {
 })
 
 describe('renderMarkdown', () => {
-  it('gives headings unique ids', () => {
-    const html = renderMarkdown('# Log in\n\n## `filecoin` setup\n\n## Log in')
+  it('gives headings unique ids and adds anchor links to section headings', () => {
+    const html = renderMarkdown(
+      '# Log in\n\n## `filecoin` setup\n\n## Log in\n\n### See [CLI](/docs/cli)'
+    )
     assert.match(html, /<h1 id="log-in">Log in<\/h1>/)
     assert.match(
       html,
-      /<h2 id="filecoin-setup"><code>filecoin<\/code> setup<\/h2>/
+      /<h2 id="filecoin-setup"><a class="doc-heading-anchor" href="#filecoin-setup"><code>filecoin<\/code> setup<span class="doc-heading-hash" aria-hidden="true">#<\/span><\/a><\/h2>/
     )
-    assert.match(html, /<h2 id="log-in-1">Log in<\/h2>/)
+    assert.match(
+      html,
+      /<h2 id="log-in-1"><a class="doc-heading-anchor" href="#log-in-1">Log in<span class="doc-heading-hash" aria-hidden="true">#<\/span><\/a><\/h2>/
+    )
+    assert.match(
+      html,
+      /<h3 id="see-clidocscli">See <a href="\/docs\/cli">CLI<\/a><a class="doc-heading-anchor" href="#see-clidocscli" aria-label="Link to See CLI"><span class="doc-heading-hash" aria-hidden="true">#<\/span><\/a><\/h3>/
+    )
   })
 
   it('renders GitHub tables', () => {
