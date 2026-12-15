@@ -392,6 +392,88 @@ describe('mcp', () => {
     })
   })
 
+  it('parses the POST body only once for legacy and modern requests', async () => {
+    const { request } = testApp()
+    const legacyInit = rpc('tools/list')
+    const modernInit = modern('server/discover')
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      const legacyRes = await request('/mcp', legacyInit)
+      expect(legacyRes.status).toBe(200)
+      expect(
+        parse.mock.calls.filter(([text]) => text === legacyInit.body)
+      ).toHaveLength(1)
+
+      parse.mockClear()
+      const modernRes = await request('/mcp', modernInit)
+      expect(modernRes.status).toBe(200)
+      expect(
+        parse.mock.calls.filter(([text]) => text === modernInit.body)
+      ).toHaveLength(1)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it('returns 400 parse error for invalid JSON and empty POST bodies', async () => {
+    const { request } = testApp()
+    for (const body of ['{not json', '']) {
+      const res = await request('/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
+        body,
+      })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({
+        jsonrpc: '2.0',
+        error: { code: -32700 },
+      })
+    }
+  })
+
+  it('rejects an oversized POST body with 413', async () => {
+    const { request } = testApp()
+    const oversized = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/list',
+      params: { pad: 'x'.repeat(4 * 1024 * 1024 + 1024) },
+    })
+    const res = await request('/mcp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+      },
+      body: oversized,
+    })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({
+      jsonrpc: '2.0',
+      error: { code: -32000 },
+    })
+  })
+
+  it('rejects a declared Content-Length over 4 MiB with 413', async () => {
+    const { request } = testApp()
+    const init = rpc('tools/list')
+    const res = await request('/mcp', {
+      ...init,
+      headers: {
+        ...init.headers,
+        'Content-Length': String(4 * 1024 * 1024 + 1),
+      },
+    })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({
+      jsonrpc: '2.0',
+      error: { code: -32000 },
+    })
+  })
+
   it('rejects a client that does not accept both JSON and SSE', async () => {
     const { request } = testApp()
     const init = rpc('tools/list')
