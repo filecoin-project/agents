@@ -53,7 +53,7 @@ Use `npx -y filecoin` to run the CLI without installing it. It needs Node.js 24 
 filecoin upgrade
 ```
 
-`filecoin upgrade` updates an installed copy of `filecoin` and refreshes any stale global agent skills that the CLI installed. Pass `--dry-run` to check for a newer release without changing the installed binary. On Windows, `filecoin upgrade` cannot replace a running standalone executable in place, so re-run `powershell -c "irm https://api.filecoin.io/install.ps1 | iex"` instead.
+`filecoin upgrade` updates an installed copy of `filecoin` and refreshes any stale global agent skills that the CLI installed. Pass `--dry-run` to check for a newer release without changing the installed binary.
 
 Interactive sessions check for updates once a day in the background and print a notice when a newer release is available. Set `NO_UPDATE_NOTIFIER=1` or `FILECOIN_NO_UPDATE_NOTIFIER=1` to disable update checks and notices.
 
