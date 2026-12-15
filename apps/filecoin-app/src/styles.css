@@ -189,4 +189,50 @@
     transform: scaleX(1);
     opacity: 0.4;
   }
+  .prose .doc-heading-hash {
+    transition: none;
+  }
+}
+
+/* Clickable anchor links on rendered Markdown section headings (`h2`-`h6`). */
+.prose :is(h2, h3, h4, h5, h6) > a.doc-heading-anchor {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+
+.prose :is(h2, h3, h4, h5, h6) > a.doc-heading-anchor:hover {
+  text-decoration: none;
+}
+
+.prose :is(h2, h3, h4, h5, h6) > a.doc-heading-anchor:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.prose .doc-heading-hash {
+  margin-inline-start: 0.35em;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  opacity: 0;
+  transition:
+    opacity 150ms ease,
+    color 150ms ease;
+}
+
+.prose :is(h2, h3, h4, h5, h6):hover .doc-heading-hash,
+.prose a.doc-heading-anchor:focus-visible .doc-heading-hash {
+  opacity: 1;
+}
+
+.prose a.doc-heading-anchor:hover .doc-heading-hash,
+.prose a.doc-heading-anchor:focus-visible .doc-heading-hash {
+  color: var(--primary);
+}
+
+@media (hover: none) {
+  .prose .doc-heading-hash {
+    opacity: 0.5;
+  }
 }

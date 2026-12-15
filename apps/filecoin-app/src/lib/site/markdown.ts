@@ -16,9 +16,24 @@ export function slugify(text: string) {
 }
 
 /**
- * A marked instance whose headings get unique `id` attributes, so links such
- * as `/docs/cli#log-in` work. Ids stay unique across every parse call on the
- * same instance.
+ * Plain heading text safe for an HTML double-quoted attribute value, derived
+ * from marked's already-escaped inline HTML so links and code lose their tags
+ * without double-escaping entities.
+ *
+ * @param html - Rendered inline HTML of a heading.
+ */
+function headingLabel(html: string) {
+  return html
+    .replace(/<[^>]*>/g, '')
+    .replaceAll('"', '&quot;')
+    .trim()
+}
+
+/**
+ * A marked instance whose headings get unique `id` attributes and, for section
+ * headings (`h2` and deeper), a clickable `#<id>` anchor link so readers can
+ * jump to or copy links to any section. Ids stay unique across every parse
+ * call on the same instance.
  *
  * @see https://marked.js.org/using_pro#renderer
  */
@@ -36,7 +51,17 @@ function createMarked() {
         seen.set(base, count + 1)
         const id = count === 0 ? base : `${base}-${count}`
         const html = this.parser.parseInline(token.tokens)
-        return `<h${token.depth} id="${id}">${html}</h${token.depth}>\n`
+        if (token.depth < 2) {
+          return `<h${token.depth} id="${id}">${html}</h${token.depth}>\n`
+        }
+        const hash =
+          '<span class="doc-heading-hash" aria-hidden="true">#</span>'
+        // Avoid nested <a> tags when a heading already contains an inline link.
+        if (/<a\b/i.test(html)) {
+          const label = `Link to ${headingLabel(html)}`
+          return `<h${token.depth} id="${id}">${html}<a class="doc-heading-anchor" href="#${id}" aria-label="${label}">${hash}</a></h${token.depth}>\n`
+        }
+        return `<h${token.depth} id="${id}"><a class="doc-heading-anchor" href="#${id}">${html}${hash}</a></h${token.depth}>\n`
       },
     },
   })
