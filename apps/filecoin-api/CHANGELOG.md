@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.1](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.10.0...filecoin-api-v0.10.1) (2026-12-15)
+
+
+### Performance Improvements
+
+* **filecoin-api:** cache static responses and cut per-request MCP overhead ([#295](https://github.com/filecoin-project/agents/issues/295)) ([409ea2b](https://github.com/filecoin-project/agents/commit/409ea2bbd1233c2a7b873ec9382473338033a968)), refs [#289](https://github.com/filecoin-project/agents/issues/289)
+* **filecoin-api:** minify the Worker bundle and drop synapse-core and viem ([#293](https://github.com/filecoin-project/agents/issues/293)) ([09b0492](https://github.com/filecoin-project/agents/commit/09b0492ea8f44cdc35558cad76bada1177239016)), refs [#286](https://github.com/filecoin-project/agents/issues/286)
+* **filecoin-api:** optimize Postgres client setup and SQL queries ([#291](https://github.com/filecoin-project/agents/issues/291)) ([9684a2e](https://github.com/filecoin-project/agents/commit/9684a2e7a137c51c28e755c46bff1949d785d326)), refs [#287](https://github.com/filecoin-project/agents/issues/287)
+* **filecoin-api:** unify cache keys across hostnames and simplify retrieval lookups ([#294](https://github.com/filecoin-project/agents/issues/294)) ([c18e6cb](https://github.com/filecoin-project/agents/commit/c18e6cb118d6c139bdb8d456ea8f31d82a6c4578))
+
 ## [0.10.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.9.0...filecoin-api-v0.10.0) (2026-12-11)
 
 
