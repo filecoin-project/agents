@@ -219,6 +219,11 @@ const TOOLS: ToolDef[] = [
   ),
 ]
 
+/** Input schema for the `search_docs` tool, built once per isolate. */
+const SEARCH_DOCS_INPUT_SCHEMA = z.object({
+  query: z.string().trim().min(1).max(500).describe('Search terms'),
+})
+
 /**
  * Build a stateless MCP server exposing read-only Filecoin onchain data
  * tools and a Filecoin docs search. Database clients are opened per network
@@ -283,9 +288,7 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
       title: 'Search Filecoin docs',
       description:
         'Search the Filecoin docs at docs.filecoin.io for concepts, guides and API references. Returns matching page excerpts with titles and links; append `.md` to a link to read the full page as Markdown.',
-      inputSchema: z.object({
-        query: z.string().trim().min(1).max(500).describe('Search terms'),
-      }),
+      inputSchema: SEARCH_DOCS_INPUT_SCHEMA,
       annotations: ANNOTATIONS,
     },
     async ({ query }): Promise<CallToolResult> => {

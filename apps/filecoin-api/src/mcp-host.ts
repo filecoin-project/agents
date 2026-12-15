@@ -21,6 +21,9 @@ const MCP_HOST_PATHS = new Map([
   ['/.well-known/mcp-server-card', '/.well-known/mcp-server-card'],
 ])
 
+/** Memoized parsed host set for the last seen `MCP_HOSTS` value. */
+let cachedHosts: { raw: string; hosts: Set<string> } | undefined
+
 /**
  * Whether `hostname` is one of the hosts in `MCP_HOSTS`, which serve the MCP
  * endpoint at `/`.
@@ -29,7 +32,12 @@ const MCP_HOST_PATHS = new Map([
  * @param env - Worker bindings.
  */
 export function isMcpHost(hostname: string, env: Bindings) {
-  return env.MCP_HOSTS.split(',').includes(hostname)
+  const raw = env.MCP_HOSTS
+  if (!raw) return false
+  if (cachedHosts?.raw !== raw) {
+    cachedHosts = { raw, hosts: new Set(raw.split(',')) }
+  }
+  return cachedHosts.hosts.has(hostname)
 }
 
 /**

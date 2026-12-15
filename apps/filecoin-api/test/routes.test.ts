@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Row } from '../src/db.ts'
 import { fakeLimiter, rows, testApp } from './helpers.ts'
 
@@ -344,6 +344,53 @@ describe('rest routes', () => {
       HYPERDRIVE_MAINNET: { connectionString: 'postgresql://x' } as Hyperdrive,
     })
     expect((await request('/v1/mainnet/providers')).status).toBe(200)
+  })
+
+  it('caches serialized /openapi.json per origin across alternating hostnames', async () => {
+    const { app, request } = testApp()
+    const generate = vi.spyOn(app, 'getOpenAPI31Document')
+    const origins = ['https://api.filecoin.io', 'https://api.filecoin.cloud']
+
+    for (const origin of [...origins, ...origins]) {
+      const res = await request(`${origin}/openapi.json`)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('application/json')
+      expect(res.headers.get('cache-control')).toBe('public, max-age=300')
+      const doc = (await res.json()) as {
+        servers: { url: string }[]
+        paths: Record<string, unknown>
+      }
+      expect(doc.servers[0]?.url).toBe(origin)
+      expect(
+        Object.keys(doc.paths).filter((path) => path.startsWith('/{network}'))
+      ).toEqual([])
+    }
+
+    expect(generate).toHaveBeenCalledTimes(2)
+  })
+
+  it('bounds the /openapi.json cache by evicting the least-recently-used origin', async () => {
+    const { app, request } = testApp()
+    const generate = vi.spyOn(app, 'getOpenAPI31Document')
+
+    for (let i = 0; i < 9; i++) {
+      const res = await request(`https://origin-${i}.example.com/openapi.json`)
+      expect(res.status).toBe(200)
+    }
+    expect(generate).toHaveBeenCalledTimes(9)
+
+    // origin-8 is still cached; origin-0 was evicted when origin-8 entered.
+    expect(
+      (await request('https://origin-8.example.com/openapi.json')).status
+    ).toBe(200)
+    expect(generate).toHaveBeenCalledTimes(9)
+
+    const evicted = await request('https://origin-0.example.com/openapi.json')
+    expect(evicted.status).toBe(200)
+    expect(
+      ((await evicted.json()) as { servers: { url: string }[] }).servers[0]?.url
+    ).toBe('https://origin-0.example.com')
+    expect(generate).toHaveBeenCalledTimes(10)
   })
 
   it('hides internal errors', async () => {
