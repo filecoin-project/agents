@@ -31,11 +31,6 @@ export interface DocsSearchOptions {
   fetch: typeof fetch
   /** Cache to store results in, usually `caches.default`. */
   cache: Cache
-  /**
-   * Unused request origin kept optional so existing callers remain compatible.
-   * Cache keys always use {@link CACHE_ORIGIN}.
-   */
-  origin?: string
   /** Keep the invocation alive for work after the response. */
   waitUntil: (promise: Promise<unknown>) => void
 }
