@@ -78,6 +78,23 @@ function mapPieceWithDataSet(row: PieceWithDataSetRow): PieceWithDataSet {
   }
 }
 
+const PIECE_REMOVED = raw('p.removed')
+const PIECE_LIVE = raw('not p.removed')
+
+/**
+ * Emit a literal `p.removed` or `not p.removed` predicate instead of a bound
+ * boolean parameter so Postgres can match the partial index
+ * `pieces_live_data_set_id_piece_id_index` (`where not removed`) under
+ * prepared generic plans (`prepare: true`), while still matching a composite
+ * `(data_set_id, removed, piece_id)` index.
+ *
+ * @see https://github.com/FilOzone/indexer/pull/32
+ */
+function removedFilter(removed: boolean | undefined): Sql | false {
+  if (removed === undefined) return false
+  return removed ? PIECE_REMOVED : PIECE_LIVE
+}
+
 /** List pieces in one data set, newest piece first. */
 export async function listDataSetPieces(
   db: Db,
@@ -88,7 +105,7 @@ export async function listDataSetPieces(
   const rows = await db.query<PieceRow>(
     sql`select ${COLUMNS} from ${table(network, 'pieces')} p ${where([
       sql`p.data_set_id = ${params.dataSetId}::bigint`,
-      params.removed !== undefined && sql`p.removed = ${params.removed}`,
+      removedFilter(params.removed),
       id !== undefined && sql`p.piece_id < ${id}::bigint`,
     ])}
      order by p.piece_id desc limit ${params.limit + 1}`
@@ -160,7 +177,7 @@ export async function listPieces(
      ${where([
        params.pieceCid !== undefined && sql`p.cid = ${params.pieceCid}`,
        params.rootCid !== undefined && sql`p.ipfs_root_cid = ${params.rootCid}`,
-       params.removed !== undefined && sql`p.removed = ${params.removed}`,
+       removedFilter(params.removed),
        inDataSets,
        hasCid && params.payer !== undefined && sql`d.payer = ${params.payer}`,
        hasCid &&
