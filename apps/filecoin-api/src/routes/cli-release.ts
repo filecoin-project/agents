@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { etag } from 'hono/etag'
 import * as z from 'zod'
 import { errorBody } from '../errors.ts'
+import installPs1Script from '../install.ps1?raw'
 import installScript from '../install.sh?raw'
 import { rateLimit } from '../middleware/rate-limit.ts'
 import { CACHE_ORIGIN, staleWhileRevalidate } from '../swr-cache.ts'
@@ -126,9 +127,10 @@ async function fetchUpstreamManifest(
 }
 
 /**
- * Serve `GET /install` (the POSIX standalone installer) and `GET /latest.json`
+ * Serve `GET /install` (the POSIX standalone installer), `GET /install.ps1`
+ * (the Windows PowerShell standalone installer), and `GET /latest.json`
  * (cached proxy of the `filecoin-cli-latest` GitHub Release manifest). Mounted
- * on a plain Hono app so neither route enters `/openapi.json`.
+ * on a plain Hono app so none of these routes enter `/openapi.json`.
  *
  * @see https://github.com/filecoin-project/agents/issues/259
  */
@@ -140,6 +142,13 @@ export function cliReleaseRoutes(
   routes.get('/install', rateLimit('RATE_LIMIT_API'), etag(), (c) =>
     c.body(installScript, 200, {
       'Content-Type': 'text/x-shellscript; charset=utf-8',
+      'Cache-Control': 'public, max-age=300',
+    })
+  )
+
+  routes.get('/install.ps1', rateLimit('RATE_LIMIT_API'), etag(), (c) =>
+    c.body(installPs1Script, 200, {
+      'Content-Type': 'text/plain; charset=utf-8',
       'Cache-Control': 'public, max-age=300',
     })
   )

@@ -67,7 +67,7 @@ detect_os() {
       printf 'linux'
       ;;
     MINGW*|MSYS*|CYGWIN*)
-      fail "Windows is not supported by this installer; download filecoin-windows-x64.exe from GitHub Releases or use npm"
+      fail 'Windows is not supported by this installer; run `powershell -c "irm https://api.filecoin.io/install.ps1 | iex"` in PowerShell, or install via npm'
       ;;
     *)
       fail "unsupported operating system: $(uname -s)"

@@ -42,6 +42,26 @@ describe('cli release routes', () => {
     expect(body).toContain('https://api.filecoin.io/latest.json')
   })
 
+  it('serves /install.ps1 with text/plain content type, cache headers, and etag', async () => {
+    const { request } = testApp()
+    const res = await request('/install.ps1')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+    expect(res.headers.get('cache-control')).toBe('public, max-age=300')
+    const etagHeader = res.headers.get('etag')
+    expect(etagHeader).toBeTruthy()
+    const body = await res.text()
+    expect(body.length).toBeGreaterThan(0)
+    expect(body).toContain('Set-StrictMode -Version Latest')
+    expect(body).toContain('https://api.filecoin.io/latest.json')
+    expect(body).toContain('filecoin-windows-x64.exe')
+
+    const notModified = await request('/install.ps1', {
+      headers: { 'If-None-Match': etagHeader as string },
+    })
+    expect(notModified.status).toBe(304)
+  })
+
   it('proxies and caches latest.json from GitHub Releases', async () => {
     const releaseFetch = vi.fn<typeof fetch>(() =>
       Promise.resolve(
@@ -189,7 +209,7 @@ describe('cli release routes', () => {
     }
   )
 
-  it('does not expose /install or /latest.json on MCP-only hosts', async () => {
+  it('does not expose /install, /install.ps1, or /latest.json on MCP-only hosts', async () => {
     const worker = withMcpHosts(createApp())
     const env = { MCP_HOSTS: 'mcp.filecoin.io' } as Parameters<
       typeof worker.fetch
@@ -205,6 +225,13 @@ describe('cli release routes', () => {
       ctx
     )
     expect(installRes.status).toBe(404)
+
+    const installPs1Res = await worker.fetch(
+      new Request('https://mcp.filecoin.io/install.ps1'),
+      env,
+      ctx
+    )
+    expect(installPs1Res.status).toBe(404)
 
     const manifestRes = await worker.fetch(
       new Request('https://mcp.filecoin.io/latest.json'),
