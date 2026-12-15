@@ -1,6 +1,12 @@
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
 import { parseRetrievalCid, type RetrievalCid } from '../cid.ts'
-import { type Db, type DbFactory, type DbStats, openNetworkDb } from '../db.ts'
+import {
+  type Db,
+  type DbFactory,
+  type DbStats,
+  type NetworkDb,
+  openNetworkDb,
+} from '../db.ts'
 import { notFound } from '../errors.ts'
 import {
   DEFAULT_IPNI_URL,
@@ -25,7 +31,11 @@ import {
   rateLimitHeaders,
   UintInput,
 } from '../schemas/common.ts'
-import { type CacheStatus, staleWhileRevalidate } from '../swr-cache.ts'
+import {
+  CACHE_ORIGIN,
+  type CacheStatus,
+  staleWhileRevalidate,
+} from '../swr-cache.ts'
 import { activeSpan, setAttributes } from '../tracing.ts'
 import type { AppEnv } from '../types.ts'
 import { validationHook } from './hook.ts'
@@ -146,54 +156,54 @@ export function retrievalUrl(
   return url.toString()
 }
 
-/** Cache key of a resolved {@link RetrievalTarget}. */
+/** Cache key of a resolved {@link RetrievalTarget}, shared across hostnames. */
 export function targetCacheKey(
-  origin: string,
   network: NetworkName,
   cid: RetrievalCid
 ): string {
-  return new URL(`/__cache/v3/${network}/${cid.kind}/${cid.cid}`, origin).href
+  return new URL(`/__cache/v3/${network}/${cid.kind}/${cid.cid}`, CACHE_ORIGIN)
+    .href
 }
 
-/** Cache key of a network's {@link ActiveProvider} list. */
-export function providersCacheKey(
-  origin: string,
-  network: NetworkName
-): string {
-  return new URL(`/__cache/v3/${network}/providers`, origin).href
+/** Cache key of a network's {@link ActiveProvider} list, shared across hostnames. */
+export function providersCacheKey(network: NetworkName): string {
+  return new URL(`/__cache/v3/${network}/providers`, CACHE_ORIGIN).href
 }
 
-/** Where and how the route's lookups run for one request. */
+/** Where and how the route's lookups run for one request or background task. */
 interface Lookup {
   env: AppEnv['Bindings']
   network: NetworkName
   dbFactory: DbFactory
   stats: DbStats
-  /** Origin of the request, for cache keys. */
-  origin: string
   ipni: IpniOptions
   waitUntil: (promise: Promise<unknown>) => void
-  /** Close connections after the response instead of waiting for them. */
-  inRequest: boolean
+  /** Lazily opened database client shared across queries in this lookup. */
+  db?: NetworkDb | null
+  /** In-flight promise that may still use `db` if the caller exits early. */
+  pending?: Promise<unknown>
 }
 
 /**
- * Run `find` on the network's database. Returns `undefined` when the
- * network has no database binding, so the route can still ask IPNI.
+ * Run `find` on the network's database, opening and reusing one client per
+ * {@link Lookup}. Returns `undefined` when the network has no database
+ * binding, so the route can still ask IPNI.
  */
 async function queryDb<T>(
   lookup: Lookup,
   find: (db: Db, network: Network) => Promise<T>
 ): Promise<T | undefined> {
-  const { env, network, dbFactory, stats } = lookup
-  const opened = openNetworkDb(env, network, dbFactory, stats)
-  if (!opened) return undefined
-  try {
-    return await find(opened.db, opened.network)
-  } finally {
-    if (lookup.inRequest) lookup.waitUntil(opened.close())
-    else await opened.close()
+  if (lookup.db === undefined) {
+    lookup.db =
+      openNetworkDb(
+        lookup.env,
+        lookup.network,
+        lookup.dbFactory,
+        lookup.stats
+      ) ?? null
   }
+  if (!lookup.db) return undefined
+  return await find(lookup.db.db, lookup.db.network)
 }
 
 /** The best indexed copy of a CID, if the indexer has one. */
@@ -215,11 +225,12 @@ async function indexedTarget(
 async function activeProviders(lookup: Lookup): Promise<ActiveProvider[]> {
   const { value } = await staleWhileRevalidate({
     cache: caches.default,
-    key: providersCacheKey(lookup.origin, lookup.network),
+    key: providersCacheKey(lookup.network),
     freshMs: PROVIDER_FRESH_MS,
     maxAgeSeconds: PROVIDER_MAX_AGE_S,
     load: () => queryDb(lookup, listActiveProviders),
-    revalidate: () => queryDb(inBackground(lookup), listActiveProviders),
+    revalidate: () =>
+      withBackgroundLookup(lookup, (bg) => queryDb(bg, listActiveProviders)),
     waitUntil: lookup.waitUntil,
   })
   return value ?? []
@@ -256,21 +267,26 @@ export function rankIpniProviders(
   }
 }
 
-/** Rank the providers of an IPNI lookup against the network's registry. */
+/**
+ * Rank the providers of an IPNI lookup against the network's registry,
+ * reusing `providers` when the caller already started or finished loading it.
+ */
 async function ipniTarget(
   lookup: Lookup,
-  lookupPromise: Promise<IpniProvider[]>
+  lookupPromise: Promise<IpniProvider[]>,
+  providers?: ActiveProvider[] | Promise<ActiveProvider[]>
 ): Promise<RetrievalTarget | undefined> {
   const found = await lookupPromise
   if (found.length === 0) return undefined
-  return rankIpniProviders(found, await activeProviders(lookup))
+  return rankIpniProviders(found, await (providers ?? activeProviders(lookup)))
 }
 
 /**
  * Resolve a CID by racing the indexer with IPNI. The indexer answer wins
  * whenever it has a copy, because it knows which copies are live and ranks
- * them; the IPNI request is then aborted. Otherwise the IPNI answer is used,
- * and an IPNI failure throws.
+ * them; the IPNI request is then aborted. Otherwise the active provider list
+ * starts immediately so it overlaps with the remaining IPNI lookup, and an
+ * IPNI failure throws.
  */
 async function raceTarget(
   lookup: Lookup,
@@ -294,7 +310,36 @@ async function raceTarget(
     controller.abort()
     return indexed
   }
-  return ipniTarget(lookup, ipni)
+  const providers = activeProviders(lookup)
+  // Handled below, or ignored if IPNI fails or returns no providers.
+  providers.catch(() => undefined)
+  lookup.pending = providers
+  return ipniTarget(lookup, ipni, providers)
+}
+
+/**
+ * Resolve a CID when a `provider` hint is set. Skips racing with IPNI so a
+ * valid hint answers as soon as the indexer misses, and reuses the loaded
+ * active provider list if an unusable hint falls back to IPNI.
+ */
+async function hintedTarget(
+  lookup: Lookup,
+  cid: RetrievalCid,
+  hint: string
+): Promise<RetrievalTarget | undefined> {
+  const indexed = await indexedTarget(lookup, cid)
+  if (indexed) return indexed
+  const providers = await activeProviders(lookup)
+  const hinted = providers.find((p) => p.providerId === hint)
+  if (hinted) {
+    return {
+      source: 'hint',
+      providerId: hinted.providerId,
+      serviceUrl: hinted.serviceUrl,
+      ipfsRootCid: null,
+    }
+  }
+  return ipniTarget(lookup, findIpniProviders(cid, lookup.ipni), providers)
 }
 
 /**
@@ -310,9 +355,27 @@ async function sequentialTarget(
   return ipniTarget(lookup, findIpniProviders(cid, lookup.ipni))
 }
 
-/** A copy of `lookup` for work after the response, with its own totals. */
-function inBackground(lookup: Lookup): Lookup {
-  return { ...lookup, stats: newStats(), inRequest: false }
+/**
+ * Run background work with a fresh {@link Lookup} that has its own stats and
+ * lazily opened database client, closing the client once the work settles.
+ */
+async function withBackgroundLookup<T>(
+  lookup: Lookup,
+  run: (bg: Lookup) => Promise<T>
+): Promise<T> {
+  const bg: Lookup = {
+    env: lookup.env,
+    network: lookup.network,
+    dbFactory: lookup.dbFactory,
+    stats: newStats(),
+    ipni: lookup.ipni,
+    waitUntil: lookup.waitUntil,
+  }
+  try {
+    return await run(bg)
+  } finally {
+    await bg.db?.close()
+  }
 }
 
 /**
@@ -355,47 +418,35 @@ export function retrievalRoutes(
       network,
       dbFactory,
       stats: c.var.dbStats,
-      origin: new URL(c.req.url).origin,
       ipni: { url: c.env.IPNI_URL || DEFAULT_IPNI_URL, fetch: ipniFetch },
       waitUntil: (p) => c.executionCtx.waitUntil(p),
-      inRequest: true,
     }
-    const cached = (load: () => Promise<RetrievalTarget | undefined>) =>
-      staleWhileRevalidate({
-        cache: caches.default,
-        key: targetCacheKey(lookup.origin, network, cid),
-        freshMs: PROVIDER_FRESH_MS,
-        maxAgeSeconds: PROVIDER_MAX_AGE_S,
-        load,
-        revalidate: () => sequentialTarget(inBackground(lookup), cid),
-        waitUntil: lookup.waitUntil,
-      })
 
     let target: RetrievalTarget | undefined
     let status: CacheStatus
-    if (hint === undefined) {
-      ;({ value: target, status } = await cached(() => raceTarget(lookup, cid)))
-    } else {
-      // A hint skips the race: it is the answer whenever the indexer misses.
-      ;({ value: target, status } = await cached(() =>
-        indexedTarget(lookup, cid)
-      ))
-      if (!target) {
-        const hinted = (await activeProviders(lookup)).find(
-          (p) => p.providerId === hint
+    try {
+      ;({ value: target, status } = await staleWhileRevalidate({
+        cache: caches.default,
+        key: targetCacheKey(network, cid),
+        freshMs: PROVIDER_FRESH_MS,
+        maxAgeSeconds: PROVIDER_MAX_AGE_S,
+        load: () =>
+          hint === undefined
+            ? raceTarget(lookup, cid)
+            : hintedTarget(lookup, cid, hint),
+        shouldCache: (t) => t.source !== 'hint',
+        revalidate: () =>
+          withBackgroundLookup(lookup, (bg) => sequentialTarget(bg, cid)),
+        waitUntil: lookup.waitUntil,
+      }))
+    } finally {
+      if (lookup.db || lookup.pending) {
+        lookup.waitUntil(
+          (async () => {
+            await lookup.pending?.catch(() => undefined)
+            await lookup.db?.close()
+          })()
         )
-        if (hinted) {
-          target = {
-            source: 'hint',
-            providerId: hinted.providerId,
-            serviceUrl: hinted.serviceUrl,
-            ipfsRootCid: null,
-          }
-        } else {
-          ;({ value: target, status } = await cached(() =>
-            ipniTarget(lookup, findIpniProviders(cid, lookup.ipni))
-          ))
-        }
       }
     }
     setAttributes(span, {

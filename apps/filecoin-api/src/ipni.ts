@@ -137,21 +137,23 @@ function usableProvider(
   if (record.Schema !== 'peer' || !record.ID) return undefined
   if (!record.Protocols?.includes(protocol)) return undefined
   for (const addr of record.Addrs ?? []) {
-    const origin = httpsOrigin(addr)
-    if (origin) return { peerId: record.ID, origin, host: new URL(origin).host }
+    const parsed = httpsOrigin(addr)
+    if (parsed) return { peerId: record.ID, ...parsed }
   }
   return undefined
 }
 
 /**
- * The https origin of a DNS multiaddr, such as `/dns/sp.example/tcp/443/https`
- * or `/dns4/sp.example/tcp/8443/tls/http`, or `undefined` for any other
- * address. IP addresses rarely match a certificate, and browsers block plain
- * http from an https page, so both are skipped.
+ * The https origin and `URL.host` of a DNS multiaddr, such as
+ * `/dns/sp.example/tcp/443/https` or `/dns4/sp.example/tcp/8443/tls/http`, or
+ * `undefined` for any other address. IP addresses rarely match a certificate,
+ * and browsers block plain http from an https page, so both are skipped.
  *
  * @see https://github.com/multiformats/multiaddr/blob/master/protocols.csv
  */
-export function httpsOrigin(addr: string): string | undefined {
+export function httpsOrigin(
+  addr: string
+): { origin: string; host: string } | undefined {
   const match =
     /^\/dns[46]?\/([^/]+)\/tcp\/(\d+)\/(?:https|tls\/http|tls\/sni\/[^/]+\/http)$/.exec(
       addr
@@ -159,7 +161,8 @@ export function httpsOrigin(addr: string): string | undefined {
   if (!match) return undefined
   const [, host, port] = match
   try {
-    return new URL(`https://${host}:${port}`).origin
+    const url = new URL(`https://${host}:${port}`)
+    return { origin: url.origin, host: url.host }
   } catch {
     return undefined
   }

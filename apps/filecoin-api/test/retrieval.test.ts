@@ -1,14 +1,27 @@
+import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
+import { env } from 'cloudflare:workers'
 import { createCidV1, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { calculate } from '@filoz/synapse-core/piece'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApp } from '../src/app.ts'
+import { parseRetrievalCid } from '../src/cid.ts'
+import type { Db, Row } from '../src/db.ts'
 import { httpsOrigin, IPNI_MAX_PROVIDERS } from '../src/ipni.ts'
-import { NETWORK_NAMES } from '../src/networks.ts'
+import { type Bindings, NETWORK_NAMES } from '../src/networks.ts'
 import {
   FILECOIN_PAGE_URL,
   PROVIDER_REDIRECT_CACHE_CONTROL,
   providersCacheKey,
+  targetCacheKey,
 } from '../src/routes/retrieval.ts'
-import { fakeLimiter, rows, testApp } from './helpers.ts'
+import { render, type Sql } from '../src/sql.ts'
+import {
+  type FakeDbHandler,
+  fakeLimiter,
+  ipniNotFound,
+  rows,
+  testApp,
+} from './helpers.ts'
 
 const SERVICE_URL = rows.provider.service_url
 const providerRow = {
@@ -93,13 +106,61 @@ function uniqueIpfsCid() {
   return createCidV1(RAW_CODEC, bytes).toString()
 }
 
+/**
+ * Create an app backed by a strict `dbFactory` that counts opened/closed
+ * clients and throws if a query runs on a client after `close()`.
+ */
+function strictDbApp(
+  handler: FakeDbHandler,
+  ipniFetch: typeof fetch = ipniNotFound
+) {
+  let opened = 0
+  let closed = 0
+  const queries: string[] = []
+  const dbFactory = (): Db => {
+    opened++
+    let isClosed = false
+    return {
+      query<T extends object = Row>(query: Sql) {
+        if (isClosed) {
+          return Promise.reject(new Error('query on closed db client'))
+        }
+        const { text, params } = render(query)
+        queries.push(text)
+        return Promise.resolve(handler(text, params)) as Promise<T[]>
+      },
+      close() {
+        isClosed = true
+        closed++
+        return Promise.resolve()
+      },
+    }
+  }
+  const app = createApp({ dbFactory, ipniFetch })
+  const testEnv = { ...env } as Bindings
+  async function request(path: string, init?: RequestInit) {
+    const ctx = createExecutionContext()
+    const res = await app.request(path, init, testEnv, ctx)
+    await waitOnExecutionContext(ctx)
+    return res
+  }
+  return {
+    request,
+    queries,
+    get opened() {
+      return opened
+    },
+    get closed() {
+      return closed
+    },
+  }
+}
+
 describe('GET /get/{cid}', () => {
   // The provider list is cached per network; start every test without it.
   beforeEach(async () => {
     for (const network of NETWORK_NAMES) {
-      await caches.default.delete(
-        providersCacheKey('http://localhost', network)
-      )
+      await caches.default.delete(providersCacheKey(network))
     }
   })
 
@@ -121,6 +182,20 @@ describe('GET /get/{cid}', () => {
     const again = await request(`/get/${cid}`)
     expect(again.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
     expect(again.headers.get('x-cache')).toBe('hit')
+    expect(fake.queries).toHaveLength(1)
+  })
+
+  it('shares cached targets across hostnames', async () => {
+    const cid = await uniquePieceCid()
+    const { request, fake } = testApp(() => [providerRow])
+    const first = await request(`https://api.filecoin.io/get/${cid}`)
+    expect(first.status).toBe(302)
+    expect(first.headers.get('x-cache')).toBe('miss')
+
+    const second = await request(`https://api.filecoin.cloud/get/${cid}`)
+    expect(second.status).toBe(302)
+    expect(second.headers.get('x-cache')).toBe('hit')
+    expect(second.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
     expect(fake.queries).toHaveLength(1)
   })
 
@@ -240,7 +315,7 @@ describe('GET /get/{cid}', () => {
       error: { code: 'not_found', message: `Piece ${cid} not found` },
     })
     await request(`/get/${cid}`)
-    expect(fake.queries).toHaveLength(2)
+    expect(fake.queries.filter((q) => !isProviderList(q.text))).toHaveLength(2)
   })
 
   describe('provider hint', () => {
@@ -313,6 +388,67 @@ describe('GET /get/{cid}', () => {
       const { request } = testApp(() => [])
       const res = await request(`/get/${cid}?provider=9`)
       expect(res.status).toBe(404)
+    })
+
+    it('prefers a cached target over a provider hint', async () => {
+      const cid = await uniquePieceCid()
+      const ipni = fakeIpni([
+        peer(
+          'p1',
+          ['/dns/cached.example/tcp/443/https'],
+          ['transport-filecoin-piece-http']
+        ),
+      ])
+      const { request } = testApp(hintOnly, {}, ipni)
+      const first = await request(`/get/${cid}`)
+      expect(first.headers.get('x-source')).toBe('ipni')
+
+      const second = await request(`/get/${cid}?provider=9`)
+      expect(second.headers.get('x-cache')).toBe('hit')
+      expect(second.headers.get('x-source')).toBe('ipni')
+      expect(second.headers.get('location')).toBe(
+        `https://cached.example/piece/${cid}`
+      )
+    })
+
+    it('opens one DB client and checks caches once on an unusable hint', async () => {
+      const cid = await uniquePieceCid()
+      const ipni = fakeIpni([
+        peer(
+          'p1',
+          ['/dns/other.example/tcp/443/https'],
+          ['transport-filecoin-piece-http']
+        ),
+      ])
+      const app = strictDbApp(
+        (text) => (isProviderList(text) ? [activeRow('3', HINT_URL)] : []),
+        ipni.ipniFetch
+      )
+      const matchSpy = vi.spyOn(caches.default, 'match')
+      try {
+        const res = await app.request(`/get/${cid}?provider=9`)
+        expect(res.status).toBe(302)
+        expect(res.headers.get('x-source')).toBe('ipni')
+        expect(res.headers.get('x-cache')).toBe('miss')
+
+        const targetKey = targetCacheKey('mainnet', parseRetrievalCid(cid))
+        const providersKey = providersCacheKey('mainnet')
+        const keys = matchSpy.mock.calls.map(([req]) =>
+          req instanceof Request ? req.url : String(req)
+        )
+        expect(keys.filter((k) => k === targetKey)).toHaveLength(1)
+        expect(keys.filter((k) => k === providersKey)).toHaveLength(1)
+        expect(app.opened).toBe(1)
+        expect(app.closed).toBe(1)
+      } finally {
+        matchSpy.mockRestore()
+      }
+
+      // The IPNI fallback result from the unusable hint was cached.
+      const again = await app.request(`/get/${cid}?provider=9`)
+      expect(again.headers.get('x-cache')).toBe('hit')
+      expect(again.headers.get('x-source')).toBe('ipni')
+      expect(ipni.calls).toHaveLength(1)
     })
   })
 
@@ -525,18 +661,156 @@ describe('GET /get/{cid}', () => {
       expect(res.headers.get('location')).toBe(`https://gw.example/ipfs/${cid}`)
       expect(fake.queries).toHaveLength(0)
     })
+
+    it('opens one DB client on an indexer miss with cold activeProviders', async () => {
+      const cid = uniqueIpfsCid()
+      const ipni = fakeIpni([
+        peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https']),
+      ])
+      const app = strictDbApp(
+        (text) =>
+          isProviderList(text)
+            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+            : [],
+        ipni.ipniFetch
+      )
+      const res = await app.request(`/get/${cid}`)
+      expect(res.status).toBe(302)
+      expect(res.headers.get('x-source')).toBe('ipni')
+      expect(app.queries).toHaveLength(2)
+      expect(app.opened).toBe(1)
+      expect(app.closed).toBe(1)
+    })
+
+    it('overlaps activeProviders with IPNI and returns 502 when both fail', async () => {
+      const cid = uniqueIpfsCid()
+      const ipniGate = Promise.withResolvers<Response>()
+      const providersStarted = Promise.withResolvers<void>()
+      const ipni = fakeIpni([], () => ipniGate.promise)
+      const app = strictDbApp((text) => {
+        if (isProviderList(text)) {
+          providersStarted.resolve()
+          return Promise.reject(new Error('db failed'))
+        }
+        return []
+      }, ipni.ipniFetch)
+
+      const pending = app.request(`/get/${cid}`)
+      // activeProviders starts before IPNI finishes.
+      await providersStarted.promise
+      ipniGate.resolve(new Response('down', { status: 500 }))
+
+      const res = await pending
+      expect(res.status).toBe(502)
+      expect(app.opened).toBe(1)
+      expect(app.closed).toBe(1)
+    })
+
+    it('uses a fresh DB client for background revalidation after closing the request client', async () => {
+      const cid = uniqueIpfsCid()
+      // Seed a stale active-provider list so the request uses DB client #1
+      // for the indexer miss, closes it, and revalidates providers in the
+      // background with DB client #2.
+      await caches.default.put(
+        providersCacheKey('mainnet'),
+        new Response(
+          JSON.stringify({
+            value: [
+              {
+                providerId: '2',
+                serviceUrl: 'https://calib2.ezpdpz.net/curio',
+                host: 'calib2.ezpdpz.net',
+                endorsed: false,
+                approved: true,
+              },
+            ],
+            storedAt: 0,
+          }),
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'public, max-age=3600',
+            },
+          }
+        )
+      )
+      const ipni = fakeIpni([
+        peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https']),
+      ])
+      const app = strictDbApp(
+        (text) =>
+          isProviderList(text)
+            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+            : [],
+        ipni.ipniFetch
+      )
+      const res = await app.request(`/get/${cid}`)
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe(
+        `https://calib2.ezpdpz.net/curio/ipfs/${cid}`
+      )
+      // Client #1 for request's indexedTarget; client #2 for background providers refresh.
+      expect(app.opened).toBe(2)
+      expect(app.closed).toBe(2)
+
+      // Also verify stale target background refresh opens and closes its own client.
+      const staleCid = await uniquePieceCid()
+      await caches.default.put(
+        targetCacheKey('mainnet', parseRetrievalCid(staleCid)),
+        new Response(
+          JSON.stringify({
+            value: {
+              source: 'ipni',
+              providerId: null,
+              serviceUrl: 'https://old.example',
+              ipfsRootCid: null,
+            },
+            storedAt: 0,
+          }),
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'public, max-age=3600',
+            },
+          }
+        )
+      )
+      const refreshApp = strictDbApp(() => [providerRow])
+      const staleRes = await refreshApp.request(`/get/${staleCid}`)
+      expect(staleRes.headers.get('x-cache')).toBe('stale')
+      expect(staleRes.headers.get('location')).toBe(
+        `https://old.example/piece/${staleCid}`
+      )
+      expect(refreshApp.opened).toBe(1)
+      expect(refreshApp.closed).toBe(1)
+
+      const freshRes = await refreshApp.request(`/get/${staleCid}`)
+      expect(freshRes.headers.get('x-cache')).toBe('hit')
+      expect(freshRes.headers.get('location')).toBe(
+        `${SERVICE_URL}/public/${staleCid}`
+      )
+    })
   })
 
   describe('httpsOrigin', () => {
     it.each([
-      ['/dns/sp.example/tcp/443/https', 'https://sp.example'],
-      ['/dns6/sp.example/tcp/8443/https', 'https://sp.example:8443'],
-      ['/dns/sp.example/tcp/443/tls/sni/sp.example/http', 'https://sp.example'],
+      [
+        '/dns/sp.example/tcp/443/https',
+        { origin: 'https://sp.example', host: 'sp.example' },
+      ],
+      [
+        '/dns6/sp.example/tcp/8443/https',
+        { origin: 'https://sp.example:8443', host: 'sp.example:8443' },
+      ],
+      [
+        '/dns/sp.example/tcp/443/tls/sni/sp.example/http',
+        { origin: 'https://sp.example', host: 'sp.example' },
+      ],
       ['/dns/sp.example/tcp/80/http', undefined],
       ['/ip4/1.2.3.4/tcp/443/https', undefined],
       ['/dns/sp.example/tcp/443/https/p2p/12D3', undefined],
-    ])('maps %s to %s', (addr, origin) => {
-      expect(httpsOrigin(addr)).toBe(origin)
+    ])('maps %s to %o', (addr, expected) => {
+      expect(httpsOrigin(addr)).toEqual(expected)
     })
   })
 

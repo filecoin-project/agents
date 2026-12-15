@@ -88,6 +88,22 @@ describe('search_docs', () => {
     expect(gitbook.calls).toHaveLength(1)
   })
 
+  it('shares cached search results across hostnames', async () => {
+    const gitbook = fakeGitBook()
+    const { request } = testApp(undefined, {}, gitbook)
+    await request(
+      'https://api.filecoin.io/mcp',
+      searchCall('cross-host docs query')
+    )
+    const res = await request(
+      'https://api.filecoin.cloud/mcp',
+      searchCall('cross-host docs query')
+    )
+    const body = (await res.json()) as ToolResult
+    expect(body.result.content[0]?.text).toBe(RESULT_TEXT)
+    expect(gitbook.calls).toHaveLength(1)
+  })
+
   it('returns a tool error when GitBook fails, without caching it', async () => {
     const failing = fakeGitBook(() => new Response('oops', { status: 500 }))
     const { request } = testApp(undefined, {}, failing)

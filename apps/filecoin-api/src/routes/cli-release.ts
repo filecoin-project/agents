@@ -1,9 +1,10 @@
 import { Hono } from 'hono'
 import { etag } from 'hono/etag'
+import * as z from 'zod'
 import { errorBody } from '../errors.ts'
 import installScript from '../install.sh?raw'
 import { rateLimit } from '../middleware/rate-limit.ts'
-import { staleWhileRevalidate } from '../swr-cache.ts'
+import { CACHE_ORIGIN, staleWhileRevalidate } from '../swr-cache.ts'
 import type { AppEnv } from '../types.ts'
 
 /**
@@ -12,6 +13,12 @@ import type { AppEnv } from '../types.ts'
  */
 export const CLI_MANIFEST_UPSTREAM_URL =
   'https://github.com/filecoin-project/agents/releases/download/filecoin-cli-latest/latest.json'
+
+/** Cache key of the proxied `latest.json` release manifest, shared across hostnames. */
+export const CLI_MANIFEST_CACHE_KEY = new URL(
+  '/__cache/v1/cli-latest',
+  CACHE_ORIGIN
+).href
 
 /** Freshness window for cached `latest.json` responses (5 minutes). */
 const MANIFEST_FRESH_MS = 5 * 60 * 1000
@@ -28,58 +35,28 @@ const MANIFEST_MAX_BYTES = 64 * 1024
 /** Matches a lowercase or uppercase 64-character hex SHA-256 digest. */
 const SHA256_RE = /^[0-9a-f]{64}$/i
 
+/** Zod schema for one platform binary entry in a `clipact` release manifest. */
+const CliReleaseAssetSchema = z.object({
+  url: z.string().startsWith('https://'),
+  sha256: z
+    .string()
+    .regex(SHA256_RE)
+    .transform((value) => value.toLowerCase()),
+})
+
+/** Zod schema for `latest.json` consumed by `/install` and `clipact`'s updater. */
+const CliReleaseManifestSchema = z.object({
+  version: z.string().min(1),
+  platforms: z
+    .record(z.string(), CliReleaseAssetSchema)
+    .refine((platforms) => Object.keys(platforms).length > 0),
+})
+
 /** One platform binary entry in a `clipact` release manifest. */
-export interface CliReleaseAsset {
-  url: string
-  sha256: string
-}
+export type CliReleaseAsset = z.output<typeof CliReleaseAssetSchema>
 
 /** Shape of `latest.json` consumed by `/install` and `clipact`'s updater. */
-export interface CliReleaseManifest {
-  version: string
-  platforms: Record<string, CliReleaseAsset>
-}
-
-/**
- * Validate that `value` matches the `clipact` release manifest shape with
- * HTTPS asset URLs and 64-hex SHA-256 checksums.
- */
-function parseManifest(value: unknown): CliReleaseManifest | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return undefined
-  }
-  const raw = value as Record<string, unknown>
-  if (typeof raw.version !== 'string' || raw.version.length === 0) {
-    return undefined
-  }
-  if (
-    !raw.platforms ||
-    typeof raw.platforms !== 'object' ||
-    Array.isArray(raw.platforms)
-  ) {
-    return undefined
-  }
-  const platforms: Record<string, CliReleaseAsset> = {}
-  for (const [key, entry] of Object.entries(raw.platforms)) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      return undefined
-    }
-    const asset = entry as Record<string, unknown>
-    if (
-      typeof asset.url !== 'string' ||
-      !asset.url.startsWith('https://') ||
-      typeof asset.sha256 !== 'string' ||
-      !SHA256_RE.test(asset.sha256)
-    ) {
-      return undefined
-    }
-    platforms[key] = { url: asset.url, sha256: asset.sha256.toLowerCase() }
-  }
-  if (Object.keys(platforms).length === 0) {
-    return undefined
-  }
-  return { version: raw.version, platforms }
-}
+export type CliReleaseManifest = z.output<typeof CliReleaseManifestSchema>
 
 /**
  * Read a response body up to `maxBytes`, aborting early if the stream exceeds
@@ -141,11 +118,11 @@ async function fetchUpstreamManifest(
   }
   const text = await readBoundedText(res, MANIFEST_MAX_BYTES)
   const parsed: unknown = JSON.parse(text)
-  const manifest = parseManifest(parsed)
-  if (!manifest) {
+  const manifest = CliReleaseManifestSchema.safeParse(parsed)
+  if (!manifest.success) {
     throw new Error('Upstream manifest failed schema validation')
   }
-  return manifest
+  return manifest.data
 }
 
 /**
@@ -168,12 +145,10 @@ export function cliReleaseRoutes(
   )
 
   routes.get('/latest.json', rateLimit('RATE_LIMIT_API'), async (c) => {
-    const origin = new URL(c.req.url).origin
-    const key = new URL('/__cache/v1/cli-latest', origin).href
     try {
       const { value, status } = await staleWhileRevalidate({
         cache: caches.default,
-        key,
+        key: CLI_MANIFEST_CACHE_KEY,
         freshMs: MANIFEST_FRESH_MS,
         maxAgeSeconds: MANIFEST_MAX_AGE_S,
         load: () => fetchUpstreamManifest(releaseFetch),

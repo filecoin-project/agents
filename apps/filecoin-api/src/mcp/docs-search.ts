@@ -1,6 +1,10 @@
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import { ApiError } from '../errors.ts'
-import { type CacheStatus, staleWhileRevalidate } from '../swr-cache.ts'
+import {
+  CACHE_ORIGIN,
+  type CacheStatus,
+  staleWhileRevalidate,
+} from '../swr-cache.ts'
 
 /**
  * GitBook's hosted MCP server for docs.filecoin.io.
@@ -27,8 +31,11 @@ export interface DocsSearchOptions {
   fetch: typeof fetch
   /** Cache to store results in, usually `caches.default`. */
   cache: Cache
-  /** Origin of the request, used to build an absolute cache key. */
-  origin: string
+  /**
+   * Unused request origin kept optional so existing callers remain compatible.
+   * Cache keys always use {@link CACHE_ORIGIN}.
+   */
+  origin?: string
   /** Keep the invocation alive for work after the response. */
   waitUntil: (promise: Promise<unknown>) => void
 }
@@ -54,7 +61,7 @@ export async function searchDocs(
   const normalized = normalizeQuery(query)
   const key = new URL(
     `/__cache/v1/docs-search?q=${encodeURIComponent(normalized)}`,
-    options.origin
+    CACHE_ORIGIN
   ).href
   const { value, status } = await staleWhileRevalidate({
     cache: options.cache,

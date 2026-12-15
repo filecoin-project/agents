@@ -1,5 +1,13 @@
 import { log } from './log.ts'
 
+/**
+ * Canonical origin for `caches.default` keys shared across all Worker
+ * hostnames on the `filecoin.cloud` zone.
+ *
+ * @see https://developers.cloudflare.com/workers/runtime-apis/cache/
+ */
+export const CACHE_ORIGIN = 'https://api.filecoin.cloud'
+
 /** How {@link staleWhileRevalidate} answered: fresh entry, stale entry or a load. */
 export type CacheStatus = 'hit' | 'stale' | 'miss'
 
@@ -17,6 +25,8 @@ export interface SwrOptions<T> {
   now?: () => number
   /** Load the value on a miss; `undefined` means none and is not cached. */
   load: () => Promise<T | undefined>
+  /** Return `false` to skip storing a loaded value; defaults to caching all defined values. */
+  shouldCache?: (value: T) => boolean
   /** Load the value for a background refresh; defaults to `load`. */
   revalidate?: () => Promise<T | undefined>
   /** Keep the invocation alive for work after the response. */
@@ -61,19 +71,24 @@ export async function staleWhileRevalidate<T>(
     return { value: entry.value, status: 'stale' }
   }
   const value = await options.load()
-  if (value !== undefined) options.waitUntil(store(options, value, now()))
+  if (value !== undefined && (options.shouldCache?.(value) ?? true)) {
+    options.waitUntil(store(options, value, now()))
+  }
   return { value, status: 'miss' }
 }
 
 /**
- * Reload a stale entry: store the new value, or delete the entry when the
- * value is gone. Failures keep the stale entry.
+ * Reload a stale entry: store the new value when cacheable, leave the existing
+ * entry in place when `shouldCache` rejects the value, or delete the entry
+ * when the value is gone. Failures keep the stale entry.
  */
 async function refresh<T>(options: SwrOptions<T>, now: () => number) {
   try {
     const value = await (options.revalidate ?? options.load)()
     if (value === undefined) await options.cache.delete(options.key)
-    else await store(options, value, now())
+    else if (options.shouldCache?.(value) ?? true) {
+      await store(options, value, now())
+    }
   } catch (error) {
     log('warn', {
       message: 'cache revalidation failed',
