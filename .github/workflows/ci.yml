@@ -99,7 +99,7 @@ jobs:
             fi
             files="$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")"
           fi
-          if grep -Eq '^(packages/(filecoin-cli|filecoin-api-client|car|encryption|unixfs)/|plugins/filecoin/skills/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -Eq '^(packages/(filecoin-cli|filecoin-api-client|car|encryption|unixfs)/|plugins/filecoin/skills/|apps/filecoin-api/src/install\.(sh|ps1)$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -149,3 +149,6 @@ jobs:
 
       - name: Smoke-test compiled executable
         run: pnpm --filter filecoin smoke
+
+      - name: Test native CLI installer
+        run: pnpm --filter filecoin exec vitest run test/release-manifest.test.ts
