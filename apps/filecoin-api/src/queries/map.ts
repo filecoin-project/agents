@@ -1,4 +1,3 @@
-import { formatUnits } from 'viem'
 import type { Network } from '../networks.ts'
 
 /**
@@ -61,11 +60,33 @@ export function tokenDecimals(network: Network, token: string): number | null {
 }
 
 /**
+ * Divide a base-unit `bigint` by `10 ** decimals` and format it as an exact
+ * decimal string with no trailing fractional zeros.
+ *
+ * @see https://github.com/wevm/viem/blob/main/src/utils/unit/formatUnits.ts
+ */
+export function formatUnits(value: bigint, decimals: number): string {
+  if (!Number.isInteger(decimals) || decimals < 0) {
+    throw new RangeError(
+      `Expected a non-negative integer for decimals, got ${decimals}`
+    )
+  }
+  let display = value.toString()
+  const negative = display.startsWith('-')
+  if (negative) display = display.slice(1)
+  display = display.padStart(decimals, '0')
+  const split = display.length - decimals
+  const integer = display.slice(0, split)
+  let end = display.length
+  while (end > split && display.charCodeAt(end - 1) === 48) end--
+  const fraction = display.slice(split, end)
+  return `${negative ? '-' : ''}${integer || '0'}${fraction ? `.${fraction}` : ''}`
+}
+
+/**
  * Format a base-unit amount as an exact decimal string in token units, such
  * as `0.312` for 312000000000000000 USDFC base units. With `decimals` null,
  * return the base units unchanged.
- *
- * @see https://viem.sh/docs/utilities/formatUnits
  */
 export function amount(value: string, decimals: number | null): string {
   return decimals === null ? value : formatUnits(BigInt(value), decimals)
