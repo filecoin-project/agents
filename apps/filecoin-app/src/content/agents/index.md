@@ -6,7 +6,7 @@ Pick the way in that matches what your agent can do. In every case, a person own
 | ------------------------------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | Local agent, such as Claude Code, Codex, or Cursor      | Run a shell, keep files, and open pages for you              | [Agent plugin](/agents/plugin), or the CLI and the [agent skill](/agents/skills) |
 | Cloud agent, such as a coding agent in a hosted sandbox | Run a shell, but its files are gone when the session ends    | [CLI with a key from secrets](#cloud-agents)                                     |
-| Browser agent                                           | Read and use web pages in the browser that holds your wallet | [filecoin-app's WebMCP tools](#browser-agents)                                   |
+| Browser agent                                           | Read and use web pages in the browser that holds your wallet | [Web app's WebMCP tools](#browser-agents)                                        |
 | Chat app with connectors, such as Claude or ChatGPT     | Call remote tools                                            | [MCP server](/agents/mcp), read-only                                             |
 
 To set up a local or cloud agent, paste the prompt from [Set up your agent](/docs/getting-started#set-up-your-agent). [Retrieve and verify](/docs/retrieve) compares what each way can store, retrieve, and check.
@@ -22,34 +22,35 @@ To set up a local or cloud agent, paste the prompt from [Set up your agent](/doc
 
 ## Cloud agents
 
-A cloud agent has a shell, so it uses the same skill and CLI as a local agent. It has no browser to open for you, and its disk is gone when the session ends. `filecoin login` saves the session key on that disk, so each session would ask you to approve a new key.
+A cloud agent has a shell, so it uses the same CLI, [agent skill](/agents/skills), and [MCP server](/agents/mcp) as a local agent. It has no browser to open for you, and its disk resets when the session ends. `filecoin login` saves the session key on that disk, so each session would ask you to approve a new key.
 
-Give the agent a key that outlives the session instead:
+To keep access across sessions, configure the cloud agent's environment:
 
-1. On the Filecoin Pay console's [session keys page](https://pay.filecoin.cloud/console/session-keys), select **New session key** and authorize the key with your wallet. Use the network that the agent will use. The console shows the key once, as `SESSION_KEY` and `WALLET_ADDRESS`.
-2. In the agent's environment settings, add the `SESSION_KEY` value as the secret `FILECOIN_SESSION_KEY`, and the `WALLET_ADDRESS` value as `FILECOIN_ROOT_ADDRESS`. Both must be environment variables that the agent's commands can read. A secret that only the setup script sees, or that the agent sees as a placeholder, doesn't work. If teammates share the environment, add `FILECOIN_SESSION_KEY` as a personal value, because a task that can read the key can store files that your wallet pays for.
+1. On the Filecoin Pay console's [session keys page](https://pay.filecoin.cloud/console/session-keys), select **New session key** and authorize it with your wallet on the network the agent will use. Grant `createDataSet` and `addPieces`, plus `schedulePieceRemovals` if the agent should delete files. The console shows `SESSION_KEY` and `WALLET_ADDRESS` once.
+2. In the agent's environment settings, add `SESSION_KEY` as `FILECOIN_SESSION_KEY` and `WALLET_ADDRESS` as `FILECOIN_ROOT_ADDRESS`. For mainnet, also add `FILECOIN_NETWORK=mainnet`. The agent's commands must be able to read these variables at runtime. A secret that only the setup script sees, or that the agent sees as a placeholder, doesn't work. If teammates share the environment, save `FILECOIN_SESSION_KEY` as a personal secret. Any task that reads it can store files your wallet pays for.
+3. For future sessions, add the `filecoin` [agent skill](/agents/skills) from `filecoin-project/agents` and the [MCP server](/agents/mcp) at `https://mcp.filecoin.io` in your cloud agent's account settings. You can also install the CLI in the sandbox setup script.
 
-The agent then skips `filecoin login`. To confirm that the key works, it runs `filecoin status`. The key expires and cannot withdraw or transfer funds, but it can spend your Filecoin Pay deposit on storage fees and [lockups](/docs/cli#lockup). Revoke the key on the same page to stop new spending. Never paste the key into a chat.
+The agent then skips `filecoin login` and runs `filecoin status` to confirm that the key works. The key expires and cannot withdraw or transfer funds. Revoke the key on the same page to stop new spending. Never paste the key into a chat.
 
-If the platform cannot pass private environment variables to the agent's commands at runtime, the agent can run `filecoin login --name "<agent> temp cloud session" --days 1` for a temporary session key that expires in 1 day and resets when the sandbox ends.
+If the platform cannot pass private runtime environment variables to the agent's commands, use a per-session login instead. The agent runs `filecoin login --name "<agent> temp cloud session" --days 1` for a temporary session key that expires in 1 day and resets when the sandbox ends.
 
-`filecoin ls` lists the wallet's pieces from filecoin-api, so a new session sees what earlier ones stored. Refs and `filecoin operations` are in a local database that a new session does not have. [Find stored content](/docs/retrieve#find-stored-content) shows how to get content back without a ref.
+A new session still sees what earlier sessions stored with `filecoin ls`. See [Find stored content](/docs/retrieve#find-stored-content) to download those files in a fresh sandbox.
 
 ## Browser agents
 
-filecoin-app registers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools. A browser agent can prepare a setup request without building a URL, and read the account, its data sets and pieces, and its session keys. The tools never sign anything. [Web app](/docs/app#webmcp-tools) lists them. WebMCP is an early preview that works in Chrome 149 and later. In other browsers, the agent opens a [setup link](/docs/app#setup-links).
+The [web app](/docs/app) registers [WebMCP](https://webmachinelearning.github.io/webmcp/) tools. A browser agent can prepare a setup request without building a URL, and read the account, its data sets and pieces, and its session keys. The tools never sign anything. [Web app](/docs/app#webmcp-tools) lists them. WebMCP is an early preview that works in Chrome 149 and later. In other browsers, the agent opens a [setup link](/docs/app#setup-links).
 
 A browser agent cannot run the CLI. To store files while the agent watches, use the dashboard's [upload page](/dashboard/upload). A CAR's browser link checks each block in the browser.
 
 ## Approve the agent's key
 
-The agent never holds the wallet key. It gets a session key instead, and the wallet owner approves it:
+The agent never holds your wallet key. It creates a limited session key and asks you to approve it:
 
-1. The agent runs `filecoin login`. It gets a `login_pending` error with an approval link, and gives you the link.
-2. You open the link, connect your wallet, and review the request on the [Filecoin Pay console](https://pay.filecoin.cloud/console)'s setup page. With your wallet, approve each step that the page lists: the session key, the Warm Storage approval, and a deposit.
-3. The agent runs `filecoin login --check` to confirm the approval, then `filecoin put`. `--check` never makes a new key, so it can't replace the one you approved.
+1. The agent starts login and gives you an approval link.
+2. You open the link, connect your wallet on the [Filecoin Pay console](https://pay.filecoin.cloud/console), and approve the session key, storage approval, and deposit.
+3. The agent confirms the approval and can then store files for you.
 
-Before the first upload, run `filecoin put <path> --dry-run` to see the [lockup](/docs/cli#lockup) and `cost.depositNeeded` for two copies. When the account needs funds or the Warm Storage approval, `filecoin put` returns `insufficient_funds` with a prefilled funding link for you. `filecoin status` returns the funding link in `account.fundingUrl`. To stop new spending, revoke the key on the console's [session keys page](https://pay.filecoin.cloud/console/session-keys). `filecoin logout` returns a link that opens the revocation for its key.
+Whenever the account needs more funds, the agent gives you a prefilled funding link. To stop new spending at any time, revoke the key on the console's [session keys page](https://pay.filecoin.cloud/console/session-keys).
 
 ## Why store on Filecoin
 
