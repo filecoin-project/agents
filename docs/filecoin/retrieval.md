@@ -90,7 +90,7 @@ Once IPNI returns usable providers, the route matches their `URL.host` against t
 
 ## What the route caches
 
-The [Workers Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) keeps entries per data center. The route uses two keys on the request origin.
+The [Workers Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) keeps entries per data center. The route uses two keys under the fixed origin `https://api.filecoin.cloud`, so every hostname shares the same cache entries.
 
 | Key                                  | Value                                                                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |

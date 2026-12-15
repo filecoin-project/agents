@@ -16,7 +16,7 @@ function fakeCache() {
 }
 
 /** Run the helper with a controllable clock and awaited background work. */
-function setup() {
+function setup(shouldCache?: (value: string) => boolean) {
   const { cache, entries } = fakeCache()
   let time = 1_000
   const background: Promise<unknown>[] = []
@@ -30,6 +30,7 @@ function setup() {
       maxAgeSeconds: 60,
       now: () => time,
       load,
+      shouldCache,
       revalidate,
       waitUntil: (p) => background.push(p),
     })
@@ -105,5 +106,29 @@ describe('staleWhileRevalidate', () => {
     expect(await t.get()).toEqual({ value: undefined, status: 'miss' })
     await t.settle()
     expect(t.entries.size).toBe(0)
+  })
+
+  it('skips storing on a miss when shouldCache returns false', async () => {
+    const t = setup((value) => value !== 'skip')
+    t.load.mockResolvedValueOnce('skip')
+    expect(await t.get()).toEqual({ value: 'skip', status: 'miss' })
+    await t.settle()
+    expect(t.entries.size).toBe(0)
+  })
+
+  it('keeps the existing entry on refresh when shouldCache returns false', async () => {
+    const t = setup((value) => value !== 'skip')
+    expect(await t.get()).toEqual({ value: 'a', status: 'miss' })
+    await t.settle()
+
+    t.revalidate.mockResolvedValueOnce('skip')
+    t.advance(100)
+    expect(await t.get()).toEqual({ value: 'a', status: 'stale' })
+    await t.settle()
+
+    expect(t.entries.size).toBe(1)
+    expect(await t.get()).toEqual({ value: 'a', status: 'stale' })
+    await t.settle()
+    expect(await t.get()).toEqual({ value: 'b', status: 'hit' })
   })
 })

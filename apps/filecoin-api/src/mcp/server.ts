@@ -47,8 +47,6 @@ export interface McpContext {
   requestId?: string
   /** Structured logger for MCP SDK diagnostics; defaults to {@link mcpLogger}. */
   logger?: SdkLogger
-  /** Origin of the request; builds absolute cache keys. */
-  origin: string
   /** Fetch for the docs search's calls to GitBook. */
   docsFetch: typeof fetch
   /** Keep the invocation alive for work after the response. */
@@ -295,7 +293,6 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
         const { content, status } = await searchDocs(query, {
           fetch: ctx.docsFetch,
           cache: caches.default,
-          origin: ctx.origin,
           waitUntil: ctx.waitUntil,
         })
         setAttributes(activeSpan(), { 'filecoin.docs_search.cache': status })

@@ -211,7 +211,6 @@ export function createApp(options: AppOptions = {}) {
         version: VERSION,
         requestId: c.var.requestId,
         logger,
-        origin: new URL(c.req.url).origin,
         docsFetch,
         waitUntil: (p) => c.executionCtx.waitUntil(p),
       })
