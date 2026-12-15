@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.13.0](https://github.com/filecoin-project/agents/compare/filecoin-app-v0.12.0...filecoin-app-v0.13.0) (2026-12-15)
+
+
+### Features
+
+* **filecoin-app:** add anchor links to Markdown section headings ([80cd9c1](https://github.com/filecoin-project/agents/commit/80cd9c1e61c062fa22c3d494dee1dff9aaf46309))
+* **filecoin-app:** default docs to standalone CLI binaries and simplify guides ([dae2073](https://github.com/filecoin-project/agents/commit/dae207391dde3bb42def83fdcd37e677c4af1840))
+* **filecoin-app:** handle Filecoin Pay console links from the CLI ([#284](https://github.com/filecoin-project/agents/issues/284)) ([95a0b8d](https://github.com/filecoin-project/agents/commit/95a0b8d69ad4d761b2351350417191417d707d1b))
+* **filecoin-app:** show provider payee and link addresses to providers ([5a8e2a5](https://github.com/filecoin-project/agents/commit/5a8e2a544c06d63c8a079777ebd0ce18ae872f6b))
+
 ## [0.12.0](https://github.com/filecoin-project/agents/compare/filecoin-app-v0.11.0...filecoin-app-v0.12.0) (2026-12-11)
 
 
