@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/filecoin-project/agents/compare/filecoin-api-client-v0.6.0...filecoin-api-client-v0.7.0) (2026-12-15)
+
+
+### Features
+
+* **filecoin-api-client:** regenerate schema for provider payee and filters ([f3c7f04](https://github.com/filecoin-project/agents/commit/f3c7f0467cfda1921d0bcaf8a4add6951f0e30ea))
+
 ## [0.6.0](https://github.com/filecoin-project/agents/compare/filecoin-api-client-v0.5.0...filecoin-api-client-v0.6.0) (2026-12-11)
 
 
