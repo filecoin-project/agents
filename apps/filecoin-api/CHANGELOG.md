@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.10.1...filecoin-api-v0.11.0) (2026-12-15)
+
+
+### Features
+
+* **filecoin-api:** add Windows PowerShell CLI installer at /install.ps1 ([36bbdbf](https://github.com/filecoin-project/agents/commit/36bbdbf0ea9097ee9a1b7f4b090a313abe569370))
+* **filecoin-api:** expose provider payee and filter providers by address ([4b5a77e](https://github.com/filecoin-project/agents/commit/4b5a77ea83e03439531ae44b50f5621156b54033))
+
 ## [0.10.1](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.10.0...filecoin-api-v0.10.1) (2026-12-15)
 
 
