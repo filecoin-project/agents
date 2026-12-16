@@ -215,6 +215,39 @@ describe('rest routes', () => {
     )
   })
 
+  it('filters piece routes with literal removed predicates', async () => {
+    const { request, fake } = testApp(() => [])
+    const payer = rows.dataSet.payer
+    expect(
+      (await request('/v1/calibration/data-sets/77/pieces?removed=false'))
+        .status
+    ).toBe(200)
+    expect(
+      (await request('/v1/calibration/data-sets/77/pieces?removed=true')).status
+    ).toBe(200)
+    expect(
+      (await request(`/v1/calibration/pieces?payer=${payer}&removed=false`))
+        .status
+    ).toBe(200)
+    expect(
+      (await request(`/v1/calibration/pieces?payer=${payer}&removed=true`))
+        .status
+    ).toBe(200)
+
+    expect(fake.queries[0]?.text).toContain(
+      'where p.data_set_id = $1::bigint and not p.removed'
+    )
+    expect(fake.queries[0]?.params).toEqual(['77', 21])
+    expect(fake.queries[1]?.text).toContain(
+      'where p.data_set_id = $1::bigint and p.removed'
+    )
+    expect(fake.queries[1]?.params).toEqual(['77', 21])
+    expect(fake.queries[2]?.text).toContain('where not p.removed and')
+    expect(fake.queries[2]?.params).toEqual([payer, 21])
+    expect(fake.queries[3]?.text).toContain('where p.removed and')
+    expect(fake.queries[3]?.params).toEqual([payer, 21])
+  })
+
   it('names legacy v1 PieceCIDs in the error', async () => {
     const { request } = testApp()
     const res = await request(

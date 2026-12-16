@@ -8,7 +8,7 @@ import {
   toPage,
 } from '../src/pagination.ts'
 import { listDataSets } from '../src/queries/data-sets.ts'
-import { listPieces } from '../src/queries/pieces.ts'
+import { listDataSetPieces, listPieces } from '../src/queries/pieces.ts'
 import { getProvider, listProviders } from '../src/queries/providers.ts'
 import {
   getRail,
@@ -229,13 +229,9 @@ describe('payer filters', () => {
     })
     const [q] = queries
     expect(q?.text).toMatch(
-      /where p\.removed = \$1 and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$2 and not deleted\)\)/
+      /where not p\.removed and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$1 and not deleted\)\)/
     )
-    expect(q?.params).toEqual([
-      false,
-      '0x305025d07c1dee47f25a4990179eff2becddca0b',
-      6,
-    ])
+    expect(q?.params).toEqual(['0x305025d07c1dee47f25a4990179eff2becddca0b', 6])
   })
 
   it('keeps deleted data sets when listing removed pieces by payer', async () => {
@@ -247,14 +243,10 @@ describe('payer filters', () => {
     })
     const [q] = queries
     expect(q?.text).toMatch(
-      /where p\.removed = \$1 and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$2\)\)/
+      /where p\.removed and p\.data_set_id = any\(array\(select data_set_id\s+from "ozone"\.data_sets where payer = \$1\)\)/
     )
     expect(q?.text).not.toContain('not deleted')
-    expect(q?.params).toEqual([
-      true,
-      '0x305025d07c1dee47f25a4990179eff2becddca0b',
-      6,
-    ])
+    expect(q?.params).toEqual(['0x305025d07c1dee47f25a4990179eff2becddca0b', 6])
   })
 
   it('filters pieces by CID without a data set lookup', async () => {
@@ -265,9 +257,9 @@ describe('payer filters', () => {
       limit: 5,
     })
     const [q] = queries
-    expect(q?.text).toContain('where p.cid = $1 and p.removed = $2')
+    expect(q?.text).toContain('where p.cid = $1 and not p.removed')
     expect(q?.text).not.toContain('any(array(')
-    expect(q?.params).toEqual(['bafk', false, 6])
+    expect(q?.params).toEqual(['bafk', 6])
   })
 
   it('filters pieces by IPFS root CID without a data set lookup', async () => {
@@ -307,10 +299,53 @@ describe('payer filters', () => {
     })
     const [q] = queries
     expect(q?.text).toContain(
-      'where p.cid = $1 and p.removed = $2 and d.provider_id = $3::bigint'
+      'where p.cid = $1 and not p.removed and d.provider_id = $2::bigint'
     )
     expect(q?.text).not.toContain('any(array(')
-    expect(q?.params).toEqual(['bafk', false, '1', 6])
+    expect(q?.params).toEqual(['bafk', '1', 6])
+  })
+})
+
+describe('data set pieces', () => {
+  it('emits literal not p.removed when removed is false', async () => {
+    const { db, queries } = fakeDb()
+    await listDataSetPieces(db, network, {
+      dataSetId: '77',
+      removed: false,
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toContain(
+      'where p.data_set_id = $1::bigint and not p.removed'
+    )
+    expect(q?.params).toEqual(['77', 6])
+  })
+
+  it('emits literal p.removed when removed is true', async () => {
+    const { db, queries } = fakeDb()
+    await listDataSetPieces(db, network, {
+      dataSetId: '77',
+      removed: true,
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toContain('where p.data_set_id = $1::bigint and p.removed')
+    expect(q?.text).not.toContain('not p.removed')
+    expect(q?.params).toEqual(['77', 6])
+  })
+
+  it('omits the removed filter when removed is undefined', async () => {
+    const { db, queries } = fakeDb()
+    await listDataSetPieces(db, network, {
+      dataSetId: '77',
+      limit: 5,
+    })
+    const [q] = queries
+    expect(q?.text).toContain('where p.data_set_id = $1::bigint')
+    expect(q?.text).not.toContain('p.removed =')
+    expect(q?.text).not.toContain('and p.removed')
+    expect(q?.text).not.toContain('and not p.removed')
+    expect(q?.params).toEqual(['77', 6])
   })
 })
 
