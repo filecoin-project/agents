@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.0...filecoin-api-v0.11.1) (2026-12-16)
+
+
+### Performance Improvements
+
+* **filecoin-api:** inline literal removed predicates in piece queries ([#296](https://github.com/filecoin-project/agents/issues/296)) ([17647f7](https://github.com/filecoin-project/agents/commit/17647f70f38c83ed6639eea16a087328c57ae869)), refs [#290](https://github.com/filecoin-project/agents/issues/290)
+
 ## [0.11.0](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.10.1...filecoin-api-v0.11.0) (2026-12-15)
 
 
