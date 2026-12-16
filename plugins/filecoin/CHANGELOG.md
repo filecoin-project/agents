@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.2](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.6.1...filecoin-plugin-v0.6.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **filecoin-plugin:** guide agents through command discovery, approvals, and recovery ([db458b0](https://github.com/filecoin-project/agents/commit/db458b00fb821ef927480f25a4f20f2466a69bf6))
+* **filecoin-plugin:** guide agents through uploads, file lookup, site checks, and deletion ([10cab44](https://github.com/filecoin-project/agents/commit/10cab44ac09760aaa77a9af9e5899ad011e33be1)), refs [#246](https://github.com/filecoin-project/agents/issues/246)
+* **filecoin-plugin:** show how to find command safeguards with filecoin schema ([57ebdb2](https://github.com/filecoin-project/agents/commit/57ebdb21d79ac50c538621b5804c1342a255f547))
+
 ## [0.6.1](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.6.0...filecoin-plugin-v0.6.1) (2026-12-11)
 
 
