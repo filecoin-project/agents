@@ -5,7 +5,7 @@ import { ApiError, ipniUnavailable } from './errors.ts'
 export const DEFAULT_IPNI_URL = 'https://cid.contact'
 
 /** Milliseconds to wait for an IPNI lookup before it counts as failed. */
-export const IPNI_TIMEOUT_MS = 2000
+export const IPNI_TIMEOUT_MS = 5000
 
 /** Most providers read from one IPNI answer. */
 export const IPNI_MAX_PROVIDERS = 20
