@@ -391,6 +391,28 @@ describe('mcp', () => {
     )
   })
 
+  it('reports exhausted database connectivity errors as service_unavailable', async () => {
+    const { request } = testApp(() => {
+      throw Object.assign(
+        new Error('write CONNECTION_CLOSED secret.workers.alt:5432'),
+        { code: 'CONNECTION_CLOSED' }
+      )
+    })
+    const body = (await (
+      await request(
+        '/mcp',
+        rpc('tools/call', {
+          name: 'list_providers',
+          arguments: { network: 'calibration' },
+        })
+      )
+    ).json()) as RpcResult<{ isError: boolean; content: { text: string }[] }>
+    expect(body.result.isError).toBe(true)
+    expect(body.result.content[0]?.text).toBe(
+      'service_unavailable: Database temporarily unavailable'
+    )
+  })
+
   it('returns an unknown tool as a JSON-RPC error', async () => {
     const { request } = testApp()
     const body = (await (

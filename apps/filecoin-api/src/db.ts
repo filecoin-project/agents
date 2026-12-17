@@ -46,6 +46,18 @@ const CONNECTION_LOST_CODES = new Set([
 ])
 
 /**
+ * Additional error codes indicating the database could not accept a connection,
+ * beyond dropped connections in {@link CONNECTION_LOST_CODES}.
+ */
+const DATABASE_UNAVAILABLE_CODES = new Set([
+  'CONNECT_TIMEOUT',
+  '08000', // connection_exception
+  '08001', // sqlclient_unable_to_establish_sqlconnection
+  '08004', // sqlserver_rejected_establishment_of_sqlconnection
+  '53300', // too_many_connections
+])
+
+/**
  * Whether `error` is a dropped database or Hyperdrive connection that is safe
  * to retry once on a fresh connection for read-only queries.
  */
@@ -57,6 +69,19 @@ export function isConnectionLost(error: unknown): boolean {
     typeof message === 'string' &&
     message.includes('Connection to the origin database was lost')
   )
+}
+
+/**
+ * Whether `error` is a transient database or Hyperdrive availability failure
+ * that should map to HTTP 503 once retries are exhausted.
+ *
+ * @see https://www.postgresql.org/docs/current/errcodes-appendix.html
+ */
+export function isDatabaseUnavailable(error: unknown): boolean {
+  if (isConnectionLost(error)) return true
+  if (!error || typeof error !== 'object') return false
+  const { code } = error as { code?: unknown }
+  return typeof code === 'string' && DATABASE_UNAVAILABLE_CODES.has(code)
 }
 
 /**
