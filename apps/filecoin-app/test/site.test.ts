@@ -433,6 +433,14 @@ describe('content links', () => {
         ),
         base: '/',
       },
+      {
+        name: 'plugins/filecoin/skills/filecoin-share-session/SKILL.md',
+        url: new URL(
+          '../../../plugins/filecoin/skills/filecoin-share-session/SKILL.md',
+          import.meta.url
+        ),
+        base: '/',
+      },
     ]
     const broken: string[] = []
     for (const source of sources) {
