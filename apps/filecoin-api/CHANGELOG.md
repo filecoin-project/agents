@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.2](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.1...filecoin-api-v0.11.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **filecoin-api:** disable tools.listChanged on stateless MCP server ([#308](https://github.com/filecoin-project/agents/issues/308)) ([575d929](https://github.com/filecoin-project/agents/commit/575d929b0ae889b1a44d6f9cee9d853a028fbd2f))
+* **filecoin-api:** retry read queries once on dropped database connections ([#304](https://github.com/filecoin-project/agents/issues/304)) ([58b0f1d](https://github.com/filecoin-project/agents/commit/58b0f1d684e5b6a3529d4c5ad37a73c210bf83fd))
+
 ## [0.11.1](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.0...filecoin-api-v0.11.1) (2026-12-16)
 
 
