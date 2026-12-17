@@ -142,14 +142,60 @@ describe('mcp', () => {
     expect(res.status).toBe(200)
     const body = (await res.json()) as RpcResult<{
       supportedVersions: string[]
+      capabilities: { tools?: { listChanged?: boolean } }
       _meta: Record<string, unknown>
     }>
     expect(body.result.supportedVersions).toEqual([MODERN_PROTOCOL_VERSION])
+    expect(body.result.capabilities).toEqual({
+      tools: { listChanged: false },
+    })
     expect(body.result._meta['io.modelcontextprotocol/serverInfo']).toEqual({
       name: 'io.filecoin/mcp',
       title: 'Filecoin',
       version: VERSION,
       icons: MCP_SERVER_ICONS,
+    })
+  })
+
+  it('closes subscriptions/listen immediately because the server is stateless', async () => {
+    const { request } = testApp()
+    const res = await request(
+      '/mcp',
+      modern(
+        'subscriptions/listen',
+        { notifications: { toolsListChanged: true } },
+        7
+      )
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get('Content-Type')).toContain('text/event-stream')
+    const events = (await res.text())
+      .trim()
+      .split(/\r?\n\r?\n/)
+      .map((frame) => {
+        const data = frame
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart())
+          .join('\n')
+        return JSON.parse(data) as Record<string, unknown>
+      })
+    expect(events).toHaveLength(2)
+    expect(events[0]).toMatchObject({
+      jsonrpc: '2.0',
+      method: 'notifications/subscriptions/acknowledged',
+      params: {
+        notifications: {},
+        _meta: { 'io.modelcontextprotocol/subscriptionId': 7 },
+      },
+    })
+    expect(events[1]).toMatchObject({
+      jsonrpc: '2.0',
+      id: 7,
+      result: {
+        resultType: 'complete',
+        _meta: { 'io.modelcontextprotocol/subscriptionId': 7 },
+      },
     })
   })
 
