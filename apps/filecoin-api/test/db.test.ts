@@ -2,7 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
-import { type DbStats, openNetworkDb } from '../src/db.ts'
+import { type DbStats, isConnectionLost, openNetworkDb } from '../src/db.ts'
 import type { Bindings } from '../src/networks.ts'
 import { sql } from '../src/sql.ts'
 import { fakeDb, ipniNotFound, rows } from './helpers.ts'
@@ -64,6 +64,207 @@ describe('openNetworkDb', () => {
 
     await opened?.close()
     expect(fake.closed).toBe(1)
+  })
+
+  it('retries once on a fresh client when a query fails with CONNECTION_CLOSED', async () => {
+    const first = fakeDb(() => {
+      throw Object.assign(new Error('write CONNECTION_CLOSED host:5432'), {
+        code: 'CONNECTION_CLOSED',
+      })
+    })
+    const second = fakeDb(() => [{ ok: true }])
+    const dbFactory = vi
+      .fn()
+      .mockReturnValueOnce(first.db)
+      .mockReturnValueOnce(second.db)
+    const stats: DbStats = { queries: 0, ms: 0 }
+    const opened = openNetworkDb(
+      env as Bindings,
+      'calibration',
+      dbFactory,
+      stats
+    )
+
+    const result = await opened?.db.query(sql`select 1`)
+    expect(result).toEqual([{ ok: true }])
+    expect(dbFactory).toHaveBeenCalledTimes(2)
+    expect(first.closed).toBe(1)
+    expect(second.closed).toBe(0)
+    expect(stats.queries).toBe(1)
+
+    await opened?.close()
+    expect(second.closed).toBe(1)
+  })
+
+  it('retries once when Hyperdrive reports a lost origin connection', async () => {
+    const first = fakeDb(() => {
+      throw new Error('Connection to the origin database was lost.')
+    })
+    const second = fakeDb(() => [{ ok: true }])
+    const dbFactory = vi
+      .fn()
+      .mockReturnValueOnce(first.db)
+      .mockReturnValueOnce(second.db)
+    const stats: DbStats = { queries: 0, ms: 0 }
+    const opened = openNetworkDb(
+      env as Bindings,
+      'calibration',
+      dbFactory,
+      stats
+    )
+
+    const result = await opened?.db.query(sql`select 1`)
+    expect(result).toEqual([{ ok: true }])
+    expect(dbFactory).toHaveBeenCalledTimes(2)
+    expect(first.closed).toBe(1)
+    await opened?.close()
+    expect(second.closed).toBe(1)
+  })
+
+  it('stops after one retry when the fresh connection also fails', async () => {
+    const err = Object.assign(new Error('write CONNECTION_CLOSED host:5432'), {
+      code: 'CONNECTION_CLOSED',
+    })
+    const first = fakeDb(() => {
+      throw err
+    })
+    const second = fakeDb(() => {
+      throw err
+    })
+    const dbFactory = vi
+      .fn()
+      .mockReturnValueOnce(first.db)
+      .mockReturnValueOnce(second.db)
+    const stats: DbStats = { queries: 0, ms: 0 }
+    const opened = openNetworkDb(
+      env as Bindings,
+      'calibration',
+      dbFactory,
+      stats
+    )
+
+    await expect(opened?.db.query(sql`select 1`)).rejects.toThrow(
+      'CONNECTION_CLOSED'
+    )
+    expect(dbFactory).toHaveBeenCalledTimes(2)
+    expect(first.closed).toBe(1)
+    expect(second.closed).toBe(0)
+    await opened?.close()
+    expect(second.closed).toBe(1)
+  })
+
+  it('does not retry non-connection errors', async () => {
+    const first = fakeDb(() => {
+      throw Object.assign(new Error('syntax error'), { code: '42601' })
+    })
+    const dbFactory = vi.fn(() => first.db)
+    const stats: DbStats = { queries: 0, ms: 0 }
+    const opened = openNetworkDb(
+      env as Bindings,
+      'calibration',
+      dbFactory,
+      stats
+    )
+
+    await expect(opened?.db.query(sql`select 1`)).rejects.toThrow(
+      'syntax error'
+    )
+    expect(dbFactory).toHaveBeenCalledTimes(1)
+    expect(first.closed).toBe(0)
+    await opened?.close()
+    expect(first.closed).toBe(1)
+  })
+
+  it('shares one replacement client across concurrent connection-lost failures', async () => {
+    const err = Object.assign(new Error('write CONNECTION_CLOSED host:5432'), {
+      code: 'CONNECTION_CLOSED',
+    })
+    const first = fakeDb(() => Promise.reject(err))
+    const second = fakeDb(() => [{ ok: true }])
+    const dbFactory = vi
+      .fn()
+      .mockReturnValueOnce(first.db)
+      .mockReturnValueOnce(second.db)
+    const stats: DbStats = { queries: 0, ms: 0 }
+    const opened = openNetworkDb(
+      env as Bindings,
+      'calibration',
+      dbFactory,
+      stats
+    )
+
+    const results = await Promise.all([
+      opened?.db.query(sql`select 1`),
+      opened?.db.query(sql`select 2`),
+    ])
+    expect(results).toEqual([[{ ok: true }], [{ ok: true }]])
+    expect(dbFactory).toHaveBeenCalledTimes(2)
+    expect(first.closed).toBe(1)
+    expect(second.closed).toBe(0)
+
+    await opened?.close()
+    expect(second.closed).toBe(1)
+  })
+
+  it('does not leak a replacement client when close runs during retry cleanup', async () => {
+    let finishFirstClose: (() => void) | undefined
+    const firstClosed = new Promise<void>((resolve) => {
+      finishFirstClose = resolve
+    })
+    let firstCloseCount = 0
+    const first = {
+      query() {
+        return Promise.reject(
+          Object.assign(new Error('write CONNECTION_CLOSED host:5432'), {
+            code: 'CONNECTION_CLOSED',
+          })
+        )
+      },
+      close() {
+        firstCloseCount++
+        return firstClosed
+      },
+    }
+    const second = fakeDb(() => [{ ok: true }])
+    const dbFactory = vi
+      .fn()
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(second.db)
+    const stats: DbStats = { queries: 0, ms: 0 }
+    const opened = openNetworkDb(
+      env as Bindings,
+      'calibration',
+      dbFactory,
+      stats
+    )
+
+    const pending = opened?.db.query(sql`select 1`)
+    // Let the first query reject and start closing `first`.
+    await Promise.resolve()
+    await Promise.resolve()
+    await opened?.close()
+    finishFirstClose?.()
+
+    await expect(pending).rejects.toThrow('CONNECTION_CLOSED')
+    expect(dbFactory).toHaveBeenCalledTimes(2)
+    expect(firstCloseCount).toBe(1)
+    expect(second.closed).toBe(1)
+    expect(second.queries).toHaveLength(0)
+  })
+})
+
+describe('isConnectionLost', () => {
+  it('matches dropped connection codes and Hyperdrive origin loss', () => {
+    expect(isConnectionLost({ code: 'CONNECTION_CLOSED' })).toBe(true)
+    expect(isConnectionLost({ code: '57P01' })).toBe(true)
+    expect(isConnectionLost({ code: '08006' })).toBe(true)
+    expect(
+      isConnectionLost(new Error('Connection to the origin database was lost.'))
+    ).toBe(true)
+    expect(isConnectionLost({ code: '42601', message: 'syntax error' })).toBe(
+      false
+    )
+    expect(isConnectionLost(null)).toBe(false)
   })
 })
 

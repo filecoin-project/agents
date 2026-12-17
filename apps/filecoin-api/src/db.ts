@@ -6,7 +6,7 @@ import {
   type NetworkName,
 } from './networks.ts'
 import { ident, raw, render, type Sql, sql } from './sql.ts'
-import { withSpan } from './tracing.ts'
+import { activeSpan, setAttributes, withSpan } from './tracing.ts'
 
 /** A database row keyed by column name. */
 export type Row = Record<string, unknown>
@@ -35,6 +35,30 @@ type PostgresOptions = postgres.Options<Record<string, never>> & {
   no_subscribe?: boolean
 }
 
+/** Error codes indicating the connection dropped before a reply arrived. */
+const CONNECTION_LOST_CODES = new Set([
+  'CONNECTION_CLOSED',
+  '08003', // connection_does_not_exist
+  '08006', // connection_failure
+  '57P01', // admin_shutdown
+  '57P02', // crash_shutdown
+  '57P03', // cannot_connect_now
+])
+
+/**
+ * Whether `error` is a dropped database or Hyperdrive connection that is safe
+ * to retry once on a fresh connection for read-only queries.
+ */
+export function isConnectionLost(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  if (typeof code === 'string' && CONNECTION_LOST_CODES.has(code)) return true
+  return (
+    typeof message === 'string' &&
+    message.includes('Connection to the origin database was lost')
+  )
+}
+
 /**
  * Create a postgres.js backed {@link Db} for a Hyperdrive connection string.
  *
@@ -50,6 +74,8 @@ export function createPostgresDb(connectionString: string): Db {
     max: 1,
     fetch_types: false,
     prepare: true,
+    connect_timeout: 5,
+    query_timeout: 10,
     // Already the postgres.js default; stated explicitly alongside max_lifetime.
     idle_timeout: null,
     max_lifetime: null,
@@ -139,8 +165,10 @@ export interface NetworkDb {
 /**
  * Open a lazy database client for a network. The underlying client is created
  * on the first query and {@link NetworkDb.close} is a no-op when no query ran.
- * Returns `undefined` when the network's Hyperdrive binding is not configured,
- * so callers decide whether that is an error or a status.
+ * Read-only queries that fail with a dropped connection ({@link isConnectionLost})
+ * are retried once on a fresh client. Returns `undefined` when the network's
+ * Hyperdrive binding is not configured, so callers decide whether that is an
+ * error or a status.
  */
 export function openNetworkDb(
   env: Bindings,
@@ -152,12 +180,30 @@ export function openNetworkDb(
   const hyperdrive = env[network.binding]
   if (!hyperdrive) return undefined
   let client: Db | undefined
+  let closed = false
   const lazy: Db = {
-    query<T extends object = Row>(query: Sql) {
+    async query<T extends object = Row>(query: Sql) {
       client ??= dbFactory(hyperdrive)
-      return client.query<T>(query)
+      const current = client
+      try {
+        return await current.query<T>(query)
+      } catch (error) {
+        if (closed || !isConnectionLost(error)) throw error
+        let replacement = client
+        let closeCurrent: Promise<void> | undefined
+        if (replacement === current) {
+          replacement = dbFactory(hyperdrive)
+          client = replacement
+          closeCurrent = current.close().catch(() => undefined)
+        }
+        await closeCurrent
+        if (closed || !replacement) throw error
+        setAttributes(activeSpan(), { 'filecoin.db.retry': true })
+        return await replacement.query<T>(query)
+      }
     },
     close: () => {
+      closed = true
       const open = client
       client = undefined
       return open ? open.close() : Promise.resolve()
