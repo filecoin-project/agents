@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.3](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.10.2...filecoin-cli-v0.10.3) (2026-12-17)
+
+
+### Dependencies
+
+* **filecoin-cli:** update clipact to 0.10.0 ([#305](https://github.com/filecoin-project/agents/issues/305)) ([d0feda5](https://github.com/filecoin-project/agents/commit/d0feda53cfad4012c1d4fae5a0ae3bb52d45cbcf))
+
 ## [0.10.2](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.10.1...filecoin-cli-v0.10.2) (2026-12-16)
 
 
