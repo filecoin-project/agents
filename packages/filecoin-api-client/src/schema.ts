@@ -769,7 +769,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -844,7 +844,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -916,7 +916,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -989,7 +989,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1061,7 +1061,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1129,7 +1129,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1202,7 +1202,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1277,7 +1277,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1352,7 +1352,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1424,7 +1424,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1490,7 +1490,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1561,7 +1561,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1630,7 +1630,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Network not available */
+            /** @description Network or database unavailable */
             503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
@@ -1714,6 +1714,17 @@ export interface operations {
             };
             /** @description IPNI lookup failed after the indexer had no copy */
             502: {
+                headers: {
+                    /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
+                    "RateLimit-Policy"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Database temporarily unavailable */
+            503: {
                 headers: {
                     /** @description Rate limit for the client IP, as `"<name>";q=<requests>;w=<seconds>` */
                     "RateLimit-Policy"?: string;
