@@ -14,7 +14,7 @@
       "description": "Store files and folders on Filecoin with the filecoin CLI, share and verify them, and read Filecoin storage data through a read-only MCP server.",
       "category": "productivity",
       "keywords": ["filecoin", "storage", "ipfs", "cli", "mcp"],
-      "skills": ["./skills/filecoin"]
+      "skills": ["./skills/filecoin", "./skills/filecoin-share-session"]
     }
   ]
 }

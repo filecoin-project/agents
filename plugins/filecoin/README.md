@@ -1,6 +1,6 @@
 # filecoin plugin
 
-The filecoin plugin adds `filecoin` to an agent in one install. It bundles the [agent skill](skills/filecoin/SKILL.md), which teaches the agent to store, share, retrieve, and verify content with the `filecoin` CLI, and connects filecoin-api's read-only [MCP server](../../apps/filecoin-api/README.md). The skill runs the CLI from npm, so the plugin carries no code.
+The filecoin plugin adds `filecoin` to an agent in one install. It bundles two agent skills, [`filecoin`](skills/filecoin/SKILL.md) to store, share, retrieve, and verify content with the `filecoin` CLI and [`filecoin-share-session`](skills/filecoin-share-session/SKILL.md) to save and share coding-agent sessions (a `readme.md` handoff summary, an `artifacts/` folder, and the full transcript) with client-side encryption, and connects filecoin-api's read-only [MCP server](../../apps/filecoin-api/README.md). The skills run the CLI from npm, so the plugin carries no code.
 
 The plugin follows the [Agent Plugins](https://agent-plugins.org/specification) 1.0.0 format and also carries a Claude Code manifest. Every client reads the same `skills/` directory:
 
