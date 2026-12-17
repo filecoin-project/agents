@@ -6,7 +6,7 @@ import {
   type NetworkName,
 } from './networks.ts'
 import { ident, raw, render, type Sql, sql } from './sql.ts'
-import { withSpan } from './tracing.ts'
+import { activeSpan, setAttributes, withSpan } from './tracing.ts'
 
 /** A database row keyed by column name. */
 export type Row = Record<string, unknown>
@@ -180,6 +180,7 @@ export function openNetworkDb(
   const hyperdrive = env[network.binding]
   if (!hyperdrive) return undefined
   let client: Db | undefined
+  let closed = false
   const lazy: Db = {
     async query<T extends object = Row>(query: Sql) {
       client ??= dbFactory(hyperdrive)
@@ -187,15 +188,22 @@ export function openNetworkDb(
       try {
         return await current.query<T>(query)
       } catch (error) {
-        if (!isConnectionLost(error)) throw error
-        if (client === current) client = undefined
-        await current.close().catch(() => undefined)
-        const fresh = dbFactory(hyperdrive)
-        client = fresh
-        return await fresh.query<T>(query)
+        if (closed || !isConnectionLost(error)) throw error
+        let replacement = client
+        let closeCurrent: Promise<void> | undefined
+        if (replacement === current) {
+          replacement = dbFactory(hyperdrive)
+          client = replacement
+          closeCurrent = current.close().catch(() => undefined)
+        }
+        await closeCurrent
+        if (closed || !replacement) throw error
+        setAttributes(activeSpan(), { 'filecoin.db.retry': true })
+        return await replacement.query<T>(query)
       }
     },
     close: () => {
+      closed = true
       const open = client
       client = undefined
       return open ? open.close() : Promise.resolve()
