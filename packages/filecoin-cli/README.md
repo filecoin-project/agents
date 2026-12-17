@@ -241,13 +241,13 @@ Ctrl+C, SIGTERM, or SIGHUP stops the work at the next step. `filecoin` returns a
 
 On-chain IDs and amounts are decimal strings, chain IDs and byte sizes are numbers, and addresses are lowercase. Field names match [filecoin-api](../../apps/filecoin-api/README.md): `pieceCid`, `rootCid`, `size`, `payer`, `rootAddress` for the wallet, `sessionAddress` for the session key, and `serviceUrl` for a provider endpoint. The CLI leaves out a field it has no value for.
 
-| Command                       | Prints                                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `filecoin schema --list`      | Every command, offline                                                                                                                                                   |
-| `filecoin schema <command>`   | The command's input and output as JSON Schema, and its error codes                                                                                                       |
-| `filecoin completion <shell>` | A completion script for `bash`, `zsh`, or `fish`                                                                                                                         |
-| `filecoin skills install`     | Installs the bundled [agent skill](../../plugins/filecoin/skills/filecoin/SKILL.md), which the build copies from the [filecoin plugin](../../plugins/filecoin/README.md) |
-| `filecoin upgrade`            | Upgrades an installed `filecoin` copy and refreshes stale managed global skills                                                                                          |
+| Command                       | Prints                                                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `filecoin schema --list`      | Every command, offline                                                                                                                                  |
+| `filecoin schema <command>`   | The command's input and output as JSON Schema, and its error codes                                                                                      |
+| `filecoin completion <shell>` | A completion script for `bash`, `zsh`, or `fish`                                                                                                        |
+| `filecoin skills install`     | Installs the bundled [agent skills](../../plugins/filecoin/skills), which the build copies from the [filecoin plugin](../../plugins/filecoin/README.md) |
+| `filecoin upgrade`            | Upgrades an installed `filecoin` copy and refreshes stale managed global skills                                                                         |
 
 | Error code                                                                                                                                                                                | Meaning                                                                                                                                                                                               |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
