@@ -54,9 +54,10 @@ codex plugin add filecoin@filecoin
 
 The agent skills live in [`plugins/filecoin/skills`](plugins/filecoin/skills). That directory is their only source, and every install path reads it.
 
-| Skill                                                   | Contents                                                                                                              |
-| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [`filecoin`](plugins/filecoin/skills/filecoin/SKILL.md) | Store files and folders on Filecoin with the `filecoin` CLI, share links to them, and retrieve and verify them later. |
+| Skill                                                                               | Contents                                                                                                                                               |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`filecoin`](plugins/filecoin/skills/filecoin/SKILL.md)                             | Store files and folders on Filecoin with the `filecoin` CLI, share links to them, and retrieve and verify them later.                                  |
+| [`filecoin-share-session`](plugins/filecoin/skills/filecoin-share-session/SKILL.md) | Save and share the current coding-agent session (`readme.md`, `artifacts/`, and `session.jsonl.gz`) with client-side encryption, and restore it later. |
 
 Install the skills without the plugin in any of these ways:
 
