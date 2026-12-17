@@ -1167,7 +1167,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -1366,7 +1366,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -1505,7 +1505,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -1690,7 +1690,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -1829,7 +1829,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -1987,7 +1987,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2135,7 +2135,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2329,7 +2329,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2523,7 +2523,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2662,7 +2662,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2806,7 +2806,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -2978,7 +2978,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -3135,7 +3135,7 @@
             }
           },
           "503": {
-            "description": "Network not available",
+            "description": "Network or database unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
@@ -3315,6 +3315,25 @@
           },
           "502": {
             "description": "IPNI lookup failed after the indexer had no copy",
+            "headers": {
+              "RateLimit-Policy": {
+                "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",
+                "schema": {
+                  "type": "string",
+                  "example": "\"api\";q=120;w=60"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database temporarily unavailable",
             "headers": {
               "RateLimit-Policy": {
                 "description": "Rate limit for the client IP, as `\"<name>\";q=<requests>;w=<seconds>`",

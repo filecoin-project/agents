@@ -454,4 +454,56 @@ describe('rest routes', () => {
       error: { code: 'internal_error' },
     })
   })
+
+  it('maps exhausted database connectivity errors to 503 while still logging them', async () => {
+    const logged = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined)
+    try {
+      const { request } = testApp(() => {
+        throw Object.assign(
+          new Error('write CONNECTION_CLOSED secret.workers.alt:5432'),
+          { code: 'CONNECTION_CLOSED' }
+        )
+      })
+      const res = await request('/v1/calibration/providers')
+      expect(res.status).toBe(503)
+      const text = await res.text()
+      expect(text).not.toContain('secret.workers.alt')
+      expect(JSON.parse(text)).toEqual({
+        error: {
+          code: 'service_unavailable',
+          message: 'Database temporarily unavailable',
+        },
+      })
+      expect(logged).toHaveBeenCalledTimes(1)
+      expect(logged.mock.calls[0]?.[0]).toContain('CONNECTION_CLOSED')
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('maps database connect timeouts to 503', async () => {
+    const logged = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined)
+    try {
+      const { request } = testApp(() => {
+        throw Object.assign(new Error('CONNECT_TIMEOUT host:5432'), {
+          code: 'CONNECT_TIMEOUT',
+        })
+      })
+      const res = await request('/v1/calibration/providers')
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({
+        error: {
+          code: 'service_unavailable',
+          message: 'Database temporarily unavailable',
+        },
+      })
+      expect(logged).toHaveBeenCalledTimes(1)
+    } finally {
+      logged.mockRestore()
+    }
+  })
 })
