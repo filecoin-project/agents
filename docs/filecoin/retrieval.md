@@ -53,8 +53,9 @@ The route records `filecoin.cid.kind` on the trace span. After a lookup it adds 
 | `400`  | `invalid_request`  | Invalid CID, legacy PieceCID v1, or invalid `network`, `browser`, or `provider` value                                                                   |
 | `404`  | `not_found`        | No usable target. An IPNI `404` or a successful lookup with no matching transport can lead here.                                                        |
 | `429`  | `rate_limited`     | The client IP exceeded the [shared API limit](agent-discovery.md#ratelimit-policy) of 120 requests per minute. The response includes `Retry-After: 60`. |
-| `500`  | `internal_error`   | Unexpected failure, such as a database query error                                                                                                      |
-| `502`  | `ipni_unavailable` | The route needed IPNI and the lookup failed, timed out, or returned malformed JSON.                                                                     |
+| `500`  | `internal_error`      | Unexpected failure, such as a database query error                                                                                                      |
+| `502`  | `ipni_unavailable`    | The route needed IPNI and the lookup failed, timed out, or returned malformed JSON.                                                                     |
+| `503`  | `service_unavailable` | The indexer database could not be reached or dropped the connection after a retry.                                                                      |
 
 ## How the route chooses a provider
 
@@ -75,7 +76,7 @@ The query excludes removed pieces and deleted data sets. It requires an active p
 
 ### IPNI fallback
 
-The [IPNI client](../../apps/filecoin-api/src/ipni.ts) asks one [delegated router](https://specs.ipfs.tech/routing/http-routing-v1/), configured by `IPNI_URL` and set to `https://cid.contact`. It requests `/routing/v1/providers/{cid}` with `Accept: application/x-ndjson`. It stops after 20 records, including unusable ones, and times out after two seconds.
+The [IPNI client](../../apps/filecoin-api/src/ipni.ts) asks one [delegated router](https://specs.ipfs.tech/routing/http-routing-v1/), configured by `IPNI_URL` and set to `https://cid.contact`. It requests `/routing/v1/providers/{cid}` with `Accept: application/x-ndjson`. It stops after 20 records, including unusable ones, and times out after five seconds.
 
 The client accepts only `peer` records with an ID and a matching protocol.
 
