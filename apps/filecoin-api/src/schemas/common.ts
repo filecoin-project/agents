@@ -222,7 +222,7 @@ export const errorResponses = {
     content: { 'application/json': { schema: ErrorSchema } },
   },
   503: {
-    description: 'Network not available',
+    description: 'Network or database unavailable',
     headers: rateLimitHeaders,
     content: { 'application/json': { schema: ErrorSchema } },
   },

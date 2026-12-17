@@ -137,6 +137,11 @@ const route = createRoute({
       headers: rateLimitHeaders,
       content: { 'application/json': { schema: ErrorSchema } },
     },
+    503: {
+      description: 'Database temporarily unavailable',
+      headers: rateLimitHeaders,
+      content: { 'application/json': { schema: ErrorSchema } },
+    },
   },
 })
 
