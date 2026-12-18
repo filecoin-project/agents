@@ -53,7 +53,7 @@
   "dependencies": {
     "@filecoin-project/car": "workspace:^",
     "@filecoin-project/unixfs": "workspace:^",
-    "@filoz/keysmith": "^0.3.0",
+    "@filoz/keysmith": "^0.3.1",
     "filecoin-encryption-envelope": "^0.1.2"
   },
   "peerDependencies": {

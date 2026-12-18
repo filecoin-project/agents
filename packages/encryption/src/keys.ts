@@ -84,8 +84,7 @@ export interface SessionCredentials {
 
 /** What a client holds a key with: the owner wallet, or a session key with Grants. */
 export type Credentials =
-  | { owner: OwnerSigner }
-  | { session: SessionCredentials }
+  { owner: OwnerSigner } | { session: SessionCredentials }
 
 /**
  * Open every Grant a session holds. A Grant that fails a check is skipped and
