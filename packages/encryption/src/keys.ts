@@ -144,10 +144,14 @@ export async function openSessionGrants(
     )
   }
   try {
-    for (const error of ignored) session.onIgnored?.(error)
+    for (const error of ignored) {
+      session.onIgnored?.(error)
+      signal?.throwIfAborted()
+    }
   } catch (error) {
     // The caller never gets the keys to wipe: wipe them here.
     wipe(opened)
+    signal?.throwIfAborted()
     throw error
   }
   return opened

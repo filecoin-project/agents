@@ -682,6 +682,17 @@ describe('unpackInnerCar', () => {
     }
   })
 
+  test('refuses Windows device names before the sink sees the tree', async () => {
+    for (const name of ['CONIN$', 'CONOUT$', 'con .txt']) {
+      const { bytes } = await packed({ dir: null, [`dir/${name}`]: 'x' })
+      const sink = memorySink()
+      await expect(
+        unpackInnerCar([bytes], sink, { windows: true })
+      ).rejects.toMatchObject({ code: 'unsafe-name' })
+      assert.strictEqual(sink.tree, undefined)
+    }
+  })
+
   test('refuses a wrapper with other than one entry, several roots, another hash, or a symlink', async () => {
     const a = await rawBlock(new TextEncoder().encode('a'))
     const two = await pbBlock({
@@ -1274,6 +1285,12 @@ describe('isUnsafeName', () => {
     assert.strictEqual(isUnsafeName('a\uFEFF'), false)
     for (const name of [
       'CON',
+      'con .txt',
+      'AUX  .log',
+      'LPT1 .dat',
+      'nul .x',
+      'CONIN$',
+      'conout$',
       'nul.txt',
       'COM0',
       'lpt0.log',
@@ -1289,7 +1306,17 @@ describe('isUnsafeName', () => {
       assert.strictEqual(isUnsafeName(name, { windows: true }), true, name)
     }
     assert.strictEqual(isUnsafeName('.hidden'), false)
-    for (const name of ['COM10', 'LPT⁴', 'console', 'nul-1'])
+    for (const name of [
+      'COM10',
+      'LPT⁴',
+      'console',
+      'nul-1',
+      'CONIN',
+      'CONOUT$1',
+      'con file.txt',
+      'report .txt',
+      'con\u00a0.txt',
+    ])
       assert.strictEqual(isUnsafeName(name, { windows: true }), false, name)
   })
 })
