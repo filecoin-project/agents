@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from 'vitest'
+import { assert, describe, expect, it, vi } from 'vitest'
 import { type Cid, DAG_PB_CODEC, hashBlock, RAW_CODEC } from '../src/cid.ts'
 import { encodeDagPb } from '../src/dag-pb.ts'
 import { UnixFSError } from '../src/errors.ts'
@@ -167,6 +167,33 @@ describe('UnixFS exporter', () => {
     ).rejects.toSatisfy(
       (err: unknown) => err instanceof UnixFSError && err.code === 'not-found'
     )
+  })
+
+  it('calls beforeBlock only for path nodes when lookup reads a HAMT sub-shard', async () => {
+    const store = memoryBlockstore()
+    // Both names occupy slot 0 at fanout 8, then split in the next shard.
+    const files = [
+      { path: 'file2', content: Uint8Array.of(2) },
+      { path: 'file12', content: Uint8Array.of(12) },
+    ]
+    let root: Cid | undefined
+    for await (const entry of importUnixfs(files, store, {
+      wrapWithDirectory: true,
+      shardSplitThresholdBytes: 0,
+      shardFanoutBits: 3,
+    })) {
+      root = entry.cid
+    }
+    assert.ok(root)
+
+    const get = vi.spyOn(store, 'get')
+    const beforeBlock = vi.fn()
+    const file = await resolveUnixfs(store, root, ['file2'], { beforeBlock })
+    expect(get).toHaveBeenCalledTimes(3)
+    assert.deepEqual(beforeBlock.mock.calls, [
+      [root, ['file2']],
+      [file.cid, []],
+    ])
   })
 
   it('rejects invalid UnixFS nodes, bad HAMT parameters, and unsafe directory names', async () => {

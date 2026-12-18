@@ -56,7 +56,16 @@ export interface WritableBlockstore {
   put(cid: Cid, bytes: Uint8Array): unknown
 }
 
-/** Byte stream accepted as a file's content. */
+/**
+ * File bytes accepted by {@link importBytes} and {@link importUnixfs}.
+ *
+ * - Keep a direct `Uint8Array` unchanged until the importer yields the file
+ *   entry or the single-file helper resolves.
+ * - A sync or async iterable can reuse its scratch buffer when the importer
+ *   calls `next()` again.
+ * - A Web `ReadableStream` producer must leave each chunk unchanged after
+ *   `enqueue()`. The stream can pull again before the importer reads the chunk.
+ */
 export type ByteSource =
   | Uint8Array
   | Iterable<Uint8Array>
@@ -67,15 +76,7 @@ export type ByteSource =
 export interface FileCandidate {
   /** Optional slash-separated path (e.g. `docs/readme.md`). */
   path?: string | undefined
-  /**
-   * File bytes as a `Uint8Array`, sync iterable, async iterable, or Web
-   * `ReadableStream`.
-   *
-   * A direct `Uint8Array` must remain unchanged until the candidate's
-   * {@link ImportResult} is yielded, because up to `fileImportConcurrency`
-   * files chunk and hash concurrently. Chunks yielded from an iterable or
-   * stream are copied immediately and may reuse a scratch buffer.
-   */
+  /** File bytes. See {@link ByteSource} for when you can reuse a buffer. */
   content: ByteSource
   /** Optional POSIX file mode bits. */
   mode?: number | undefined
@@ -264,13 +265,16 @@ function linkAbort(outer?: AbortSignal): {
     controller.abort(outer.reason)
     return { controller, dispose: () => undefined }
   }
+  // An earlier listener can stop the outer event with stopImmediatePropagation().
+  // A dependent signal dispatches its own abort event.
+  const signal = AbortSignal.any([outer])
   const onAbort = (): void => {
-    controller.abort(outer.reason)
+    controller.abort(signal.reason)
   }
-  outer.addEventListener('abort', onAbort, { once: true })
+  signal.addEventListener('abort', onAbort, { once: true })
   return {
     controller,
-    dispose: () => outer.removeEventListener('abort', onAbort),
+    dispose: () => signal.removeEventListener('abort', onAbort),
   }
 }
 
@@ -1243,7 +1247,7 @@ export function importFile(
 /**
  * Import a raw byte buffer or stream as a single unnamed file.
  *
- * @param content - File bytes.
+ * @param content - File bytes. See {@link ByteSource} for when you can reuse a buffer.
  * @param blockstore - Target blockstore.
  * @param options - Importer options.
  */
