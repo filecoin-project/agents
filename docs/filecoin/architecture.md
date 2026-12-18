@@ -373,7 +373,7 @@ Optional `next` steps identify who acts. An agent stops at `by: "user"` even if 
 
 ## Known limits
 
-- A stored piece must fit between 127 and 68,182,605,824 bytes (63.5 GiB). The limit applies to the complete CAR, including encryption overhead, or to the exact bytes of a raw file. For example, a 64-byte file fits as a 160-byte CAR but fails with `--raw`. The CLI also rejects oversized source totals before packing, even if deduplication could shrink the CAR.
+- A stored piece must fit between 1 and 68,182,605,824 bytes (63.5 GiB). The limit applies to the complete CAR, including encryption overhead, or to the exact bytes of a raw file. For example, an empty file fails with `--raw`. The CLI also rejects oversized source totals before packing, even if deduplication could shrink the CAR.
 - CAR uploads need two passes and cannot skip a transfer by PieceCID. An unfinished encrypted put can retain its staged envelope indefinitely.
 - The filecoin-api index and Curio's IPFS index can lag a commit independently. `inspect --check` probes the piece URL only. It does not verify a folder's files or the browser gateway.
 - A long-pending login can require a large event scan. `status` reads rails and data sets on chain, so large accounts can be slow.
