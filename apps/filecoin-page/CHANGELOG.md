@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.2.2...filecoin-page-v0.2.3) (2026-12-18)
+
+
+### Dependencies
+
+* **filecoin-page:** update minor and patch dependencies ([c6c3239](https://github.com/filecoin-project/agents/commit/c6c32392eaa5a413b966c48412487d3cf4392e2c))
+
 ## [0.2.2](https://github.com/filecoin-project/agents/compare/filecoin-page-v0.2.1...filecoin-page-v0.2.2) (2026-12-13)
 
 
