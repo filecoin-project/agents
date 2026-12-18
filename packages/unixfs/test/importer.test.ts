@@ -504,6 +504,37 @@ describe('importer fixes and ergonomics', () => {
     releasePut?.()
   })
 
+  it('cancels a pending read when an earlier abort listener stops propagation', async () => {
+    const outer = new AbortController()
+    outer.signal.addEventListener('abort', (event) => {
+      event.stopImmediatePropagation()
+    })
+    const reading = Promise.withResolvers<void>()
+    let cancelReason: unknown
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        /** Signal the first read without supplying any bytes. */
+        pull() {
+          reading.resolve()
+        },
+        /** Record the reason passed to the source by the reader. */
+        cancel(reason) {
+          cancelReason = reason
+        },
+      },
+      { highWaterMark: 0 }
+    )
+    const store = { put: () => undefined }
+    const pending = importBytes(stream, store, { signal: outer.signal })
+    await reading.promise
+    assert.strictEqual(stream.locked, true)
+    const reason = new Error('stop import')
+    outer.abort(reason)
+    assert.strictEqual(cancelReason, reason)
+    assert.strictEqual(stream.locked, false)
+    await expect(pending).rejects.toBe(reason)
+  })
+
   it('cancels sibling streams and closes candidate generators on early break', async () => {
     let candidateClosed = false
     let siblingReads = 0
@@ -537,7 +568,35 @@ describe('importer fixes and ergonomics', () => {
     assert.strictEqual(siblingReads, readsAtBreak)
   })
 
-  it('copies streamed chunks (including reused Node Buffers) so stored leaves always match their CIDs', async () => {
+  it('accepts a reused iterable buffer and a Web stream that enqueues snapshots', async () => {
+    /** Reuse one buffer when the consumer asks for the next chunk. */
+    function* chunks() {
+      const scratch = Uint8Array.of(1)
+      yield scratch
+      scratch[0] = 2
+      yield scratch
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      /** Queue both chunks before the importer can read either one. */
+      start(controller) {
+        for (const chunk of chunks()) controller.enqueue(new Uint8Array(chunk))
+        controller.close()
+      },
+    })
+    for (const content of [chunks(), stream]) {
+      const blocks: Uint8Array[] = []
+      await importBytes(content, {
+        /** Collect the raw leaf for comparison. */
+        put(_cid, bytes) {
+          blocks.push(bytes)
+        },
+      })
+      assert.deepEqual(blocks, [Uint8Array.of(1, 2)])
+    }
+  })
+
+  it('copies async iterable chunks (including reused Node Buffers) so stored leaves always match their CIDs', async () => {
     const alloc =
       typeof Buffer === 'undefined'
         ? (size: number) => new Uint8Array(size)

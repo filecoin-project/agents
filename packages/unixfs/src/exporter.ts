@@ -106,7 +106,10 @@ export interface ListDirectoryOptions {
 
 /** Options for {@link resolveUnixfs}. */
 export interface ResolveUnixFSOptions {
-  /** Optional hook called right before fetching each block along the path. */
+  /**
+   * Called before fetching the root and each node named by a path segment.
+   * Internal HAMT shard reads in {@link lookupDirectory} skip this hook.
+   */
   beforeBlock?:
     | ((cid: Cid, remainingSegments: readonly string[]) => void)
     | undefined
@@ -352,7 +355,7 @@ export async function listDirectory(
  * @param blockstore - Block reader used to fetch each node along the path.
  * @param root - Root CID.
  * @param segments - Decoded path segments.
- * @param options - Optional pre-block hook.
+ * @param options - Optional hook for the root and each named path node.
  * @throws {UnixFSError} `not-found` when a segment does not exist or traverses through a non-directory.
  */
 export async function resolveUnixfs(
