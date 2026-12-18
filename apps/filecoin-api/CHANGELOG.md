@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.3](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.2...filecoin-api-v0.11.3) (2026-12-18)
+
+
+### Dependencies
+
+* **filecoin-api:** update minor and patch dependencies ([bcff5fd](https://github.com/filecoin-project/agents/commit/bcff5fd6caf92fcb07d9d276cce1794dc08c3ed8))
+
 ## [0.11.2](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.1...filecoin-api-v0.11.2) (2026-12-17)
 
 
