@@ -80,8 +80,7 @@ export function renderMarkdown(markdown: string) {
 
 /** A piece of a tab: rendered Markdown, or a code block to show as a terminal. */
 export type MarkdownTabPart =
-  | { type: 'html'; html: string }
-  | { type: 'code'; lang: string; code: string }
+  { type: 'html'; html: string } | { type: 'code'; lang: string; code: string }
 
 /** One tab of a tabs block: the `###` heading text and what follows it. */
 export interface MarkdownTab {

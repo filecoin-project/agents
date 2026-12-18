@@ -89,8 +89,7 @@ export function registerTool<Input>(
 
 /** Tool input after {@link parseToolInput}: the parsed value, or what is wrong with it. */
 export type ParsedToolInput<T> =
-  | { ok: true; data: T }
-  | { ok: false; errors: string[] }
+  { ok: true; data: T } | { ok: false; errors: string[] }
 
 /**
  * Parse a tool's input with its zod schema. Some agents skip schema
