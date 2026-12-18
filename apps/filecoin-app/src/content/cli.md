@@ -137,7 +137,7 @@ filecoin inspect res_… --check       # check that the piece link answers
 filecoin delete res_… --yes          # schedule removal of every copy
 ```
 
-- `filecoin put` stores two copies between 127 bytes and 63.5 GiB and returns links to share. See [Retrieve and verify](/docs/retrieve) for what each link checks.
+- `filecoin put` stores two copies between 1 byte and 63.5 GiB and returns links to share. See [Retrieve and verify](/docs/retrieve) for what each link checks.
 - Folder uploads skip hidden files and reject symlinks or special files. Pass `--include-hidden` to include dot-named files. Plain uploads are public.
 - `filecoin delete` accepts a ref, PieceCID, root CID, or `<dataSetId>/<pieceId>` from `ls`. Use `--provider <id>` to limit deletion to one provider, `--dry-run` to preview, and `--yes` to confirm without a prompt.
 
