@@ -72,9 +72,7 @@ export interface UnixFSSymlinkNode {
 
 /** Any UnixFS node returned by {@link decodeUnixfsNode} or {@link resolveUnixfs}. */
 export type UnixFSNode =
-  | UnixFSFileNode
-  | UnixFSDirectoryNode
-  | UnixFSSymlinkNode
+  UnixFSFileNode | UnixFSDirectoryNode | UnixFSSymlinkNode
 
 /** One named entry inside a UnixFS directory. */
 export interface UnixFSDirectoryEntry {
