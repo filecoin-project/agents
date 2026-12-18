@@ -128,6 +128,9 @@ export function encodeCarSectionHeader(
  * Write a complete CARv1 section (`varint || cid || block`) into `target` at
  * `offset`, returning the byte offset immediately after the written section.
  *
+ * Neither the CID bytes nor the block bytes may overlap the destination
+ * range. Writing the prefix can overwrite input bytes before the copy.
+ *
  * @param cid - Block CID or raw CID bytes.
  * @param block - Raw block payload bytes.
  * @param target - Destination buffer.

@@ -43,7 +43,7 @@ export interface CarReader {
   /** Root CIDs declared in the CARv1 header. */
   readonly roots: readonly Cid[]
   /**
-   * Read and return the next block, or `undefined` at clean end of stream.
+   * Return the next block, or `undefined` at clean EOF or after {@link close}.
    *
    * Must be called sequentially; overlapping calls reject without advancing the
    * cursor.
@@ -51,51 +51,15 @@ export interface CarReader {
   next(): Promise<CarBlock | undefined>
   /** Async iterator yielding every remaining block and closing the source on exit. */
   blocks(): AsyncGenerator<CarBlock, void, undefined>
-  /** Release the underlying stream or iterator early. */
+  /**
+   * Stop pending and future reads, discard buffered bytes, and release the source.
+   * Repeated calls are safe. If a read is pending, close releases the stream
+   * lock without waiting for cancellation or iterator cleanup to finish.
+   */
   close(): Promise<void>
 }
 
 const EMPTY = new Uint8Array(0)
-
-/** Yield non-empty chunks from a `ReadableStream`, cancelling on early exit and always releasing the lock. */
-async function* chunksFromReadableStream(
-  stream: ReadableStream<Uint8Array>
-): AsyncGenerator<Uint8Array, void, undefined> {
-  const reader = stream.getReader()
-  let done = false
-  try {
-    for (;;) {
-      const step = await reader.read()
-      if (step.done) {
-        done = true
-        return
-      }
-      if (step.value.length > 0) yield step.value
-    }
-  } finally {
-    if (!done) {
-      try {
-        await reader.cancel()
-      } catch {
-        // Best-effort cancel on early exit.
-      }
-    }
-    try {
-      reader.releaseLock()
-    } catch {
-      // Lock already released.
-    }
-  }
-}
-
-/** Yield non-empty chunks from a synchronous or asynchronous iterable. */
-async function* chunksFromIterable(
-  source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>
-): AsyncGenerator<Uint8Array, void, undefined> {
-  for await (const chunk of source) {
-    if (chunk.length > 0) yield chunk
-  }
-}
 
 /**
  * Single-pass streaming cursor over incoming `Uint8Array` chunks.
@@ -105,30 +69,29 @@ async function* chunksFromIterable(
  * chunks never retain chunk arrays in memory.
  */
 class StreamCursor {
-  #chunks: AsyncGenerator<Uint8Array, void, undefined> | undefined
+  #reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  #iterator: AsyncIterator<Uint8Array> | Iterator<Uint8Array> | undefined
+  #interrupt: (() => void) | undefined
   #buf: Uint8Array = EMPTY
   #pos = 0
-  #eof = false
+  closed = false
 
   constructor(source: CarByteSource) {
     if (source instanceof Uint8Array) {
       this.#buf = source
-      this.#eof = true
       return
     }
     if (typeof source === 'object' && source !== null) {
-      if (
-        typeof (source as ReadableStream<Uint8Array>).getReader === 'function'
-      ) {
-        this.#chunks = chunksFromReadableStream(
-          source as ReadableStream<Uint8Array>
-        )
+      if ('getReader' in source && typeof source.getReader === 'function') {
+        this.#reader = source.getReader()
         return
       }
-      if (Symbol.asyncIterator in source || Symbol.iterator in source) {
-        this.#chunks = chunksFromIterable(
-          source as Iterable<Uint8Array> | AsyncIterable<Uint8Array>
-        )
+      if (Symbol.asyncIterator in source) {
+        this.#iterator = source[Symbol.asyncIterator]()
+        return
+      }
+      if (Symbol.iterator in source) {
+        this.#iterator = source[Symbol.iterator]()
         return
       }
     }
@@ -137,20 +100,46 @@ class StreamCursor {
     )
   }
 
+  /** Let {@link close} end a pull even when an async generator queues return() behind next(). */
+  #pull(iterator: AsyncIterator<Uint8Array> | Iterator<Uint8Array>) {
+    return new Promise<IteratorResult<Uint8Array>>((resolve, reject) => {
+      this.#interrupt = () => resolve({ done: true, value: undefined })
+      Promise.resolve(iterator.next()).then(resolve, reject)
+    })
+  }
+
+  /** Release the stream lock and drop references to a finished source. */
+  #release(): void {
+    this.#reader?.releaseLock()
+    this.#reader = undefined
+    this.#iterator = undefined
+    this.#interrupt = undefined
+  }
+
   /** Pull the next non-empty chunk into `#buf`. Returns `false` at EOF. */
   async #refill(): Promise<boolean> {
-    if (this.#eof || this.#chunks === undefined) return false
-    const step = await this.#chunks.next()
-    if (step.done) {
-      this.#eof = true
-      this.#chunks = undefined
-      this.#buf = EMPTY
-      this.#pos = 0
-      return false
-    }
-    this.#buf = step.value
+    this.#buf = EMPTY
     this.#pos = 0
-    return true
+    try {
+      for (;;) {
+        let step:
+          | ReadableStreamReadResult<Uint8Array>
+          | IteratorResult<Uint8Array>
+        if (this.#reader) step = await this.#reader.read()
+        else if (this.#iterator) step = await this.#pull(this.#iterator)
+        else return false
+        this.#interrupt = undefined
+        if (this.closed || step.done) break
+        if (step.value.length === 0) continue
+        this.#buf = step.value
+        return true
+      }
+    } catch (error) {
+      this.#release()
+      throw error
+    }
+    this.#release()
+    return false
   }
 
   /**
@@ -236,18 +225,27 @@ class StreamCursor {
     return out
   }
 
-  async close(): Promise<void> {
+  /** Cancel at the source so a stalled read cannot block closure. */
+  async close(reading = false): Promise<void> {
+    if (this.closed) return
+    this.closed = true
     this.#buf = EMPTY
     this.#pos = 0
-    this.#eof = true
-    const chunks = this.#chunks
-    this.#chunks = undefined
-    if (chunks !== undefined) {
-      try {
-        await chunks.return()
-      } catch {
-        // Best-effort close on early exit.
+    this.#interrupt?.()
+    try {
+      const cleanup = this.#reader
+        ? this.#reader.cancel()
+        : this.#iterator?.return?.()
+      if (reading) {
+        // A cancel hook can stall, and generators queue return() behind next().
+        Promise.resolve(cleanup).catch(() => undefined)
+      } else {
+        await cleanup
       }
+    } catch {
+      // Best-effort close on early exit.
+    } finally {
+      this.#release()
     }
   }
 }
@@ -311,31 +309,38 @@ export async function openCar(
 
   let reading = false
   const next = async (): Promise<CarBlock | undefined> => {
+    if (cursor.closed) return undefined
     if (reading) {
       throw new Error('Concurrent CarReader.next() calls are not allowed')
     }
     reading = true
     try {
       const sectionLen = await cursor.readVarint()
-      if (sectionLen === undefined) return undefined
+      if (cursor.closed || sectionLen === undefined) return undefined
       assertSectionLength(sectionLen, maxSectionBytes)
       const buffered = cursor.takeBuffered(sectionLen)
       if (buffered !== undefined) {
         return decodeSection(buffered, true)
       }
-      return decodeSection(await cursor.readExact(sectionLen), false)
+      const section = await cursor.readExact(sectionLen)
+      return cursor.closed ? undefined : decodeSection(section)
+    } catch (error) {
+      // Cancellation can interrupt a partial varint or section.
+      if (cursor.closed) return undefined
+      throw error
     } finally {
       reading = false
     }
   }
 
-  const close = (): Promise<void> => cursor.close()
+  let closing: Promise<void> | undefined
+  const close = (): Promise<void> => (closing ??= cursor.close(reading))
 
   async function* blocks(): AsyncGenerator<CarBlock, void, undefined> {
     try {
       for (;;) {
         const block = await next()
-        if (block === undefined) return
+        if (cursor.closed || block === undefined) return
         yield block
       }
     } finally {

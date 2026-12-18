@@ -493,4 +493,203 @@ describe('CARv1 encode, decode, streaming reader, and indexer', () => {
     assert.strictEqual(b3?.cid.toString(), blocks[2]?.cid.toString())
     assert.strictEqual(await reader.next(), undefined)
   })
+
+  it.each([
+    ['between sections', []],
+    ['mid-varint', [0x80]],
+    ['mid-section', [0x25, 0x01]],
+  ] as const)('closes a stalled Web stream %s', async (_, prefix) => {
+    const waiting = Promise.withResolvers<void>()
+    let cancellations = 0
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        /** Leave the reader at the requested boundary. */
+        start(controller) {
+          controller.enqueue(
+            new Uint8Array([...encodeCarHeader([]), ...prefix])
+          )
+        },
+        /** Signal that the reader needs another chunk, then stall. */
+        pull() {
+          waiting.resolve()
+        },
+        /** Count calls across both close requests. */
+        cancel() {
+          cancellations++
+        },
+      },
+      { highWaterMark: 0 }
+    )
+    const reader = await openCar(stream)
+    const pending = reader.next()
+    await waiting.promise
+    await Promise.all([reader.close(), reader.close()])
+    assert.strictEqual(cancellations, 1)
+    assert.isFalse(stream.locked)
+    assert.isUndefined(await pending)
+    assert.isUndefined(await reader.next())
+  })
+
+  it('discards a Web stream chunk delivered just before close', async () => {
+    const bytes = Uint8Array.of(1)
+    const cid = await hashBlock(bytes, RAW_CODEC)
+    const section = encodeCarSection(cid, bytes)
+    let controller!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      /** Keep the controller so the test can race delivery against close. */
+      start(source) {
+        controller = source
+        controller.enqueue(encodeCarHeader([]))
+      },
+    })
+    const reader = await openCar(stream)
+    const pending = reader.next()
+    controller.enqueue(new Uint8Array([...section, ...section]))
+    await reader.close()
+    assert.isFalse(stream.locked)
+    assert.isUndefined(await pending)
+    assert.isUndefined(await reader.next())
+  })
+
+  it('unlocks a stalled Web stream without waiting for the cancel hook', async () => {
+    const cleanup = Promise.withResolvers<void>()
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      /** Supply only the header so the first block read stalls. */
+      start(controller) {
+        controller.enqueue(encodeCarHeader([]))
+      },
+      /** Delay failure until the reader has released the stream. */
+      cancel() {
+        cancelled = true
+        return cleanup.promise
+      },
+    })
+    const reader = await openCar(stream)
+    const pending = reader.next()
+    await reader.close()
+    assert.isTrue(cancelled)
+    assert.isFalse(stream.locked)
+    assert.isUndefined(await reader.next())
+    assert.isUndefined(await pending)
+    cleanup.reject(new Error('late cancellation failure'))
+  })
+
+  it('waits for normal Web stream cleanup when no read is pending', async () => {
+    const cleanup = Promise.withResolvers<void>()
+    const stream = new ReadableStream<Uint8Array>({
+      /** Open a reader without starting a block read. */
+      start(controller) {
+        controller.enqueue(encodeCarHeader([]))
+      },
+      /** Keep cleanup pending until the test allows it to finish. */
+      cancel() {
+        return cleanup.promise
+      },
+    })
+    const reader = await openCar(stream)
+    let closed = false
+    const closing = reader.close()
+    assert.strictEqual(reader.close(), closing)
+    closing.then(() => {
+      closed = true
+    })
+    await Promise.resolve()
+    assert.isFalse(closed)
+    cleanup.resolve()
+    await closing
+    assert.isFalse(stream.locked)
+  })
+
+  it('calls return once and handles a late iterator rejection after close', async () => {
+    const pull = Promise.withResolvers<IteratorResult<Uint8Array>>()
+    let pulls = 0
+    let returns = 0
+    const reader = await openCar({
+      /** Simulate a source whose read and cleanup both fail. */
+      [Symbol.asyncIterator]() {
+        return {
+          /** Hold the first block until after closure. */
+          next() {
+            if (++pulls > 1) return pull.promise
+            return Promise.resolve({ done: false, value: encodeCarHeader([]) })
+          },
+          /** Reject the cleanup request independently of the read. */
+          return() {
+            returns++
+            return Promise.reject(new Error('iterator cleanup failed'))
+          },
+        }
+      },
+    })
+    const blocks = reader.blocks()
+    const pending = blocks.next()
+    await reader.close()
+    assert.strictEqual(returns, 1)
+    assert.isTrue((await pending).done)
+    assert.strictEqual(pulls, 2)
+    pull.reject(new Error('late iterator failure'))
+    assert.isUndefined(await reader.next())
+    assert.strictEqual(returns, 1)
+  })
+
+  it('stops a pending read even if the async generator queues return behind next', async () => {
+    const bytes = Uint8Array.of(1)
+    const cid = await hashBlock(bytes, RAW_CODEC)
+    const section = encodeCarSection(cid, bytes)
+    const pendingChunk = Promise.withResolvers<Uint8Array>()
+    const started = Promise.withResolvers<void>()
+    const returned = Promise.withResolvers<void>()
+    /** Delay the second chunk until after the CAR reader closes. */
+    async function* chunks() {
+      try {
+        yield encodeCarHeader([])
+        started.resolve()
+        yield await pendingChunk.promise
+      } finally {
+        returned.resolve()
+      }
+    }
+    const reader = await openCar(chunks())
+    const pending = reader.next()
+    await started.promise
+    await reader.close()
+    assert.isUndefined(await pending)
+    pendingChunk.resolve(new Uint8Array([...section, ...section]))
+    await returned.promise
+    assert.isUndefined(await reader.next())
+  })
+
+  it('discards buffered blocks when closing during next', async () => {
+    const bytes = Uint8Array.of(1)
+    const cid = await hashBlock(bytes, RAW_CODEC)
+    const reader = await openCar(encodeCar([], [{ cid, bytes }]))
+    const pending = reader.next()
+    await reader.close()
+    assert.isUndefined(await pending)
+    assert.isUndefined(await reader.next())
+  })
+
+  it('counts section bytes after the varint and waits for the full CID window', async () => {
+    const bytes = new Uint8Array(92)
+    const cid = await hashBlock(bytes, RAW_CODEC)
+    const head = encodeCarSectionHeader(cid, bytes.length)
+    assert.strictEqual(head.length, cid.bytes.length + 2)
+    const entries: CarIndexEntry[] = []
+    const tight = new CarIndexer({ maxSectionHeadBytes: cid.bytes.length })
+    tight.push(encodeCarHeader([]))
+    tight.push(head, (entry) => entries.push(entry))
+    assert.strictEqual(entries.length, 1)
+    assert.isFalse(tight.complete)
+    tight.push(bytes)
+    assert.isTrue(tight.complete)
+
+    const indexer = new CarIndexer()
+    indexer.push(encodeCarHeader([]))
+    indexer.push(head, (entry) => entries.push(entry))
+    assert.strictEqual(entries.length, 1)
+    indexer.push(bytes, (entry) => entries.push(entry))
+    assert.strictEqual(entries.length, 2)
+    assert.isTrue(indexer.complete)
+  })
 })
