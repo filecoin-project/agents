@@ -205,12 +205,14 @@ export function limitOption(
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
 const WINDOWS_FORBIDDEN = /[<>:"|?*\x00-\x1f]/
 /**
- * Device names Windows reserves in any directory, with or without an
- * extension: `COM` and `LPT` take a digit or a superscript 1, 2, or 3.
+ * Match the device name up to the first dot, ignoring ASCII spaces before it.
+ * `COM` and `LPT` take a digit or a superscript 1, 2, or 3.
  *
  * @see https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
+ * @see https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea#consoles
  */
-const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i
+const WINDOWS_RESERVED =
+  /^(con|conin\$|conout\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i
 
 /**
  * Whether a link name could escape or alias a path when the tree is written to

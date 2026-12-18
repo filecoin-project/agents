@@ -10,9 +10,8 @@
  * The caller owns the file system and the walk. It lists the entries itself,
  * so its own rules (dotfiles, symlinks, special files) decide what goes in.
  * It names the wrapper's entry explicitly, and it reads bytes through a small
- * {@link InputSource}. A file that changes between the passes yields leaves
- * that no longer match their CIDs, so pass 2 reads and hashes every place a
- * leaf is used, and checks that no file grew, before the stream ends.
+ * {@link InputSource}. Pass 2 checks the bytes it reads against the plan.
+ * See {@link emitInnerCar} for the limits of change detection.
  *
  * Ported from filecoin-pin's `src/common/unixfs-car-payload.ts` on
  * `feat/encryption-v2`. Errors name an entry by its position, never its path.
@@ -476,16 +475,17 @@ export async function planInnerCar(
 }
 
 /**
- * Pass 2: the inner CAR's bytes, in layout order. Each leaf is read from its
- * first target and hashed again before it is emitted, and every other place
- * the leaf is used is read and compared with it. Once every leaf is read,
- * each file is read one byte past its planned size, so a file that grew
- * during pass 2 fails too. Throwing before the stream ends fails the encryption, so nothing changed
- * is ever uploaded.
+ * Emit the inner CAR in layout order. Pass 2 checks each leaf against its
+ * planned CID and compares every repeated copy before emitting the leaf.
+ * After the last leaf, it tries to read one byte at each file's planned end.
+ *
+ * Change detection is best effort. A file can grow after its own end check
+ * while another file's check runs. The CAR still contains the planned bytes.
+ * Use a stable source if you need a snapshot of the whole tree.
  *
  * @param plan - The result of {@link planInnerCar}.
  * @param source - Reads the files' bytes.
- * @throws {InputError} `changed` when a file no longer matches pass 1, or `unreadable`.
+ * @throws {InputError} `changed` if a read differs from the plan, or `unreadable` if a read fails.
  */
 export async function* emitInnerCar(
   plan: InnerCarPlan,
@@ -545,7 +545,7 @@ export async function* emitInnerCar(
     yield leaf.cid.bytes
     yield bytes
   }
-  // Every end is checked once every leaf is read, so a file that grows while another is read fails too.
+  // Check for growth after all leaf reads, including repeated leaves.
   for (const [path, file] of plan.layout.files) {
     if ((await readAt(path, file.size, 1)).length > 0) throw changed(path)
   }

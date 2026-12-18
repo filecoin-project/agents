@@ -11,6 +11,7 @@ import {
   decryptToSink,
   encrypt,
   encryptPlan,
+  grantKeyResolver,
   isEnvelope,
   ownerKeyResolver,
   readAuthenticatedHeader,
@@ -20,11 +21,7 @@ import {
 } from '../src/envelope.ts'
 import { DecryptError, EncryptionError, errorCode } from '../src/errors.ts'
 import { checkGroup } from '../src/group-key.ts'
-import {
-  grantForWrite,
-  grantKeyResolver,
-  openSessionGrants,
-} from '../src/keys.ts'
+import { grantForWrite, openSessionGrants } from '../src/keys.ts'
 import {
   CALIBRATION_CHAIN_ID,
   FAR_FUTURE,
@@ -844,7 +841,44 @@ describe('Grant selection', () => {
     for (const g of grants) g.key.fill(0)
   })
 
-  test('a onIgnored that throws still fails the open, with the error it threw', async () => {
+  test.each([
+    { caller: 'openSessionGrants', ignored: 1, throws: false },
+    { caller: 'openSessionGrants', ignored: 2, throws: false },
+    { caller: 'openSessionGrants', ignored: 1, throws: true },
+    { caller: 'grantKeyResolver', ignored: 2, throws: false },
+  ])(
+    '$caller honors an abort in onIgnored (ignored=$ignored, throws=$throws)',
+    async ({ caller, ignored, throws }) => {
+      const refused = ['fgr1_', 'garbage'].slice(0, ignored)
+      const credentials = sessionWith([...refused, await makeGrant({})])
+      if (!('session' in credentials)) throw new Error('unreachable')
+      const controller = new AbortController()
+      const reason = new Error('cancelled while reporting a Grant')
+      let reports = 0
+      const held = {
+        ...credentials.session,
+        onIgnored: () => {
+          reports++
+          controller.abort(reason)
+          if (throws) throw new Error('listener failed after aborting')
+        },
+      }
+      if (caller === 'openSessionGrants') {
+        await expect(openSessionGrants(held, controller.signal)).rejects.toBe(
+          reason
+        )
+      } else {
+        const { bytes } = await seal(owner)
+        const info = await fee.parse(bytes)
+        await expect(
+          grantKeyResolver(held)(info, controller.signal)
+        ).rejects.toBe(reason)
+      }
+      assert.strictEqual(reports, 1)
+    }
+  )
+
+  test('an onIgnored that throws still fails the open, with the error it threw', async () => {
     const past = Math.floor(Date.now() / 1000) - 7200
     const boom = new Error('listener failed')
     const credentials = sessionWith(

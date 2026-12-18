@@ -74,6 +74,7 @@ For the installed version's flags, errors, and output fields, use `filecoin <com
 
 - **The owner delegates storage.** The owner funds Filecoin Pay and approves Warm Storage. The CLI requests `createDataSet`, `addPieces`, and `schedulePieceRemovals` by default. Termination requires separate permission.
 - **An upload fits in one piece.** A raw file or complete CAR, including any encryption overhead, must fit between 1 byte and 63.5 GiB. The CLI packs files and folders as CARs by default. `--raw` stores a file's exact bytes.
+- **The input stays stable.** Pause writes or upload a snapshot if files can change during `put`. The [encrypted upload checks](encryption.md#how-put---encrypt-stages-an-upload) can miss writes after the CLI finishes checking a file.
 - **Uploads are public by default.** With `put --encrypt`, anyone can fetch the ciphertext, but reading the contents requires a key. The Pay console and the web app issue format 2 Grants that let the CLI encrypt and decrypt with [`@filecoin-project/encryption`](../../packages/encryption/README.md). A share link grants access to one upload. A restricted link requires a separate Access key. Neither kind of link supports revocation.
 - **Prototype site.** We test discovery, setup, and wallet workflows on poc.filecoin.cloud before proposing changes to the main Filecoin sites.
 
