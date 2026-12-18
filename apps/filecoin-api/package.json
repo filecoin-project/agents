@@ -19,15 +19,15 @@
   "dependencies": {
     "@filecoin-project/unixfs": "workspace:*",
     "@hono/zod-openapi": "1.6.4",
-    "@modelcontextprotocol/server": "2.5.0",
-    "@scalar/hono-api-reference": "0.12.30",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@scalar/hono-api-reference": "0.12.33",
     "hono": "4.13.23",
     "postgres": "4.3.0",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "catalog:",
-    "@cloudflare/vitest-plugin": "1.11.1",
+    "@cloudflare/vitest-plugin": "1.12.1",
     "@filoz/synapse-core": "catalog:",
     "@types/node": "catalog:",
     "cf": "catalog:",
