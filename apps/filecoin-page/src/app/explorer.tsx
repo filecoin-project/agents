@@ -153,8 +153,7 @@ interface Opened {
 
 /** What the pane shows. */
 type Shown =
-  | (Opened & { readme?: Opened })
-  | { path: readonly string[]; error: unknown }
+  (Opened & { readme?: Opened }) | { path: readonly string[]; error: unknown }
 
 /** Whether the window is wide enough to keep the tree beside the viewer. */
 function useWide(): boolean {

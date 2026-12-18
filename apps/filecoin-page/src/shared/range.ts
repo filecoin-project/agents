@@ -7,8 +7,7 @@
 
 /** An inclusive byte range from a `Range` header: `bytes=a-b`, `bytes=a-`, or `bytes=-n`. */
 export type ByteRange =
-  | { first: number; last: number | undefined }
-  | { suffix: number }
+  { first: number; last: number | undefined } | { suffix: number }
 
 /**
  * Parse a `Range` header with one range. Returns `undefined` for a header
