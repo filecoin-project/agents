@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.6.2...filecoin-plugin-v0.7.0) (2026-12-18)
+
+
+### Features
+
+* **filecoin-plugin:** add filecoin-share-session skill ([8288611](https://github.com/filecoin-project/agents/commit/8288611c377f791b52fc247c200299834810e4c5))
+
+
+### Bug Fixes
+
+* **filecoin-plugin:** always name session uploads and warn before sharing ([171c1b3](https://github.com/filecoin-project/agents/commit/171c1b36fe93a43a98fcfbad9c94185b54a87d04))
+
 ## [0.6.2](https://github.com/filecoin-project/agents/compare/filecoin-plugin-v0.6.1...filecoin-plugin-v0.6.2) (2026-12-16)
 
 
