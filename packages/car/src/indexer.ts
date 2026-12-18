@@ -1,8 +1,8 @@
 /**
  * Incremental push-based CARv1 block indexer.
  *
- * Scans each section's length varint and CID as chunks arrive and skips over
- * block payload bytes in O(1) without buffering or copying payloads.
+ * Parses each section's length varint and CID as chunks arrive, then skips
+ * the rest of the payload.
  *
  * @see https://ipld.io/specs/transport/car/carv1/
  * @module
@@ -21,7 +21,7 @@ import {
   readCarVarint,
 } from './section.ts'
 
-/** Default bytes buffered at the start of a section to parse its length varint + CID. */
+/** Default number of bytes to inspect after the section length varint. */
 const DEFAULT_SECTION_HEAD_BYTES = 160
 
 /** Byte location of one block inside a CARv1 stream. */
@@ -40,13 +40,17 @@ export interface CarIndexerOptions {
   maxHeaderBytes?: number | undefined
   /** Maximum CARv1 section bytes (CID + block). Defaults to 8 MiB. */
   maxSectionBytes?: number | undefined
-  /** Maximum bytes of a section head (varint + CID) buffered before failing. Defaults to 160. */
+  /**
+   * Maximum bytes after the section length varint available to decode the CID.
+   * The varint counts separately. Defaults to 160. A CID that exceeds the
+   * limit fails with `invalid-cid`.
+   */
   maxSectionHeadBytes?: number | undefined
 }
 
 /**
- * Push-based CARv1 indexer that records every block's byte offset and length
- * without keeping block bytes in memory.
+ * Push-based CARv1 indexer that records each block's byte offset and length.
+ * A partial section head can include the first bytes of the payload.
  */
 export class CarIndexer {
   /** Root CIDs from the CARv1 header, once the header has arrived. */
@@ -81,8 +85,10 @@ export class CarIndexer {
   }
 
   /**
-   * Feed the next chunk of CAR bytes into the indexer, invoking `onBlock` for
-   * each complete block header encountered in `chunk`.
+   * Feed the next chunk of CAR bytes into the indexer. After the length varint,
+   * the indexer waits for `min(sectionLength, maxSectionHeadBytes)` bytes
+   * before it decodes the CID and calls this push's `onBlock`. Those bytes
+   * can include some or all of the payload.
    *
    * @param chunk - Next sequential bytes of the CAR stream.
    * @param onBlock - Optional callback invoked with each indexed block's CID and byte span.
