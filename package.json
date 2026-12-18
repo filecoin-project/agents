@@ -21,13 +21,13 @@
     "check:fix": "biome check --fix ."
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@hugomrdias/configs": "2.0.0",
     "@hugomrdias/vite-plugin-agent-skills": "catalog:",
     "@tanstack/intent": "0.5.7",
     "@vitest/browser-playwright": "catalog:",
     "playwright": "catalog:",
-    "turbo": "2.11.14",
+    "turbo": "2.11.17",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
