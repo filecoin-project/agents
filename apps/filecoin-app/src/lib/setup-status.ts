@@ -70,11 +70,7 @@ export interface OperatorApprovalTerms {
  * only when the request asks for an unlimited approval.
  */
 export type ApprovalState =
-  | 'loading'
-  | 'unreadable'
-  | 'not-approved'
-  | 'limited'
-  | 'approved'
+  'loading' | 'unreadable' | 'not-approved' | 'limited' | 'approved'
 
 /**
  * Which allowances fall short of what tools built on synapse-core need
@@ -132,9 +128,7 @@ export function unlimitedApprovalTerms(current: OperatorApprovalTerms) {
  * base units, or some balance at all.
  */
 export type Shortfall =
-  | { kind: 'none' }
-  | { kind: 'amount'; amount: bigint }
-  | { kind: 'any' }
+  { kind: 'none' } | { kind: 'amount'; amount: bigint } | { kind: 'any' }
 
 /** One cent of USDFC, in base units: shortfalls against a balance round up to it. */
 const CENT = 10n ** 16n
@@ -228,9 +222,7 @@ export function shortfallLabel(missing: Shortfall) {
 
 /** A read the steps depend on. */
 export type Read<T> =
-  | { state: 'loading' }
-  | { state: 'unreadable' }
-  | ({ state: 'ready' } & T)
+  { state: 'loading' } | { state: 'unreadable' } | ({ state: 'ready' } & T)
 
 /**
  * What the funds step offers. The steps keep a fixed order (key, approval,
@@ -243,11 +235,7 @@ export type Read<T> =
  * - `get-usdfc`: the wallet does not, or its balance cannot be read.
  */
 export type FundsOffer =
-  | 'checking'
-  | 'done'
-  | 'with-approval'
-  | 'deposit'
-  | 'get-usdfc'
+  'checking' | 'done' | 'with-approval' | 'deposit' | 'get-usdfc'
 
 /**
  * Pick what the funds step offers.
