@@ -837,4 +837,21 @@ describe('GET /get/{cid}', () => {
     const res = await request(`/get/${rows.piece.cid}`)
     expect(res.status).toBe(429)
   })
+
+  it('returns 503 when the database connection fails after retry', async () => {
+    const cid = await uniquePieceCid()
+    const { request } = testApp(() => {
+      throw Object.assign(new Error('write CONNECTION_CLOSED host:5432'), {
+        code: 'CONNECTION_CLOSED',
+      })
+    })
+    const res = await request(`/get/${cid}`)
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({
+      error: {
+        code: 'service_unavailable',
+        message: 'Database temporarily unavailable',
+      },
+    })
+  })
 })
