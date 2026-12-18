@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/filecoin-project/agents/compare/car-v0.1.0...car-v0.1.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **car:** interrupt pending reads when the reader closes ([c6d873d](https://github.com/filecoin-project/agents/commit/c6d873d5980afaeac0ccee96aa5a93a2bf1193c5))
+
 ## 0.1.0 (2026-12-06)
 
 
