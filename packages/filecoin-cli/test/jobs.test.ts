@@ -684,8 +684,10 @@ test('put rejects content below the minimum piece size', async () => {
   const { backend } = fakeBackend()
   const ctx = await context(backend)
   const path = join(ctx.root, 'tiny.txt')
-  await writeFile(path, 'hi')
-  await assert.rejects(startPut(ctx, { path }), { code: 'invalid_input' })
+  await writeFile(path, '')
+  await assert.rejects(startPut(ctx, { path, raw: true }), {
+    code: 'invalid_input',
+  })
 })
 
 test('put rejects content over the piece limit before packing', async () => {
