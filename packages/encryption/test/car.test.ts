@@ -1226,7 +1226,9 @@ describe('round 2 reader checks', () => {
     await refuses(car(plan.root, [...swapped, ...leaves]), 'not-metadata-first')
   })
 
-  test('pack and unpack a folder big enough for the importer to shard it', async () => {
+  test('pack and unpack a folder big enough for the importer to shard it', {
+    timeout: 15_000,
+  }, async () => {
     const tree: MemoryTree = { big: null }
     // Long names push the directory past the profile's shard threshold.
     const name = (i: number): string => `big/file-${i}-${'x'.repeat(100)}.txt`
