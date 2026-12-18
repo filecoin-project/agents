@@ -244,8 +244,9 @@ export function UploadPanel(props: {
         <Alert variant="destructive">
           <AlertTitle>File too small</AlertTitle>
           <AlertDescription>
-            Pieces must be at least {SIZE_CONSTANTS.MIN_UPLOAD_SIZE} bytes.
-            Remove the smaller files to upload the rest.
+            Pieces must be at least{' '}
+            {formatBytes(SIZE_CONSTANTS.MIN_UPLOAD_SIZE)}. Remove the smaller
+            files to upload the rest.
           </AlertDescription>
         </Alert>
       ) : null}
