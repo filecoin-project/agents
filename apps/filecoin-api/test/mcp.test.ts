@@ -480,21 +480,16 @@ describe('mcp', () => {
     }
   })
 
-  it('rejects an oversized POST body with 413', async () => {
+  it('rejects an oversized POST body with 413', {
+    // This test with a 4 MiB request took up to 16 seconds on CI.
+    timeout: 30_000,
+  }, async () => {
     const { request } = testApp()
-    const oversized = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/list',
-      params: { pad: 'x'.repeat(4 * 1024 * 1024 + 1024) },
-    })
+    const init = rpc('tools/list')
+    // ASCII spaces keep the JSON valid and put the body one byte over the limit.
     const res = await request('/mcp', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-      },
-      body: oversized,
+      ...init,
+      body: init.body.padEnd(4 * 1024 * 1024 + 1),
     })
     expect(res.status).toBe(413)
     expect(await res.json()).toMatchObject({
