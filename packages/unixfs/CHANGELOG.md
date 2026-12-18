@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/filecoin-project/agents/compare/unixfs-v0.3.0...unixfs-v0.3.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **unixfs:** cancel imports when another listener stops abort propagation ([de0fff9](https://github.com/filecoin-project/agents/commit/de0fff9a3d9b4dc76685f8df35ccee726955bd68))
+
 ## [0.3.0](https://github.com/filecoin-project/agents/compare/unixfs-v0.2.0...unixfs-v0.3.0) (2026-12-11)
 
 
