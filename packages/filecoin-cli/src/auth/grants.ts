@@ -687,10 +687,7 @@ function unverified(text: string): Pick<GrantStatus, 'group' | 'expiresAt'> {
 
 /** Why `put --encrypt` has no Grant to write with, or `get` none to read with. */
 export type GrantRequiredReason =
-  | 'no-grant'
-  | 'expired'
-  | 'no-grant-for-group'
-  | 'ambiguous-group'
+  'no-grant' | 'expired' | 'no-grant-for-group' | 'ambiguous-group'
 
 /** Options for {@link grantRequired}. */
 export type GrantRequiredOptions = {
