@@ -206,7 +206,7 @@ A direct resolver caller must clear the returned piece key. The streaming helper
 
 | Layer                                                                                                                         | Limit                                                                                                        |
 | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [Stored piece](architecture.md#known-limits)                                                                                  | 127 to 68,182,605,824 bytes (63.5 GiB maximum), including the outer CAR and encryption overhead              |
+| [Stored piece](architecture.md#known-limits)                                                                                  | 1 to 68,182,605,824 bytes (63.5 GiB maximum), including the outer CAR and encryption overhead                |
 | FEE                                                                                                                           | 1 MiB header, 64 GiB encoded object for scheme 2                                                             |
 | [Inner CAR](../../packages/encryption/src/internal/car-blocks.ts)                                                             | 128-byte header cap for the 59-byte profile header, 1 MiB per raw leaf                                       |
 | [Layout](../../packages/encryption/src/car/layout.ts)                                                                         | 1,024 bytes per name, 4,096 per path, depth 1,024 including shards and file nodes                            |
