@@ -20,8 +20,7 @@ export type Copy = {
  * provider endpoint as `serviceURL`, synapse-core's spelling.
  */
 export type SavedCopy =
-  | Copy
-  | (Omit<Copy, 'serviceUrl'> & { serviceURL: string })
+  Copy | (Omit<Copy, 'serviceUrl'> & { serviceURL: string })
 
 /** Read a {@link SavedCopy}, whichever key holds its provider endpoint. */
 export function readCopy(saved: SavedCopy): Copy {
