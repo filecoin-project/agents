@@ -75,9 +75,7 @@ export interface PieceReply {
  * place, and the rule's status when it is not 200, or with a URL to go to.
  */
 export type StatReply =
-  | { stat: Stat; status?: number }
-  | { redirect: string }
-  | { error: ApiError }
+  { stat: Stat; status?: number } | { redirect: string } | { error: ApiError }
 
 /** One line of {@link TREE_PATH}. */
 export type TreeLine =
@@ -154,6 +152,4 @@ export type ReadHead =
 
 /** One piece of a decrypted file, or its end. */
 export type ReadChunk =
-  | { bytes: Uint8Array }
-  | { done: true }
-  | { error: string }
+  { bytes: Uint8Array } | { done: true } | { error: string }

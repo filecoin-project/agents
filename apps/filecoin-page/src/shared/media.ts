@@ -8,14 +8,7 @@
 
 /** Which viewer opens a file. */
 export type ViewerKind =
-  | 'html'
-  | 'image'
-  | 'video'
-  | 'audio'
-  | 'pdf'
-  | 'markdown'
-  | 'code'
-  | 'binary'
+  'html' | 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'code' | 'binary'
 
 /** Extensions that map to a content type other than `text/plain`. */
 const TYPES: Record<string, string> = {

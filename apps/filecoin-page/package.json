@@ -29,7 +29,7 @@
     "@hugomrdias/commp-wasm": "0.1.5",
     "@pierre/diffs": "1.7.3",
     "@pierre/highlights": "0.7.0",
-    "@pierre/trees": "1.1.1",
+    "@pierre/trees": "1.4.0",
     "@pierre/words": "0.3.0",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",
