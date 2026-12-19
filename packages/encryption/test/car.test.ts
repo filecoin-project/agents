@@ -1321,4 +1321,35 @@ describe('isUnsafeName', () => {
     ])
       assert.strictEqual(isUnsafeName(name, { windows: true }), false, name)
   })
+
+  test('emitInnerCar with concurrentReads matches sequential output and detects growth', async () => {
+    const shared = filled(MiB, 9)
+    const tree: MemoryTree = {
+      d: null,
+      'd/a.bin': concat([shared, filled(512, 1)]),
+      'd/b.bin': concat([shared, filled(512, 2)]),
+      'd/c.bin': filled(2 * MiB + 33, 3),
+    }
+    const { input, source } = memoryInput(tree)
+    const plan = await planInnerCar(input, source)
+    const sequential = await collect(emitInnerCar(plan, source))
+    const concurrent = await collect(
+      emitInnerCar(plan, { ...source, concurrentReads: true })
+    )
+    assert.deepEqual(concurrent, sequential)
+
+    const growing = {
+      ...source,
+      concurrentReads: true as const,
+      read(path: string, offset: number, length: number) {
+        if (path === 'b.bin' && offset === 0) {
+          tree['d/a.bin'] = concat([shared, filled(513, 1)])
+        }
+        return source.read(path, offset, length)
+      },
+    }
+    await expect(collect(emitInnerCar(plan, growing))).rejects.toMatchObject({
+      code: 'changed',
+    })
+  })
 })

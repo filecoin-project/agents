@@ -41,6 +41,7 @@ import {
   type UnixFSData,
 } from '@filecoin-project/unixfs/unixfs'
 import { varintLength } from '@filecoin-project/unixfs/varint'
+import { utf8ByteLength } from '@filecoin-project/unixfs/wire'
 import { InnerCarError } from '../internal/error-classes.ts'
 
 /** A dag-pb node of the inner CAR, with its bytes. */
@@ -249,8 +250,7 @@ export function isUnsafeName(name: string, options: NameOptions = {}): boolean {
   )
 }
 
-const utf8 = new TextEncoder()
-const byteLength = (text: string): number => utf8.encode(text).length
+const byteLength = utf8ByteLength
 
 interface DecodedNode {
   links: readonly PBLink[]
