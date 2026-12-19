@@ -95,6 +95,58 @@ export function toCidBytes(input: CidInput): Uint8Array {
   )
 }
 
+/** Internal `Cid` implementation with prototype IPLD link marker (`'/'`) and cached base32/base58 formatting. */
+class CidValue implements Cid {
+  readonly version: 0 | 1
+  readonly code: number
+  readonly multihash: MultihashDigest
+  readonly bytes: Uint8Array
+  #cached: string | undefined
+
+  constructor(
+    version: 0 | 1,
+    code: number,
+    multihash: MultihashDigest,
+    bytes: Uint8Array,
+    initialString?: string
+  ) {
+    this.version = version
+    this.code = code
+    this.multihash = multihash
+    this.bytes = bytes
+    this.#cached = initialString
+  }
+
+  /**
+   * Standard IPLD link marker (`cid['/'] === cid.bytes`) so third-party IPLD
+   * libraries recognizing `CID.asCID` accept our `Cid` at runtime without
+   * leaking an enumerable key into object inspection or deep-equality checks.
+   */
+  get '/'(): Uint8Array {
+    return this.bytes
+  }
+
+  toString(): string {
+    if (this.#cached === undefined) {
+      this.#cached =
+        this.version === 0
+          ? encodeBase58(this.bytes)
+          : encodeMultibase(this.bytes, 'base32')
+    }
+    return this.#cached
+  }
+}
+
+/**
+ * Return whether `input` is a {@link Cid} already constructed or validated by
+ * this package.
+ *
+ * @internal
+ */
+export function isValidatedCid(input: CidInput): input is Cid {
+  return input instanceof CidValue
+}
+
 function makeCid(
   version: 0 | 1,
   code: number,
@@ -102,25 +154,7 @@ function makeCid(
   bytes: Uint8Array,
   initialString?: string
 ): Cid {
-  let cached = initialString
-  const cid: Cid = {
-    version,
-    code,
-    multihash,
-    bytes,
-    toString(): string {
-      if (cached === undefined) {
-        cached =
-          version === 0 ? encodeBase58(bytes) : encodeMultibase(bytes, 'base32')
-      }
-      return cached
-    },
-  }
-  // Standard IPLD link marker (`cid['/'] === cid.bytes`) so third-party IPLD
-  // libraries recognizing `CID.asCID` accept our `Cid` at runtime without
-  // leaking an enumerable key into object inspection or deep-equality checks.
-  Object.defineProperty(cid, '/', { value: bytes })
-  return cid
+  return new CidValue(version, code, multihash, bytes, initialString)
 }
 
 /**
@@ -390,6 +424,28 @@ export function createCidV1(
   digest: Uint8Array,
   hashCode = SHA256_CODE
 ): Cid {
+  // Fast path: standard 36-byte CIDv1 with 1-byte codec and sha2-256 digest.
+  if (
+    hashCode === SHA256_CODE &&
+    digest.length === SHA256_LENGTH &&
+    codec >= 0 &&
+    codec < 0x80 &&
+    Number.isInteger(codec)
+  ) {
+    const bytes = new Uint8Array(36)
+    bytes[0] = 0x01
+    bytes[1] = codec
+    bytes[2] = SHA256_CODE
+    bytes[3] = SHA256_LENGTH
+    bytes.set(digest, 4)
+    const multihash: MultihashDigest = {
+      code: SHA256_CODE,
+      size: SHA256_LENGTH,
+      digest: bytes.subarray(4),
+      bytes: bytes.subarray(2),
+    }
+    return makeCid(1, codec, multihash, bytes)
+  }
   const mhPrefixLen = varintLength(hashCode) + varintLength(digest.length)
   const cidPrefixLen = 1 + varintLength(codec)
   const bytes = new Uint8Array(cidPrefixLen + mhPrefixLen + digest.length)
@@ -450,6 +506,7 @@ export async function hashBlock(
  * @param b - Second byte array.
  */
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a === b) return true
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false
