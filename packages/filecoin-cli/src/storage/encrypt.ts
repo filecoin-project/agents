@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs'
 import { lstat, mkdir, open, rm, statfs } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import {
@@ -19,12 +18,14 @@ import {
   InputError,
 } from '@filecoin-project/encryption/errors'
 import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
+import { UNIXFS_V1_2025_CHUNK_SIZE } from '@filecoin-project/unixfs'
 import { SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
 import { CliError } from 'clipact'
 import { grantRefused, grantRequired } from '../auth/grants.ts'
 import { ErrorCodes, invalidInput } from '../errors.ts'
 import type { Network } from '../network.ts'
-import { writeAll } from './files.ts'
+import { type DfsCar, type PackOptions, planFileFromStream } from './dfs-car.ts'
+import { openFileStream, ReadHandlePool, writeAll } from './files.ts'
 import { listEntries } from './pack.ts'
 
 /**
@@ -140,23 +141,66 @@ export async function inspectEncrypted(
  * Read an input's bytes for `planInnerCar` and `emitInnerCar`. Paths are
  * the walk's, relative to the folder, or `''` for a single file.
  */
-function sourceOf(source: EncryptedSource, stop?: AbortSignal): InputSource {
+function sourceOf(
+  source: EncryptedSource,
+  stop?: AbortSignal,
+  pool?: ReadHandlePool
+): InputSource {
   const at = (path: string): string =>
     source.kind === 'file' ? source.root : join(source.root, ...path.split('/'))
+  const sizes = new Map<string, number>()
+  if (source.input.type === 'file') {
+    sizes.set('', source.input.size)
+  } else {
+    for (const entry of source.input.entries) {
+      if (entry.type === 'file') sizes.set(entry.path, entry.size)
+    }
+  }
+  const highWaterMarkFor = (path: string): number => {
+    const size = sizes.get(path)
+    if (size === undefined) return UNIXFS_V1_2025_CHUNK_SIZE
+    return Math.min(Math.max(size, 1), UNIXFS_V1_2025_CHUNK_SIZE)
+  }
+  const readRange = async (
+    handle: Awaited<ReturnType<typeof open>>,
+    offset: number,
+    length: number
+  ): Promise<Uint8Array> => {
+    const buffer = new Uint8Array(length)
+    let filled = 0
+    while (filled < length) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        filled,
+        length - filled,
+        offset + filled
+      )
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return filled === length ? buffer : buffer.subarray(0, filled)
+  }
   return {
+    concurrentReads: true,
     // The package stops a read with its own signal; `stop` is the command's,
     // so cancelling the put stops the read too.
     stream: (path, { signal }) =>
-      createReadStream(at(path), {
-        signal: stop ? AbortSignal.any([signal, stop]) : signal,
-      }),
+      openFileStream(
+        at(path),
+        highWaterMarkFor(path),
+        stop ? AbortSignal.any([signal, stop]) : signal
+      ),
     async read(path, offset, length) {
       stop?.throwIfAborted()
-      const handle = await open(at(path), 'r')
+      const filePath = at(path)
+      if (pool) {
+        return await pool.withHandle(filePath, (handle) =>
+          readRange(handle, offset, length)
+        )
+      }
+      const handle = await open(filePath, 'r')
       try {
-        const buffer = new Uint8Array(length)
-        const { bytesRead } = await handle.read(buffer, 0, length, offset)
-        return buffer.subarray(0, bytesRead)
+        return await readRange(handle, offset, length)
       } finally {
         await handle.close()
       }
@@ -295,6 +339,11 @@ export type StageOptions = {
   /** The group to write under; undefined for the Grant's own. */
   group: string | undefined
   network: Network
+  /**
+   * When set, plan the outer UnixFS CAR of `encrypted.fee` while staging it so
+   * the initial upload skips re-reading the staged file from disk.
+   */
+  planOuter?: PackOptions | undefined
   signal?: AbortSignal | undefined
 }
 
@@ -306,7 +355,12 @@ export type StagedEnvelope = {
   group: string | undefined
   /** `foc/enc`, `foc/gkid`, and `foc/kc` for both copies' data sets. */
   dataSetMetadata: Record<string, string>
+  /** Pre-planned outer CAR when `StageOptions.planOuter` was provided. */
+  car?: DfsCar | undefined
 }
+
+/** Target batch size for pipelined writes and outer CAR chunking (1 MiB). */
+const STAGE_BATCH_BYTES = UNIXFS_V1_2025_CHUNK_SIZE
 
 /**
  * Pass 2: encrypt the planned inner CAR under a fresh piece key and write
@@ -338,30 +392,104 @@ export async function stageEncrypted(
       // `wx`: a staging directory is new, so an existing file is not ours.
       return open(path, 'wx', 0o600)
     })
+    const pool = new ReadHandlePool()
+    let outerWriter: WritableStreamDefaultWriter<Uint8Array> | undefined
+    let outerPlan: Promise<DfsCar> | undefined
+    let outerError: { value: unknown } | undefined
+    let abortingOuter = false
     try {
+      if (options.planOuter) {
+        const { readable, writable } = new TransformStream<
+          Uint8Array,
+          Uint8Array
+        >(undefined, { highWaterMark: 4 }, { highWaterMark: 0 })
+        outerWriter = writable.getWriter()
+        outerPlan = planFileFromStream(path, readable, {
+          ...options.planOuter,
+          ...(signal ? { signal } : {}),
+        })
+        outerPlan.catch((error: unknown) => {
+          if (!abortingOuter) outerError = { value: error }
+        })
+      }
       const encryption = await encryptPlan(
         plan,
-        sourceOf(options.source, signal),
+        sourceOf(options.source, signal, pool),
         {
           credentials: { session: options.credentials },
           dataSets: options.dataSets,
           group,
         }
       )
+
+      // Coalesce encrypted chunks into 1 MiB slabs so disk writes and outer CAR
+      // planning overlap with encryption under bounded backpressure.
+      let slab = new Uint8Array(STAGE_BATCH_BYTES)
+      let filled = 0
+      let pendingWrite: Promise<void> = Promise.resolve()
+      let pendingOuter: Promise<void> = Promise.resolve()
+
+      const dispatch = (bytes: Uint8Array): void => {
+        if (outerWriter) {
+          const writer = outerWriter
+          pendingOuter = writer.write(bytes)
+          pendingOuter.catch(() => undefined)
+        }
+        const prev = pendingWrite
+        pendingWrite = prev.then(() => stagingFs(() => writeAll(handle, bytes)))
+        pendingWrite.catch(() => undefined)
+      }
+
       for await (const chunk of encryption.envelope) {
         signal?.throwIfAborted()
-        await stagingFs(() => writeAll(handle, chunk))
+        let pos = 0
+        while (pos < chunk.length) {
+          const take = Math.min(STAGE_BATCH_BYTES - filled, chunk.length - pos)
+          slab.set(chunk.subarray(pos, pos + take), filled)
+          filled += take
+          pos += take
+          if (filled === STAGE_BATCH_BYTES) {
+            // Backpressure: wait for the previous write and outer-stream slot before queueing another.
+            await Promise.all([pendingWrite, pendingOuter])
+            dispatch(slab)
+            slab = new Uint8Array(STAGE_BATCH_BYTES)
+            filled = 0
+          }
+        }
       }
-      await stagingFs(async () => {
-        await handle.sync()
-        await handle.close()
-      })
+      if (filled > 0) {
+        await Promise.all([pendingWrite, pendingOuter])
+        dispatch(new Uint8Array(slab.subarray(0, filled)))
+      }
+      await Promise.all([pendingWrite, pendingOuter])
+      if (outerWriter) {
+        const writer = outerWriter
+        outerWriter = undefined
+        await writer.close()
+      }
+      const [car] = await Promise.all([
+        outerPlan,
+        stagingFs(async () => {
+          await handle.sync()
+          await handle.close()
+        }),
+      ])
       return {
         path,
         group: encryption.labels['foc/group'],
         dataSetMetadata: encryption.dataSetMetadata,
+        ...(car ? { car } : {}),
       }
+    } catch (error) {
+      abortingOuter = true
+      if (outerWriter) {
+        await outerWriter.abort(error).catch(() => undefined)
+      }
+      await outerPlan?.catch(() => undefined)
+      if (outerError !== undefined) throw outerError.value
+      throw error
     } finally {
+      await pool.closeAll()
       await handle.close().catch(() => undefined)
     }
   } catch (error) {

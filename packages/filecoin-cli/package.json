@@ -33,6 +33,9 @@
     "lint": "biome check .",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
+  "dependencies": {
+    "@hugomrdias/commp-native": "0.2.0"
+  },
   "devDependencies": {
     "@filecoin-project/api-client": "workspace:*",
     "@filecoin-project/car": "workspace:*",

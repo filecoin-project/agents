@@ -25,6 +25,9 @@ const result = await build({
   format: 'esm',
   platform: 'node',
   target: 'node24',
+  // Keep the native N-API CommP addon external so npm resolves the platform
+  // binary at install time; `bun compile` embeds it directly from node_modules.
+  external: ['@hugomrdias/commp-native'],
   chunkNames: 'chunks/[name]-[hash]',
   minify: true,
   sourcemap: true,

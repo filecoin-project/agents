@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs'
 import { lstat, rm, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -6,7 +5,6 @@ import {
   ENCRYPTED_FILE_NAME,
   type SessionCredentials as EncryptionSession,
 } from '@filecoin-project/encryption/envelope'
-import * as Piece from '@filoz/synapse-core/piece'
 import { type MetadataObject, SIZE_CONSTANTS } from '@filoz/synapse-core/utils'
 import { CliError, isCliError } from 'clipact'
 import type { Hex } from 'viem'
@@ -38,6 +36,7 @@ import {
   type Resource,
   saveResource,
 } from '../state/resources.ts'
+import { calculatePieceCid } from './commp.ts'
 import { type DfsCar, planDirectory, planFile } from './dfs-car.ts'
 import {
   changedEncrypted,
@@ -46,6 +45,7 @@ import {
   planEncrypted,
   stageEncrypted,
 } from './encrypt.ts'
+import { openFileStream } from './files.ts'
 import { listEntries } from './pack.ts'
 import {
   type CopyFailure,
@@ -330,6 +330,7 @@ export async function startEncryptedPut(
     dataSets,
     group: options.group,
     network: options.network,
+    planOuter: PACK_OPTIONS,
     signal: ctx.signal,
   })
   let op: Operation
@@ -356,7 +357,7 @@ export async function startEncryptedPut(
     await rm(dir, { recursive: true, force: true }).catch(() => undefined)
     throw error
   }
-  const result = await runOperation(ctx, op.id)
+  const result = await runOperationWithCar(ctx, op.id, staged.car)
   if (result.state !== 'ready') {
     throw new Error(`Operation ${op.id} is not a put.`)
   }
@@ -551,6 +552,15 @@ export async function runOperation(
   ctx: JobContext,
   operationId: string
 ): Promise<JobResult> {
+  return await runOperationWithCar(ctx, operationId, undefined)
+}
+
+/** Run an operation, reusing `preplannedCar` when an encrypted put just staged it. */
+async function runOperationWithCar(
+  ctx: JobContext,
+  operationId: string,
+  preplannedCar: DfsCar | undefined
+): Promise<JobResult> {
   const saved = getOperation(ctx.db, operationId)
   if (!saved) throw notFound(`Operation ${operationId} not found.`)
   if (saved.executionStatus === 'completed') return savedOutcome(ctx, saved)
@@ -558,7 +568,7 @@ export async function runOperation(
   try {
     ctx.onOperation?.(op)
     return op.action === 'put'
-      ? await runPut(ctx, op)
+      ? await runPut(ctx, op, preplannedCar)
       : await runRemove(ctx, op)
   } catch (error) {
     updateOperation(ctx.db, op.id, {
@@ -688,13 +698,16 @@ function pieceMetadataFor(op: Operation, name: string): MetadataObject {
   }
 }
 
+/** Read chunk size when streaming a file into the native rayon CommP hasher. */
+const COMMP_READ_CHUNK_BYTES = 4 * 1024 * 1024
+
 /**
- * Compute the PieceCID of a file by streaming it. Aborting `signal` destroys
- * the read stream, which stops the hashing.
+ * Compute the PieceCID of a file by streaming it through the native CommP
+ * worker pool. Aborting `signal` cancels the read stream, which stops hashing.
  */
 async function pieceCidOf(path: string, signal?: AbortSignal): Promise<string> {
-  const stream = createReadStream(path, { signal })
-  return (await Piece.calculate(stream)).toString()
+  const stream = openFileStream(path, COMMP_READ_CHUNK_BYTES, signal)
+  return (await calculatePieceCid(stream, signal)).toString()
 }
 
 /** Save checkpoint fields and return the updated operation. */
@@ -715,7 +728,11 @@ function save(
  * step saves its result first, so a resumed job skips completed work and
  * never sends a second commit for the same content.
  */
-async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
+async function runPut(
+  ctx: JobContext,
+  op: Operation,
+  preplannedCar?: DfsCar | undefined
+): Promise<PutResult> {
   const { input } = op
   const format = input.format
   if (!format) throw unsupportedLegacyOperation(op)
@@ -743,14 +760,18 @@ async function runPut(ctx: JobContext, op: Operation): Promise<PutResult> {
       op = save(ctx, op, {}, 'packing')
       ctx.progress?.({ phase: 'packing', message: `Packing ${label}` })
       signal?.throwIfAborted()
-      if (encrypted) await assertStaged(op, sourcePath)
-      else await lstatSource(sourcePath, symlinked)
-      const plan = kind === 'folder' && !encrypted ? planDirectory : planFile
-      car = await plan(sourcePath, {
-        ...PACK_OPTIONS,
-        includeHidden: input.includeHidden,
-        signal,
-      })
+      if (preplannedCar) {
+        car = preplannedCar
+      } else {
+        if (encrypted) await assertStaged(op, sourcePath)
+        else await lstatSource(sourcePath, symlinked)
+        const plan = kind === 'folder' && !encrypted ? planDirectory : planFile
+        car = await plan(sourcePath, {
+          ...PACK_OPTIONS,
+          includeHidden: input.includeHidden,
+          signal,
+        })
+      }
       signal?.throwIfAborted()
       const rootCid = car.rootCid.toString()
       if (op.checkpoint.rootCid && op.checkpoint.rootCid !== rootCid) {

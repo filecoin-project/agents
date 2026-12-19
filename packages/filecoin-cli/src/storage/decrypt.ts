@@ -231,9 +231,16 @@ class PartialOutput implements UnpackSink {
         await mkdir(this.#path(dir), { recursive: true, mode: 0o700 })
       }
     }
-    for (const file of tree.files) {
+    const CREATE_CONCURRENCY = 32
+    for (let i = 0; i < tree.files.length; i += CREATE_CONCURRENCY) {
       signal?.throwIfAborted()
-      await (await open(this.#path(file.path), 'wx', 0o600)).close()
+      const batch = tree.files.slice(i, i + CREATE_CONCURRENCY)
+      await Promise.all(
+        batch.map(async (file) => {
+          const handle = await open(this.#path(file.path), 'wx', 0o600)
+          await handle.close()
+        })
+      )
     }
   }
 

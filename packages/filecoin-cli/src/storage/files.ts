@@ -1,4 +1,11 @@
-import { type FileHandle, link, lstat, rename, unlink } from 'node:fs/promises'
+import {
+  type FileHandle,
+  link,
+  lstat,
+  open,
+  rename,
+  unlink,
+} from 'node:fs/promises'
 import { outputExists } from './get.ts'
 
 /**
@@ -52,6 +59,181 @@ export async function readFully(
     read += bytesRead
   }
   return bytes
+}
+
+/**
+ * Bounded LRU pool of read-only {@link FileHandle}s so multi-chunk reads from
+ * the same file avoid repeated `open`/`close` syscalls without exceeding OS
+ * file descriptor limits. Active reads are reference-counted so an eviction
+ * never closes a handle while a read is in flight.
+ */
+export class ReadHandlePool {
+  readonly #maxHandles: number
+  readonly #entries = new Map<
+    string,
+    { handle: Promise<FileHandle>; active: number; closing: boolean }
+  >()
+  #closed = false
+
+  constructor(maxHandles = 32) {
+    this.#maxHandles = maxHandles
+  }
+
+  /**
+   * Run `fn` with an open read-only {@link FileHandle} for `path`, reusing a
+   * cached handle when available.
+   */
+  async withHandle<T>(
+    path: string,
+    fn: (handle: FileHandle) => Promise<T>,
+    onOpenError?: (error: unknown) => Error
+  ): Promise<T> {
+    if (this.#closed) {
+      throw new Error('ReadHandlePool is closed.')
+    }
+    let entry = this.#entries.get(path)
+    if (entry && !entry.closing) {
+      // Refresh LRU position.
+      this.#entries.delete(path)
+      this.#entries.set(path, entry)
+      entry.active++
+    } else {
+      const handlePromise = open(path, 'r')
+      handlePromise.catch(() => undefined)
+      entry = { handle: handlePromise, active: 1, closing: false }
+      this.#entries.set(path, entry)
+      this.#evict()
+    }
+    let handle: FileHandle
+    try {
+      handle = await entry.handle
+    } catch (error) {
+      entry.active--
+      if (this.#entries.get(path) === entry) {
+        this.#entries.delete(path)
+      }
+      throw onOpenError ? onOpenError(error) : error
+    }
+    try {
+      return await fn(handle)
+    } finally {
+      entry.active--
+      if (entry.closing && entry.active === 0) {
+        handle.close().catch(() => undefined)
+      }
+    }
+  }
+
+  #evict(): void {
+    if (this.#entries.size <= this.#maxHandles) return
+    for (const [key, candidate] of this.#entries) {
+      if (candidate.active === 0) {
+        this.#entries.delete(key)
+        candidate.closing = true
+        candidate.handle.then((h) => h.close()).catch(() => undefined)
+        if (this.#entries.size <= this.#maxHandles) return
+      }
+    }
+  }
+
+  /** Close every cached handle once any in-flight reads finish. */
+  async closeAll(): Promise<void> {
+    this.#closed = true
+    const entries = [...this.#entries.values()]
+    this.#entries.clear()
+    await Promise.all(
+      entries.map(async (entry) => {
+        entry.closing = true
+        if (entry.active > 0) return
+        try {
+          const handle = await entry.handle
+          await handle.close()
+        } catch {
+          // Handle failed to open or already closed.
+        }
+      })
+    )
+  }
+}
+
+/**
+ * Stream a file as standalone exact-sized `Uint8Array` chunks through a Web
+ * `ReadableStream`, avoiding Node `fs.ReadStream` overhead and enabling
+ * zero-copy chunking in `@filecoin-project/unixfs`.
+ */
+export function openFileStream(
+  path: string,
+  chunkSize: number,
+  signal?: AbortSignal
+): ReadableStream<Uint8Array> {
+  const size = Math.max(chunkSize, 1)
+  let handle: FileHandle | undefined
+  let closed = false
+
+  const closeHandle = async (): Promise<void> => {
+    if (closed) return
+    closed = true
+    signal?.removeEventListener('abort', onAbort)
+    const h = handle
+    handle = undefined
+    await h?.close().catch(() => undefined)
+  }
+
+  const onAbort = (): void => {
+    closeHandle().catch(() => undefined)
+  }
+  if (signal && !signal.aborted) {
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          if (signal?.aborted) {
+            await closeHandle()
+            controller.error(signal.reason)
+            return
+          }
+          if (!handle) {
+            handle = await open(path, 'r')
+            if (closed || signal?.aborted) {
+              await closeHandle()
+              if (signal?.aborted) controller.error(signal.reason)
+              return
+            }
+          }
+          const buf = new Uint8Array(size)
+          let filled = 0
+          while (filled < size) {
+            const { bytesRead } = await handle.read(
+              buf,
+              filled,
+              size - filled,
+              null
+            )
+            if (bytesRead === 0) break
+            filled += bytesRead
+          }
+          if (filled === 0) {
+            await closeHandle()
+            controller.close()
+            return
+          }
+          controller.enqueue(
+            filled === size ? buf : new Uint8Array(buf.subarray(0, filled))
+          )
+        } catch (error) {
+          await closeHandle()
+          controller.error(signal?.aborted ? signal.reason : error)
+        }
+      },
+      async cancel() {
+        await closeHandle()
+      },
+    },
+    { highWaterMark: 4 }
+  )
 }
 
 /**

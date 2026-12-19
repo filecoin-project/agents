@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { CarIndexer } from '@filecoin-project/car'
 import { type Cid, parseCid, sameCid, toCidV1 } from '@filecoin-project/unixfs'
-import * as Piece from '@filoz/synapse-core/piece'
 import { CliError } from 'clipact'
 import { ErrorCodes, notFound } from '../errors.ts'
+import { createPieceHasher } from './commp.ts'
 import type { DecryptRoot, DownloadDagResult } from './dag.ts'
 import {
   carBlockKey,
@@ -225,20 +225,29 @@ async function download(
     const key = carBlockKey(entry.cid)
     if (!blocks.has(key)) blocks.set(key, entry)
   }
-  const hasher = Piece.hasher()
+  const hasher = createPieceHasher()
+  let pendingHash: Promise<unknown> | undefined
   let size = 0
+  let actual: string
   const handle = await cancelOnFailure(response, () => open(car, 'wx'))
   try {
     for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
-      hasher.write(chunk)
+      if (chunk.length > 0) {
+        await pendingHash
+        pendingHash = hasher.writeAsync(chunk)
+      }
       size += chunk.length
       await writeAll(handle, chunk)
       if (indexCar) indexer.push(chunk, index)
     }
+    await pendingHash
+    pendingHash = undefined
+    actual = (await hasher.digestAsync()).toString()
   } finally {
+    await pendingHash?.catch(() => undefined)
+    hasher.free()
     await handle.close()
   }
-  const actual = hasher.finalize().toString()
   if (actual !== options.pieceCid) {
     throw invalid(
       `Downloaded bytes hash to ${actual}, expected ${options.pieceCid}.`

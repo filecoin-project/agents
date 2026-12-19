@@ -1,6 +1,3 @@
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { open } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import {
   carHeaderLength,
@@ -10,6 +7,7 @@ import {
   writeCarSection,
 } from '@filecoin-project/car'
 import {
+  type ByteSource,
   type Cid,
   DAG_PB_CODEC,
   type DirectoryCandidate,
@@ -20,10 +18,11 @@ import {
   importUnixfs,
   RAW_CODEC,
   SHA256_CODE,
+  sha256,
   UNIXFS_V1_2025_CHUNK_SIZE,
 } from '@filecoin-project/unixfs'
 import { invalidInput, sourceChanged } from '../errors.ts'
-import { readFully } from './files.ts'
+import { openFileStream, ReadHandlePool, readFully } from './files.ts'
 import {
   directoryCandidates,
   IMPORTER_OPTIONS,
@@ -147,11 +146,37 @@ export async function planFile(
     signal?.throwIfAborted()
     yield {
       path: name,
-      content: createReadStream(path, {
-        highWaterMark: UNIXFS_V1_2025_CHUNK_SIZE,
-        ...(signal ? { signal } : {}),
-      }),
+      content: openFileStream(path, UNIXFS_V1_2025_CHUNK_SIZE, signal),
     }
+  }
+  return await plan(
+    file,
+    name,
+    candidates(),
+    new Map([[name, path]]),
+    1,
+    options
+  )
+}
+
+/**
+ * Plan a UnixFS CAR of one file from an already-streaming `content` source
+ * whose bytes are simultaneously being written to `file`. Pass 2 (`stream()`)
+ * reads verified leaves back from `file`, avoiding a full re-read of `file`
+ * right after staging.
+ */
+export async function planFileFromStream(
+  file: string,
+  content: ByteSource,
+  options: PackOptions = {}
+): Promise<DfsCar> {
+  options.signal?.throwIfAborted()
+  const path = resolve(file)
+  const name = basename(path)
+  const { signal } = options
+  function* candidates(): Generator<FileCandidate> {
+    signal?.throwIfAborted()
+    yield { path: name, content }
   }
   return await plan(
     file,
@@ -383,27 +408,34 @@ async function* writeDfs(
     return chunks
   }
 
-  pending.push(carHeader(dag.root))
-  pendingBytes += pending[0]?.length ?? 0
-  for (const visit of walk(dag)) {
-    signal?.throwIfAborted()
-    const block = encodeBlock(visit, changed)
-    // A read that fails before its turn is handled when it is awaited.
-    block.catch(() => undefined)
-    const length = 'bytes' in visit ? 0 : visit.length
-    ahead.push({ block, length })
-    aheadBytes += length
-    while (
-      ahead.length > READ_AHEAD.blocks ||
-      (aheadBytes > READ_AHEAD.bytes && ahead.length > 1)
-    ) {
-      yield* await next()
+  const pool = new ReadHandlePool()
+  try {
+    pending.push(carHeader(dag.root))
+    pendingBytes += pending[0]?.length ?? 0
+    for (const visit of walk(dag)) {
+      signal?.throwIfAborted()
+      const block = encodeBlock(visit, pool, changed)
+      // A read that fails before its turn is handled when it is awaited.
+      block.catch(() => undefined)
+      const length = 'bytes' in visit ? 0 : visit.length
+      ahead.push({ block, length })
+      aheadBytes += length
+      while (
+        ahead.length > READ_AHEAD.blocks ||
+        (aheadBytes > READ_AHEAD.bytes && ahead.length > 1)
+      ) {
+        yield* await next()
+      }
     }
-  }
-  while (ahead.length > 0) yield* await next()
-  if (pendingBytes > 0) yield flush()
-  if (written !== size) {
-    throw new Error(`Wrote ${written} bytes of a ${size}-byte CAR.`)
+    while (ahead.length > 0) yield* await next()
+    if (pendingBytes > 0) yield flush()
+    if (written !== size) {
+      throw new Error(`Wrote ${written} bytes of a ${size}-byte CAR.`)
+    }
+  } finally {
+    for (const item of ahead) item.block.catch(() => undefined)
+    ahead.length = 0
+    await pool.closeAll()
   }
 }
 
@@ -414,6 +446,7 @@ async function* writeDfs(
  */
 async function encodeBlock(
   visit: Visit,
+  pool: ReadHandlePool,
   changed: (detail: string) => Error
 ): Promise<Uint8Array<ArrayBuffer>> {
   const { cid } = visit
@@ -429,26 +462,24 @@ async function encodeBlock(
   const header = encodeCarSectionHeader(cid, visit.length)
   const block = new Uint8Array(header.length + visit.length)
   block.set(header, 0)
-  const handle = await open(visit.source, 'r').catch((error: unknown) => {
-    throw changed(`cannot open ${visit.source}: ${String(error)}`)
-  })
-  try {
-    const bytes = await readFully(
-      handle,
-      visit.offset,
-      visit.length,
-      block,
-      header.length
-    )
-    if (!bytes) {
-      throw changed(`${visit.source} is shorter than when it was imported`)
-    }
-  } finally {
-    await handle.close()
-  }
-  const digest = createHash('sha256')
-    .update(block.subarray(header.length))
-    .digest()
+  await pool.withHandle(
+    visit.source,
+    async (handle) => {
+      const bytes = await readFully(
+        handle,
+        visit.offset,
+        visit.length,
+        block,
+        header.length
+      )
+      if (!bytes) {
+        throw changed(`${visit.source} is shorter than when it was imported`)
+      }
+    },
+    (error) => changed(`cannot open ${visit.source}: ${String(error)}`)
+  )
+  // WebCrypto runs SHA-256 on libuv worker threads, scaling across cores with READ_AHEAD.
+  const digest = await sha256(block.subarray(header.length))
   if (!equalBytes(digest, cid.multihash.digest)) {
     throw changed(
       `bytes ${visit.offset}-${visit.offset + visit.length} of ${visit.source} no longer match block ${cid}`

@@ -17,7 +17,9 @@ import { join } from 'node:path'
 import { describe, test } from 'vitest'
 import {
   claimOutput,
+  openFileStream,
   publishStaged,
+  ReadHandlePool,
   readFully,
   writeAll,
 } from '../src/storage/files.ts'
@@ -235,5 +237,79 @@ describe('publishStaged', () => {
       code: 'output_exists',
     })
     assert.ok((await lstat(dangling)).isSymbolicLink())
+  })
+})
+
+describe('ReadHandlePool', () => {
+  test('serves concurrent reads across more files than maxHandles without closing active handles', async () => {
+    const dir = await tempDir()
+    const files = Array.from({ length: 12 }, (_, i) => ({
+      path: join(dir, `f-${i}.bin`),
+      bytes: new Uint8Array(64).fill(i + 1),
+    }))
+    await Promise.all(files.map((f) => writeFile(f.path, f.bytes)))
+
+    const pool = new ReadHandlePool(3)
+    try {
+      const results = await Promise.all(
+        files.map((f) =>
+          pool.withHandle(f.path, async (h) => readFully(h, 0, f.bytes.length))
+        )
+      )
+      for (let i = 0; i < files.length; i++) {
+        assert.deepEqual(results[i], files[i]?.bytes)
+      }
+      // Second pass hits cached handles cleanly and maps missing-file errors.
+      await assert.rejects(
+        pool.withHandle(
+          join(dir, 'missing.bin'),
+          async () => undefined,
+          () => new Error('mapped-open-error')
+        ),
+        { message: 'mapped-open-error' }
+      )
+    } finally {
+      await pool.closeAll()
+    }
+  })
+})
+
+describe('openFileStream', () => {
+  test('streams exact standalone chunks for empty and multi-chunk files and stops on abort', async () => {
+    const dir = await tempDir()
+    const emptyPath = join(dir, 'empty.bin')
+    await writeFile(emptyPath, new Uint8Array(0))
+    const emptyChunks: Uint8Array[] = []
+    for await (const chunk of openFileStream(emptyPath, 16)) {
+      emptyChunks.push(chunk)
+    }
+    assert.equal(emptyChunks.length, 0)
+
+    const data = new Uint8Array(40).map((_, i) => i)
+    const dataPath = join(dir, 'data.bin')
+    await writeFile(dataPath, data)
+    const chunks: Uint8Array[] = []
+    for await (const chunk of openFileStream(dataPath, 16)) {
+      assert.equal(chunk.byteOffset, 0)
+      assert.equal(chunk.byteLength, chunk.buffer.byteLength)
+      chunks.push(chunk)
+    }
+    assert.deepEqual(
+      chunks.map((c) => c.length),
+      [16, 16, 8]
+    )
+    const combined = new Uint8Array(40)
+    combined.set(chunks[0] as Uint8Array, 0)
+    combined.set(chunks[1] as Uint8Array, 16)
+    combined.set(chunks[2] as Uint8Array, 32)
+    assert.deepEqual(combined, data)
+
+    const ac = new AbortController()
+    ac.abort(new Error('stopped'))
+    await assert.rejects(async () => {
+      for await (const _chunk of openFileStream(dataPath, 16, ac.signal)) {
+        // should abort before yielding
+      }
+    }, /stopped/)
   })
 })

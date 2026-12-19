@@ -475,6 +475,10 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(msw@3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/filecoin-cli:
+    dependencies:
+      '@hugomrdias/commp-native':
+        specifier: 0.2.0
+        version: 0.2.0
     devDependencies:
       '@filecoin-project/api-client':
         specifier: workspace:*
@@ -1086,8 +1090,53 @@ packages:
       hono: '>=4.11.2'
       zod: ^4.6.7
 
+  '@hugomrdias/commp-native-darwin-arm64@0.2.0':
+    resolution: {integrity: sha512-g8lLYpkA8iQQwZg0zDYbU9d1YTBeYZnn4cwzt7PusWCLtTC5gvI/HiFYaLy0Zu3mlX2cumV9mirEJPRMFx+Jeg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@hugomrdias/commp-native-darwin-x64@0.2.0':
+    resolution: {integrity: sha512-qPBCUZ1ZYUgfvZiCV5keBLuZaV3Bd8F661BOXxdOHAk+higiBvsKvZBNCYPihybAhc12X1++5J2RT/+HwEH7FQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@hugomrdias/commp-native-linux-arm64-gnu@0.2.0':
+    resolution: {integrity: sha512-StuBadlAkFPG+WyRUULOwAokxMmyHqMOC8T0tCq6WbJWKCCgjLnTnU6T3cLbPeWwsEr8ZuWwYfbtQriUJ9ZwHA==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@hugomrdias/commp-native-linux-arm64-musl@0.2.0':
+    resolution: {integrity: sha512-cQg5xsGtlXsdac5ZbmO5NrY8TYnrXo9w/N/9nCHeXSj02XMAsQjGd619iWsVaGO9OCVgp90QwhOF6myD2NxSgQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@hugomrdias/commp-native-linux-x64-gnu@0.2.0':
+    resolution: {integrity: sha512-iGqXpbHKj0KNWTbhf/tA+I2Hl7VcBxAlEEM8xSXyWfurBKmzPziLVKr3amHFdu6jjJio4fhcxWI2ReN+rMsbJg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@hugomrdias/commp-native-linux-x64-musl@0.2.0':
+    resolution: {integrity: sha512-62l3hWNBf7jGdz/GoN9JjysIDT4IUvT4MhHFhXbTXjWOMYJj1cJeL2kkd8fnZtrTyY30yqDLRs9dQEj+8/x/9A==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@hugomrdias/commp-native-win32-x64-msvc@0.2.0':
+    resolution: {integrity: sha512-/akgI5I125harMlJK7NhrB/GLzekmIKYfqA/r1ONKEiksT7M8WCPWcF0uLPfUVhQPgSBuuvdhj+y7bLE0BW1Lw==}
+    cpu: [x64]
+    os: [win32]
+
+  '@hugomrdias/commp-native@0.2.0':
+    resolution: {integrity: sha512-hq+amtnO4QI29wpNgApZpxta53XGYsYclGHi2D2PB/rribuBaNazJl4D2on/PipBaBTWC9Dgtrbfq2/X3xZ3ew==}
+
   '@hugomrdias/commp-wasm@0.1.5':
     resolution: {integrity: sha512-9bnS88NaDFw4DHGftH1OmrbpqZd/zzDzmioSfe/SJ443EKBSKdj8fj9ZB6YzN1Kby5MrKMVo8J0qj6an7BxFiQ==}
+
+  '@hugomrdias/commp-wasm@0.1.6':
+    resolution: {integrity: sha512-MEjvIAfBYXMNplAX4GSsCEE8f250gCH+dK3BY+HPGhiRpkUHBkdXDdRJxLVnoYdZH9dz3+U6+bYwnxr5sMCJjw==}
 
   '@hugomrdias/configs@2.0.0':
     resolution: {integrity: sha512-hx/m01DeDg7UQfC7EcrdMXdfbZn+2Lg3kLdYNo9Ev+G71i7KcbyL3hl1VEBhc4nZdDo3M4CTQJ4FQd597zG9Dg==}
@@ -5164,7 +5213,42 @@ snapshots:
       hono: 4.13.23
       zod: 4.6.7
 
+  '@hugomrdias/commp-native-darwin-arm64@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native-darwin-x64@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native-linux-arm64-gnu@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native-linux-arm64-musl@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native-linux-x64-gnu@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native-linux-x64-musl@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native-win32-x64-msvc@0.2.0':
+    optional: true
+
+  '@hugomrdias/commp-native@0.2.0':
+    dependencies:
+      '@hugomrdias/commp-wasm': 0.1.6
+    optionalDependencies:
+      '@hugomrdias/commp-native-darwin-arm64': 0.2.0
+      '@hugomrdias/commp-native-darwin-x64': 0.2.0
+      '@hugomrdias/commp-native-linux-arm64-gnu': 0.2.0
+      '@hugomrdias/commp-native-linux-arm64-musl': 0.2.0
+      '@hugomrdias/commp-native-linux-x64-gnu': 0.2.0
+      '@hugomrdias/commp-native-linux-x64-musl': 0.2.0
+      '@hugomrdias/commp-native-win32-x64-msvc': 0.2.0
+
   '@hugomrdias/commp-wasm@0.1.5': {}
+
+  '@hugomrdias/commp-wasm@0.1.6': {}
 
   '@hugomrdias/configs@2.0.0(@biomejs/biome@2.6.11)':
     dependencies:
