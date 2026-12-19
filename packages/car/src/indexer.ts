@@ -8,7 +8,12 @@
  * @module
  */
 
-import { type Cid, decodeCid, decodeCidPrefix } from '@filecoin-project/unixfs'
+import {
+  type Cid,
+  decodeCid,
+  decodeCidPrefix,
+  SHA256_CODE,
+} from '@filecoin-project/unixfs'
 import { CarError } from './errors.ts'
 import {
   assertHeaderLength,
@@ -183,9 +188,20 @@ export class CarIndexer {
     let cidEnd: number
     try {
       const head = bytes.subarray(prefixLen, prefixLen + headLen)
-      cidEnd = decodeCidPrefix(head, 0).nextOffset
-      // Copy CID bytes so `entry.cid` does not pin the caller's stream chunk.
-      cid = decodeCid(new Uint8Array(head.subarray(0, cidEnd)))
+      if (
+        head.length >= 36 &&
+        head[0] === 0x01 &&
+        (head[1] as number) < 0x80 &&
+        head[2] === SHA256_CODE &&
+        head[3] === 0x20
+      ) {
+        cidEnd = 36
+        cid = decodeCid(new Uint8Array(head.subarray(0, 36)))
+      } else {
+        cidEnd = decodeCidPrefix(head, 0).nextOffset
+        // Copy CID bytes so `entry.cid` does not pin the caller's stream chunk.
+        cid = decodeCid(new Uint8Array(head.subarray(0, cidEnd)))
+      }
     } catch (error) {
       return this.#fail(
         new CarError('invalid-cid', 'Invalid CID in CAR section', {
