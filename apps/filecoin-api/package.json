@@ -21,7 +21,7 @@
     "@hono/zod-openapi": "1.6.4",
     "@modelcontextprotocol/server": "2.6.0",
     "@scalar/hono-api-reference": "0.12.33",
-    "hono": "4.13.23",
+    "hono": "5.0.3",
     "postgres": "4.3.0",
     "zod": "catalog:"
   },
