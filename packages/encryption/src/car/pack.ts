@@ -130,6 +130,26 @@ export interface InputSource {
    */
   read(path: string, offset: number, length: number): Promise<Uint8Array>
   /**
+   * Optional zero-copy alternative to {@link read} for pass 2: read up to
+   * `length` bytes from `offset` directly into `target` starting at
+   * `targetOffset`, returning the number of bytes read. When present,
+   * {@link emitInnerCar} reads each leaf straight into its CAR section buffer
+   * instead of allocating a temporary buffer and copying it.
+   *
+   * @param path - The file's path inside the folder, as listed, or `''` for a single-file input.
+   * @param offset - Byte offset in the file.
+   * @param target - Destination buffer receiving the bytes.
+   * @param targetOffset - Starting offset inside `target`.
+   * @param length - Maximum bytes to read.
+   */
+  readInto?(
+    path: string,
+    offset: number,
+    target: Uint8Array,
+    targetOffset: number,
+    length: number
+  ): Promise<number>
+  /**
    * Optional hint that {@link read} returns an owned buffer per call and is
    * safe to overlap concurrently across leaves and files. When omitted or
    * `false`, {@link emitInnerCar} calls `read` sequentially so sources that
@@ -173,6 +193,12 @@ export interface PlanOptions extends NameOptions {
    * and has no such limit.
    */
   maxOutputBytes?: number | undefined
+  /**
+   * How many files pass 1 reads and imports concurrently. Defaults to `4` so
+   * open file handles and buffered leaves stay bounded. Callers with a
+   * handle-managed filesystem source can raise this for multi-file directories.
+   */
+  fileConcurrency?: number | undefined
 }
 
 /** The result of pass 1: everything pass 2 needs, and the exact plaintext length. */
@@ -345,6 +371,15 @@ export async function planInnerCar(
     options.maxMetadataBytes,
     DEFAULT_MAX_METADATA_BYTES
   )
+  const fileConcurrency =
+    options.fileConcurrency === undefined
+      ? FILE_CONCURRENCY
+      : options.fileConcurrency
+  if (!(Number.isSafeInteger(fileConcurrency) && fileConcurrency >= 1)) {
+    throw new RangeError(
+      `fileConcurrency must be a whole number of at least 1, got ${fileConcurrency}`
+    )
+  }
   const overhead = options.overhead ?? (() => 0)
   const tooBig = (what: string, bytes: number): InputError =>
     new InputError(
@@ -415,7 +450,7 @@ export async function planInnerCar(
   const importerOptions: ImportOptions = {
     wrapWithDirectory: true,
     blockWriteConcurrency: HASH_CONCURRENCY,
-    fileImportConcurrency: FILE_CONCURRENCY,
+    fileImportConcurrency: fileConcurrency,
     signal: abort.signal,
   }
   let root: Cid | undefined
@@ -582,20 +617,46 @@ export async function* emitInnerCar(
   const changed = (path: string): InputError =>
     changedError(plan.sources.get(path)?.position ?? 0)
 
-  const buildSection = (
+  const readSection = async (
     cid: Cid,
     leafLen: number,
-    raw: Uint8Array
-  ): { section: Uint8Array; payload: Uint8Array } => {
+    path: string,
+    offset: number
+  ): Promise<{ section: Uint8Array; payload: Uint8Array }> => {
     const sectionLen = cid.bytes.length + leafLen
     const prefixLen = varintLength(sectionLen)
     const dataStart = prefixLen + cid.bytes.length
-    // Single owned allocation holding varint + CID + leaf copy, isolating the
-    // bytes even if the source reuses one scratch buffer across calls.
+    // Single owned allocation holding varint + CID + leaf bytes. When `readInto`
+    // is provided, leaf bytes land straight in `section` with no intermediate copy.
     const section = new Uint8Array(prefixLen + sectionLen)
     writeVarint(section, 0, sectionLen)
     section.set(cid.bytes, prefixLen)
-    section.set(raw, dataStart)
+    if (source.readInto) {
+      const file = plan.sources.get(path)
+      if (file == null)
+        throw new InputError('bad-entries', 'A leaf has no file')
+      let bytesRead: number
+      try {
+        bytesRead = await source.readInto(
+          file.path,
+          offset,
+          section,
+          dataStart,
+          leafLen
+        )
+      } catch (error) {
+        throw entryError(
+          'unreadable',
+          file.position,
+          `Cannot read an input file: ${errorCode(error)}`
+        )
+      }
+      if (bytesRead !== leafLen) throw changed(path)
+    } else {
+      const raw = await readAt(path, offset, leafLen)
+      if (raw.length !== leafLen) throw changed(path)
+      section.set(raw, dataStart)
+    }
     return { section, payload: section.subarray(dataStart) }
   }
 
@@ -624,9 +685,12 @@ export async function* emitInnerCar(
       const [target, ...repeats] = leaf.targets
       if (target == null)
         throw new InputError('bad-entries', 'A leaf has no file')
-      const raw = await readAt(target.path, target.fileOffset, leaf.len)
-      if (raw.length !== leaf.len) throw changed(target.path)
-      const { section, payload } = buildSection(leaf.cid, leaf.len, raw)
+      const { section, payload } = await readSection(
+        leaf.cid,
+        leaf.len,
+        target.path,
+        target.fileOffset
+      )
       await Promise.all([
         verifyDigest(leaf.cid, payload, target.path),
         ...repeats.map(async (repeat) => {
@@ -663,7 +727,7 @@ export async function* emitInnerCar(
       inflight.length = 0
     }
   } else {
-    // Sequential source.read (safe for sources that reuse one scratch buffer)
+    // Sequential source reads (safe for sources that reuse one scratch buffer)
     // overlapped with concurrent SHA-256 verification in exact layout order.
     const inflight: { promise: Promise<Uint8Array>; bytes: number }[] = []
     let inflightBytes = 0
@@ -672,9 +736,12 @@ export async function* emitInnerCar(
         const [target, ...repeats] = leaf.targets
         if (target == null)
           throw new InputError('bad-entries', 'A leaf has no file')
-        const raw = await readAt(target.path, target.fileOffset, leaf.len)
-        if (raw.length !== leaf.len) throw changed(target.path)
-        const { section, payload } = buildSection(leaf.cid, leaf.len, raw)
+        const { section, payload } = await readSection(
+          leaf.cid,
+          leaf.len,
+          target.path,
+          target.fileOffset
+        )
         // A leaf the input repeats is emitted once: each other place must still hold the same bytes.
         for (const repeat of repeats) {
           const again = await readAt(repeat.path, repeat.fileOffset, leaf.len)

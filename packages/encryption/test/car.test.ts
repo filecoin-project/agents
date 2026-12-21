@@ -19,6 +19,7 @@ import {
   DEFAULT_MAX_METADATA_BYTES,
   emitInnerCar,
   type InnerCarPlan,
+  type InputSource,
   isUnsafeName,
   layout,
   MAX_DEPTH,
@@ -391,6 +392,99 @@ describe('planInnerCar and emitInnerCar', () => {
     }
     await planInnerCar(input, counting)
     assert.ok(most <= 4, `${most} files open at once`)
+  })
+
+  test('honor PlanOptions.fileConcurrency and reject invalid values', async () => {
+    let open = 0
+    let most = 0
+    const tree: MemoryTree = { d: null }
+    for (let i = 0; i < 32; i++) tree[`d/${i}`] = filled(1000, i)
+    const { input, source } = memoryInput(tree)
+    const counting = {
+      ...source,
+      async *stream(path: string, options: StreamOptions) {
+        open++
+        most = Math.max(most, open)
+        try {
+          await new Promise((r) => setTimeout(r, 5))
+          yield* source.stream(path, options)
+        } finally {
+          open--
+        }
+      },
+    }
+    await planInnerCar(input, counting, { fileConcurrency: 12 })
+    assert.ok(most > 4 && most <= 12, `${most} files open at once`)
+
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        planInnerCar(input, source, { fileConcurrency: bad })
+      ).rejects.toThrow(RangeError)
+    }
+  })
+
+  test('emitInnerCar reads straight into section buffers when source.readInto is provided', async () => {
+    const tree: MemoryTree = {
+      d: null,
+      'd/big': new Uint8Array(randomBytes(2.5 * MiB)),
+      'd/small': new Uint8Array(randomBytes(4096)),
+    }
+    const { input, source } = memoryInput(tree)
+    const plan = await planInnerCar(input, source)
+    const baseline = await collect(emitInnerCar(plan, source))
+
+    for (const concurrentReads of [false, true]) {
+      let leafReadCalls = 0
+      let readIntoCalls = 0
+      const zeroCopy: InputSource = {
+        concurrentReads,
+        stream: source.stream,
+        async read(path, offset, length) {
+          // Only growth checks (1-byte reads past EOF) should use `read`.
+          if (length !== 1) leafReadCalls++
+          return await source.read(path, offset, length)
+        },
+        async readInto(path, offset, target, targetOffset, length) {
+          readIntoCalls++
+          const bytes = await source.read(path, offset, length)
+          target.set(bytes, targetOffset)
+          return bytes.length
+        },
+      }
+      const emitted = await collect(emitInnerCar(plan, zeroCopy))
+      assert.strictEqual(leafReadCalls, 0)
+      assert.ok(
+        readIntoCalls >= 4,
+        `expected readInto calls, got ${readIntoCalls}`
+      )
+      assert.ok(sameBytes(emitted, baseline))
+    }
+
+    // Short read from readInto reports a changed input.
+    const shortSource: InputSource = {
+      concurrentReads: true,
+      stream: source.stream,
+      read: source.read,
+      readInto(_path, _offset, _target, _targetOffset, length) {
+        return Promise.resolve(Math.max(0, length - 1))
+      },
+    }
+    await expect(
+      collect(emitInnerCar(plan, shortSource))
+    ).rejects.toMatchObject({ code: 'changed' })
+
+    // Thrown error from readInto maps to unreadable with entry position.
+    const failingSource: InputSource = {
+      stream: source.stream,
+      read: source.read,
+      readInto() {
+        const err = Object.assign(new Error('io'), { code: 'EIO' })
+        return Promise.reject(err)
+      },
+    }
+    await expect(
+      collect(emitInnerCar(plan, failingSource))
+    ).rejects.toMatchObject({ code: 'unreadable' })
   })
 
   test('refuse an entry under a file, in either order', async () => {
