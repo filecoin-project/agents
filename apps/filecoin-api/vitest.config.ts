@@ -10,5 +10,12 @@ for (const { binding } of Object.values(NETWORKS)) {
 
 export default defineConfig({
   plugins: [cloudflareTest({ config: true })],
-  test: { silent: 'passed-only' },
+  test: {
+    silent: 'passed-only',
+    isolate: false,
+    maxWorkers: 2,
+    // Root Vitest runs group projects by worker limit.
+    sequence: { groupOrder: 1 },
+    setupFiles: ['./test/setup.ts'],
+  },
 })
