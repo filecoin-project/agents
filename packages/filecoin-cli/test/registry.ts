@@ -2,12 +2,12 @@
  * A fake JSON-RPC server that serves the session-key registry's events and
  * expiries, for tests that run `filecoin login` in process.
  */
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+
 import { join } from 'node:path'
 import { sessionKeyRegistry } from '@filoz/synapse-core/abis'
 import { calibration } from '@filoz/synapse-core/chains'
 import { FwssPermissions } from '@filoz/synapse-core/session-key'
+import { http } from 'msw'
 import {
   type Address,
   decodeFunctionData,
@@ -21,9 +21,10 @@ import {
   numberToHex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { afterAll, beforeAll, beforeEach } from 'vitest'
+import { beforeAll, beforeEach } from 'vitest'
 import type { ScopeId } from '../src/auth/scopes.ts'
 import { openConfig, tempDir } from './helpers.ts'
+import { server } from './server.ts'
 
 /** The owner wallet's private key (Anvil #0), so tests can issue Grants as the console does. */
 export const OWNER_KEY: Hex =
@@ -162,33 +163,27 @@ function rpc(method: string, params: unknown[]): unknown {
   throw new Error(`Unexpected ${method}`)
 }
 
-const server = createServer((req, res) => {
-  let body = ''
-  req.on('data', (chunk) => {
-    body += chunk
-  })
-  req.on('end', async () => {
-    const request = JSON.parse(body) as {
-      id: number
-      method: string
-      params: unknown[]
-    }
-    hooks.requests += 1
-    if (request.method === 'eth_call') hooks.calls += 1
-    const hook = request.method === 'eth_call' ? hooks.beforeCall : undefined
-    if (hook) {
-      hooks.beforeCall = undefined
-      await hook()
-    }
-    let reply: Record<string, unknown>
-    try {
-      reply = { result: rpc(request.method, request.params) }
-    } catch (error) {
-      reply = { error: { code: -32601, message: String(error) } }
-    }
-    res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...reply }))
-  })
+const RPC = 'https://registry.test/'
+const registry = http.post(RPC, async ({ request }) => {
+  const { id, method, params } = (await request.json()) as {
+    id: number
+    method: string
+    params: unknown[]
+  }
+  hooks.requests += 1
+  if (method === 'eth_call') hooks.calls += 1
+  const hook = method === 'eth_call' ? hooks.beforeCall : undefined
+  if (hook) {
+    hooks.beforeCall = undefined
+    await hook()
+  }
+  let reply: Record<string, unknown>
+  try {
+    reply = { result: rpc(method, params) }
+  } catch (error) {
+    reply = { error: { code: -32601, message: String(error) } }
+  }
+  return Response.json({ jsonrpc: '2.0', id, ...reply })
 })
 
 /**
@@ -197,16 +192,13 @@ const server = createServer((req, res) => {
  * Each test starts with no saved session and an empty chain.
  */
 export function useRegistry(): Record<string, string> {
-  const env: Record<string, string> = {}
+  const env: Record<string, string> = { FILECOIN_RPC_URL: RPC }
   beforeAll(async () => {
     const dir = await tempDir()
     env.FILECOIN_CONFIG_DIR = join(dir, 'filecoin')
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const { port } = server.address() as AddressInfo
-    env.FILECOIN_RPC_URL = `http://127.0.0.1:${port}`
   })
-  afterAll(() => server.close())
   beforeEach(() => {
+    server.use(registry)
     openConfig(env.FILECOIN_CONFIG_DIR as string).delete('sessions.calibration')
     chain.block = 100n
     chain.approvals = []

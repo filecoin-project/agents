@@ -10,7 +10,7 @@
  * - Round-trip `filecoin share` into `filecoin get <url>` with no session key
  *   (and with a pending login), both open and restricted via
  *   `FILECOIN_ACCESS_KEY`, plus valid and expired Delivery links.
- * - Regression checks that malformed positional share URLs never echo in
+ * - Malformed positional share URLs never echo in
  *   errors or stdout, and `FILECOIN_ACCESS_KEY` never echoes in errors,
  *   stdout, or `--debug` stderr.
  *
@@ -48,7 +48,6 @@ import {
 import * as Piece from '@filoz/synapse-core/piece'
 import { assertContract, invoke } from 'clipact/testing'
 import { HttpResponse, http } from 'msw'
-import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest'
@@ -75,11 +74,11 @@ import {
 } from './fixtures.ts'
 import { openConfig, POSIX_ONLY, packDirectory, packFile } from './helpers.ts'
 import { OWNER } from './registry.ts'
+import { server } from './server.ts'
 
 const NOW = Math.floor(Date.now() / 1000)
 const SESSION_KEY = generatePrivateKey()
 
-const server = setupServer()
 let work: string
 let cwd: string
 let home: string
@@ -170,7 +169,6 @@ beforeAll(async () => {
   await mkdir(cwd)
   cwd = await realpath(cwd)
   process.chdir(cwd)
-  server.listen({ onUnhandledFrame: 'error' })
 
   grant = await makeGrant()
   goldenReport = await packOuter(
@@ -240,7 +238,6 @@ beforeAll(async () => {
 })
 
 afterEach(async () => {
-  server.resetHandlers()
   for (const name of await readdir(cwd)) {
     await rm(join(cwd, name), { recursive: true, force: true })
   }
@@ -249,7 +246,6 @@ afterEach(async () => {
 
 afterAll(async () => {
   process.chdir(home)
-  server.close()
   await rm(work, { recursive: true, force: true })
 })
 

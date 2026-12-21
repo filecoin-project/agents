@@ -46,7 +46,7 @@
     "clipact": "0.10.0",
     "esbuild": "0.28.2",
     "iso-conf": "1.0.0",
-    "msw": "3.0.11",
+    "msw": "catalog:",
     "typescript": "catalog:",
     "viem": "catalog:",
     "vitest": "catalog:",

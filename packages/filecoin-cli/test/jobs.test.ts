@@ -326,7 +326,7 @@ test('resume after a dropped wait finds the landed commit without sending', asyn
   assert.equal(calls.select.length, 1)
 })
 
-test('resume after a lost commit response does not commit twice (#1)', async () => {
+test('resume after a lost commit response does not commit twice', async () => {
   const { backend, calls } = fakeBackend()
   const submit = backend.submitCommit
   let lost = false
@@ -351,7 +351,7 @@ test('resume after a lost commit response does not commit twice (#1)', async () 
   assert.equal(calls.submitted.length, 1)
 })
 
-test('resume resends the same signature when the commit never landed (#1)', async () => {
+test('resume resends the same signature when the commit never landed', async () => {
   const { backend, calls } = fakeBackend({ failSubmitOnce: true })
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 2048)
@@ -455,7 +455,7 @@ test('resuming an incomplete pre-0.8.0 operation fails cleanly', async () => {
   })
 })
 
-test('resume of a completed operation returns its saved outcome (#4)', async () => {
+test('resume of a completed operation returns its saved outcome', async () => {
   const { backend, calls } = fakeBackend()
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 1024)
@@ -765,7 +765,7 @@ test('delete schedules removal and marks the resource pending', async () => {
   })
 })
 
-test('a reverted removal keeps the resource and is resumable (#2)', async () => {
+test('a reverted removal keeps the resource and is resumable', async () => {
   const { backend, calls } = fakeBackend({ revertOnce: true })
   const ctx = await context(backend)
   const path = await file(ctx, 'data.bin', 1024)

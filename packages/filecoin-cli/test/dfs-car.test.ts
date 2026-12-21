@@ -27,7 +27,8 @@ import {
   IMPORTER_OPTIONS,
   listEntries,
 } from '../src/storage/pack.ts'
-import { extractCar, tempDir, writeCar } from './helpers.ts'
+import { extractCar } from './dfs-car.ts'
+import { tempDir, writeCar } from './helpers.ts'
 
 /**
  * Import `source` straight into a block map, with the planner's candidates

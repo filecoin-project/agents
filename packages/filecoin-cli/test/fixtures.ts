@@ -17,13 +17,12 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { cli } from '../src/cli.ts'
 import { openDatabase } from '../src/state/db.ts'
 import { saveResource } from '../src/state/resources.ts'
-import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
 import {
   inspectEncrypted,
   planEncrypted,
   stageEncrypted,
 } from '../src/storage/encrypt.ts'
-import { type Block, carStream, dfsBlocks } from './dfs-car.ts'
+import { type Block, carResponse, carStream, dfsBlocks } from './dfs-car.ts'
 import { packFile } from './helpers.ts'
 import { OWNER, OWNER_KEY } from './registry.ts'
 
@@ -240,23 +239,14 @@ export function providerHandlers(
     includeApi = true,
   } = options
   const handlers = [
-    http.get(`${SP}/ipfs/:cid`, async ({ request, params }) => {
+    http.get(`${SP}/ipfs/:cid`, ({ request, params }) => {
       const cid = String(params.cid)
       if (options.onIpfs) options.onIpfs(cid, request)
       else seen?.push(`ipfs ${cid}`)
       if (ipfs404) return new HttpResponse(null, { status: 404 })
       const upload = uploads.find((u) => u.rootCid === cid)
       if (!upload) return new HttpResponse(null, { status: 404 })
-      const chunks: Uint8Array[] = []
-      for await (const chunk of carStream(
-        parseCid(upload.rootCid),
-        dfsBlocks(upload.car)
-      )) {
-        chunks.push(chunk)
-      }
-      return new HttpResponse(new Blob(chunks as BlobPart[]), {
-        headers: { 'content-type': DFS_CAR_ACCEPT },
-      })
+      return carResponse(parseCid(upload.rootCid), dfsBlocks(upload.car))
     }),
   ]
   if (includePublic) {

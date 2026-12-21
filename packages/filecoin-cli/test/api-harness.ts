@@ -9,11 +9,11 @@ import type { PieceWithDataSet } from '@filecoin-project/api-client'
 import { type Cid, hashBlock, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import * as Piece from '@filoz/synapse-core/piece'
 import { assertContract, invoke } from 'clipact/testing'
-import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 import { cli } from '../src/cli.ts'
 import { openDatabase } from '../src/state/db.ts'
 import { type Resource, saveResource } from '../src/state/resources.ts'
+import { server } from './server.ts'
 
 export const API = 'http://api.test'
 export const RPC = 'http://rpc.test/'
@@ -41,20 +41,16 @@ export function setupApiTest(options: ApiTestOptions = {}) {
     FILECOIN_ROOT_ADDRESS: ROOT,
     ...options.extraEnv,
   }
-  const server = setupServer()
   let work = ''
 
   beforeAll(async () => {
     work = await mkdtemp(join(tmpdir(), 'filecoin-api-test-'))
     env.FILECOIN_CONFIG_DIR = join(work, 'filecoin')
-    server.listen({ onUnhandledFrame: 'error' })
   })
   afterEach(() => {
-    server.resetHandlers()
     options.onAfterEach?.()
   })
   afterAll(async () => {
-    server.close()
     await rm(work, { recursive: true, force: true })
   })
 

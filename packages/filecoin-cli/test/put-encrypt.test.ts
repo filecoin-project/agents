@@ -49,8 +49,9 @@ import {
   runOperation,
   startEncryptedPut,
 } from '../src/storage/jobs.ts'
+import { extractCar } from './dfs-car.ts'
 import { context, fakeBackend } from './fake-backend.ts'
-import { extractCar, openConfig, POSIX_ONLY, tempDir } from './helpers.ts'
+import { openConfig, POSIX_ONLY, tempDir } from './helpers.ts'
 import { approve, OWNER, OWNER_KEY, useRegistry } from './registry.ts'
 
 const env = useRegistry()

@@ -28,7 +28,6 @@ import {
 } from '@filecoin-project/encryption/envelope'
 import { hashBlock, parseCid, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { HttpResponse, http } from 'msw'
-import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterAll, afterEach, beforeAll, describe, test } from 'vitest'
@@ -60,11 +59,11 @@ import {
 } from './fixtures.ts'
 import { openConfig, POSIX_ONLY } from './helpers.ts'
 import { OWNER } from './registry.ts'
+import { server } from './server.ts'
 
 const NOW = Math.floor(Date.now() / 1000)
 const SESSION_KEY = generatePrivateKey()
 
-const server = setupServer()
 let work: string
 let cwd: string
 /** The working directory before the tests moved into `work`. */
@@ -169,17 +168,14 @@ beforeAll(async () => {
   const memoFile = join(work, 'src', 'memo.txt')
   await writeFile(memoFile, 'a private memo\n')
   memo = await outer(await encryptPath(memoFile, grant), 'memo')
-  server.listen({ onUnhandledFrame: 'error' })
 })
 afterEach(async () => {
-  server.resetHandlers()
   // Empty, not removed: it is the process's working directory.
   for (const name of await readdir(cwd)) {
     await rm(join(cwd, name), { recursive: true, force: true })
   }
 })
 afterAll(async () => {
-  server.close()
   process.chdir(home)
   await rm(work, { recursive: true, force: true })
 })
