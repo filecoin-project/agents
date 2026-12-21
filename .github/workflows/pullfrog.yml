@@ -31,6 +31,7 @@ jobs:
         uses: pullfrog/pullfrog/pinned@4aeccc0c8870c753276f7abe6a646b3cec818780 # v0.1.193
         with:
           prompt: ${{ inputs.prompt }}
+          timeout: 18m
         env:
           # add at least one provider API key
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
