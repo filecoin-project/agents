@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,14 +7,12 @@ import { pipeline } from 'node:stream/promises'
 import { Conf } from 'iso-conf'
 import { afterAll } from 'vitest'
 import { ConfigSchema } from '../src/config.ts'
-import { type DownloadDagResult, downloadDag } from '../src/storage/dag.ts'
 import {
   type DfsCar,
   type PackOptions,
   planDirectory,
   planFile,
 } from '../src/storage/dfs-car.ts'
-import { carFetch } from './dfs-car.ts'
 
 /**
  * Test options that skip fixtures Windows cannot create: a FIFO, a socket
@@ -72,24 +70,4 @@ export async function packFile(file: string, carPath: string): Promise<DfsCar> {
   const car = await planFile(file)
   await writeCar(car, carPath)
   return car
-}
-
-/**
- * Extract the CAR at `carPath` into `output` with `get`'s `downloadDag`,
- * serving its bytes as they are, the way `/public` returns a piece written by
- * `put`: a depth-first CAR that sends each block once (`dups=n`).
- */
-export function extractCar(
-  carPath: string,
-  rootCid: string,
-  output: string
-): Promise<DownloadDagResult> {
-  return downloadDag({
-    url: 'https://sp.example/public/car',
-    rootCid,
-    output,
-    fetch: carFetch(() => createReadStream(carPath), {
-      contentType: 'application/vnd.ipld.car;version=1;order=dfs;dups=n',
-    }),
-  })
 }

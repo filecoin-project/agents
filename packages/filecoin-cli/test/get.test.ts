@@ -11,9 +11,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HttpResponse, http } from 'msw'
-import { setupServer } from 'msw/node'
 import type { Hex } from 'viem'
-import { afterAll, afterEach, beforeAll, test } from 'vitest'
+import { afterAll, beforeAll, test } from 'vitest'
 import { DFS_CAR_ACCEPT } from '../src/storage/dag.ts'
 import {
   API,
@@ -26,11 +25,10 @@ import {
   saveManaged,
 } from './fixtures.ts'
 import { packDirectory } from './helpers.ts'
+import { server } from './server.ts'
 
 const SESSION_KEY = `0x${'11'.repeat(32)}` as Hex
 const ROOT = '0x1111111111111111111111111111111111111111' as Hex
-
-const server = setupServer()
 
 /** A packed folder: its source, CAR bytes, root CID and PieceCID. */
 type Packed = PackedUpload & { dir: string }
@@ -62,11 +60,8 @@ beforeAll(async () => {
     payer: ROOT,
     dataSetId: '1',
   })
-  server.listen({ onUnhandledFrame: 'error' })
 })
-afterEach(() => server.resetHandlers())
 afterAll(async () => {
-  server.close()
   await rm(work, { recursive: true, force: true })
 })
 

@@ -6,12 +6,13 @@
  * exit 143.
  */
 import assert from 'node:assert/strict'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { once } from 'node:events'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertContract, exec } from 'clipact/testing'
+import { http } from 'msw'
 import { afterAll, beforeAll, test } from 'vitest'
+import { serveHttp } from '../../../scripts/msw-server.ts'
 import { tempDir } from './helpers.ts'
 
 const BIN = fileURLToPath(new URL('../bin/filecoin.js', import.meta.url))
@@ -22,40 +23,30 @@ const ROOT = '0x1111111111111111111111111111111111111111'
  * An RPC endpoint that answers `eth_blockNumber` so `login --wait` reaches its
  * waiting phase, then hangs on every other request until the client goes away.
  */
-let rpc: Server
+let rpc: Awaited<ReturnType<typeof serveHttp>>
 let env: Record<string, string>
 
 beforeAll(async () => {
-  rpc = createServer((req, res) => {
-    let body = ''
-    req.on('data', (chunk) => {
-      body += chunk
-    })
-    req.on('end', () => {
-      const request = JSON.parse(body) as { id?: number; method?: string }
-      if (request.method === 'eth_blockNumber') {
-        res.setHeader('content-type', 'application/json')
-        res.end(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            id: request.id ?? 1,
-            result: '0x1',
-          })
-        )
+  rpc = await serveHttp((origin) => [
+    http.post(`${origin}/`, async ({ request }) => {
+      const { id, method } = (await request.json()) as {
+        id: number
+        method: string
       }
-      // Hang on every other request until the client goes away.
-    })
-  })
-  await new Promise<void>((resolve) => rpc.listen(0, '127.0.0.1', resolve))
+      if (method === 'eth_blockNumber')
+        return Response.json({ jsonrpc: '2.0', id, result: '0x1' })
+      await once(request.signal, 'abort')
+      return Response.error()
+    }),
+  ])
   const dir = await tempDir()
   env = {
     FILECOIN_CONFIG_DIR: join(dir, 'filecoin'),
-    FILECOIN_RPC_URL: `http://127.0.0.1:${(rpc.address() as AddressInfo).port}`,
+    FILECOIN_RPC_URL: rpc.origin,
   }
 })
 
 afterAll(() => {
-  rpc.closeAllConnections()
   rpc.close()
 })
 

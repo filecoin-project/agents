@@ -3,8 +3,10 @@ import { randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { readCar } from '@filecoin-project/car'
 import {
+  type Cid,
   createCidV1,
   DAG_PB_CODEC,
   decodeDagPb,
@@ -19,12 +21,15 @@ import {
   toCidV0,
 } from '@filecoin-project/unixfs'
 import { CliError } from 'clipact'
-import { test } from 'vitest'
+import { http } from 'msw'
+import { test, vi } from 'vitest'
 import { DFS_CAR_ACCEPT, downloadDag } from '../src/storage/dag.ts'
+import { readCar as readGatewayCar } from '../src/storage/dag-car.ts'
 import { OutOfOrder, readRootFilePrefix } from '../src/storage/dag-root.ts'
 import { describe as describeCid } from '../src/storage/pack.ts'
-import { type Block, carFetch, carStream, dfsBlocks } from './dfs-car.ts'
+import { type Block, carResponse, carStream, dfsBlocks } from './dfs-car.ts'
 import { packDirectory, packFile, tempDir } from './helpers.ts'
+import { server } from './server.ts'
 
 const SP_URL = 'https://sp.example/ipfs/root'
 
@@ -40,15 +45,22 @@ async function site(root: string): Promise<string> {
   return dir
 }
 
-/** Pack `dir` and return a fetch serving its blocks depth-first. */
-async function served(root: string, dir: string) {
+/** Pack a site and keep the path for tests that rearrange its blocks. */
+async function packSite(root: string, dir: string) {
   const car = join(root, 'site.car')
   const { rootCid } = await packDirectory(dir, car)
-  return {
-    car,
-    rootCid,
-    fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
-  }
+  return { car, rootCid }
+}
+
+/** Serve one CAR at its root's gateway URL so concurrent downloads have separate routes. */
+function serveCar(
+  root: Cid,
+  blocks: AsyncIterable<Block> | Iterable<Block>,
+  contentType = DFS_CAR_ACCEPT
+) {
+  const url = `https://sp.example/ipfs/${root}`
+  server.use(http.get(url, () => carResponse(root, blocks, contentType)))
+  return url
 }
 
 /** Blocks of a CAR in its stored order. */
@@ -80,19 +92,25 @@ async function rejectsWith(
 test('downloadDag extracts a folder from a depth-first CAR stream', async () => {
   const root = await tempDir()
   const dir = await site(root)
-  const { rootCid, fetch } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   const output = join(root, 'out')
+  const url = serveCar(rootCid, dfsBlocks(car))
+  const accepts: (string | null)[] = []
+  server.use(
+    http.get(url, ({ request }) => {
+      accepts.push(request.headers.get('accept'))
+    })
+  )
   const result = await downloadDag({
-    url: SP_URL,
+    url,
     rootCid: rootCid.toString(),
     output,
-    fetch,
   })
   assert.equal(result.kind, 'folder')
   assert.equal(result.files, 3)
-  assert.equal(result.url, SP_URL)
+  assert.equal(result.url, url)
   assert.equal(result.size, await treeSize(dir))
-  assert.deepEqual(fetch.accepts, [DFS_CAR_ACCEPT])
+  assert.deepEqual(accepts, [DFS_CAR_ACCEPT])
   for (const path of ['index.html', 'assets/img/big.bin', 'zeros.bin']) {
     assert.deepEqual(
       await readFile(join(output, path)),
@@ -116,10 +134,9 @@ test('downloadDag extracts a single file, raw or chunked', async () => {
     const { rootCid } = await packFile(source, car)
     const output = join(root, `out-${name}`)
     const result = await downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, dfsBlocks(car)),
       rootCid: rootCid.toString(),
       output,
-      fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
     })
     assert.equal(result.kind, 'file')
     assert.equal(result.files, 1)
@@ -153,10 +170,9 @@ test('downloadDag extracts a HAMT-sharded directory', async () => {
 
   const output = join(root, 'out')
   const result = await downloadDag({
-    url: SP_URL,
+    url: serveCar(rootCid, dfsBlocks(car)),
     rootCid: rootCid.toString(),
     output,
-    fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
   })
   assert.equal(result.files, count)
   assert.equal((await readdir(output)).length, count)
@@ -169,15 +185,14 @@ test('downloadDag extracts a HAMT-sharded directory', async () => {
 test('downloadDag rejects a CAR in another order, such as leaves first', async () => {
   const root = await tempDir()
   const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   const blocks = (await storedBlocks(car)).reverse()
   const output = join(root, 'out')
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, blocks),
       rootCid: rootCid.toString(),
       output,
-      fetch: carFetch(() => carStream(rootCid, blocks)),
     }),
     'verification_failed'
   )
@@ -188,7 +203,7 @@ test('downloadDag rejects a CAR in another order, such as leaves first', async (
 test('downloadDag rejects a block whose bytes do not match its CID', async () => {
   const root = await tempDir()
   const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   async function* tampered() {
     let i = 0
     for await (const block of dfsBlocks(car)) {
@@ -203,10 +218,9 @@ test('downloadDag rejects a block whose bytes do not match its CID', async () =>
   }
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, tampered()),
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
-      fetch: carFetch(() => carStream(rootCid, tampered())),
     }),
     'verification_failed'
   )
@@ -215,7 +229,7 @@ test('downloadDag rejects a block whose bytes do not match its CID', async () =>
 test('downloadDag rejects a truncated stream and another root', async () => {
   const root = await tempDir()
   const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   async function* truncated() {
     let i = 0
     for await (const block of dfsBlocks(car)) {
@@ -225,20 +239,18 @@ test('downloadDag rejects a truncated stream and another root', async () => {
   }
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, truncated()),
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
-      fetch: carFetch(() => carStream(rootCid, truncated())),
     }),
     'verification_failed'
   )
   const other = await hashBlock(new Uint8Array([1]), RAW_CODEC)
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, dfsBlocks(car)),
       rootCid: other.toString(),
       output: join(root, 'out'),
-      fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
     }),
     'verification_failed'
   )
@@ -259,10 +271,9 @@ test('downloadDag refuses entry names that leave the output', async () => {
   ]
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(dirCid, blocks),
       rootCid: dirCid.toString(),
       output: join(root, 'out'),
-      fetch: carFetch(() => carStream(dirCid, blocks)),
     }),
     'unsafe_path'
   )
@@ -273,24 +284,13 @@ test('downloadDag maps a 404 and checks the response type', async () => {
   const notIndexed = new CliError({ code: 'not_found', message: 'later' })
   // A download that never starts leaves a sibling partial path alone.
   await writeFile(join(root, 'out.filecoin-partial'), 'not ours')
+  server.use(http.get(SP_URL, () => new Response(null, { status: 404 })))
   await assert.rejects(
     downloadDag({
       url: SP_URL,
       rootCid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy',
       output: join(root, 'out'),
       notFound: () => notIndexed,
-      fetch: carFetch(
-        () =>
-          carStream(
-            parseCid(
-              'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'
-            ),
-            []
-          ),
-        {
-          status: 404,
-        }
-      ),
     }),
     (error) => error === notIndexed
   )
@@ -299,15 +299,16 @@ test('downloadDag maps a 404 and checks the response type', async () => {
     'not ours'
   )
   const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(
+        rootCid,
+        dfsBlocks(car),
+        'application/vnd.ipld.car;version=1;order=unk;dups=y'
+      ),
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
-      fetch: carFetch(() => carStream(rootCid, dfsBlocks(car)), {
-        contentType: 'application/vnd.ipld.car;version=1;order=unk;dups=y',
-      }),
     }),
     'verification_failed'
   )
@@ -316,8 +317,14 @@ test('downloadDag maps a 404 and checks the response type', async () => {
 test('downloadDag refuses an existing or raced output without leaving staging', async () => {
   const root = await tempDir()
   const dir = await site(root)
-  const { car, rootCid } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   let fetches = 0
+  server.use(
+    http.get(SP_URL, () => {
+      fetches++
+      return Response.error()
+    })
+  )
   const existing = join(root, 'existing-dir')
   await mkdir(existing)
   await rejectsWith(
@@ -325,10 +332,6 @@ test('downloadDag refuses an existing or raced output without leaving staging', 
       url: SP_URL,
       rootCid: rootCid.toString(),
       output: existing,
-      fetch: carFetch(() => {
-        fetches++
-        return carStream(rootCid, dfsBlocks(car))
-      }),
     }),
     'output_exists'
   )
@@ -336,15 +339,17 @@ test('downloadDag refuses an existing or raced output without leaving staging', 
 
   // A path created during the download is not replaced on publish.
   const raced = join(root, 'raced-dir')
+  server.use(
+    http.get(SP_URL, async () => {
+      await mkdir(raced)
+      return carResponse(rootCid, dfsBlocks(car))
+    })
+  )
   await rejectsWith(
     downloadDag({
       url: SP_URL,
       rootCid: rootCid.toString(),
       output: raced,
-      fetch: carFetch(async function* () {
-        yield* carStream(rootCid, dfsBlocks(car))
-        await mkdir(raced)
-      }),
     }),
     'output_exists'
   )
@@ -355,16 +360,14 @@ test('downloadDag refuses an existing or raced output without leaving staging', 
 test('downloadDag accepts a CIDv1 answer to a CIDv0 root', async () => {
   const root = await tempDir()
   const dir = await site(root)
-  const { car, rootCid, fetch } = await served(root, dir)
+  const { car, rootCid } = await packSite(root, dir)
   const result = await downloadDag({
-    url: SP_URL,
+    url: serveCar(rootCid, dfsBlocks(car)),
     rootCid: toCidV0(rootCid).toString(),
     output: join(root, 'out'),
-    fetch,
   })
   assert.equal(result.kind, 'folder')
   assert.equal(result.files, 3)
-  assert.ok(car)
 })
 
 /**
@@ -427,15 +430,9 @@ test('downloadDag rebuilds repeats a dups=n CAR sends once', async () => {
   ]) {
     const output = join(root, `out-${once}-${contentType.length}`)
     const result = await downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, dfsBlocks(car, { dups: false }), contentType),
       rootCid: rootCid.toString(),
       output,
-      fetch: carFetch(
-        () => carStream(rootCid, dfsBlocks(car, { dups: false })),
-        {
-          contentType,
-        }
-      ),
     })
     const expected = await files(dir)
     assert.equal(result.files, expected.length)
@@ -462,10 +459,9 @@ test('downloadDag reads a dups=y CAR of repeats without rebuilding', async () =>
   const { rootCid } = await packDirectory(dir, car)
   const output = join(root, 'out')
   const result = await downloadDag({
-    url: SP_URL,
+    url: serveCar(rootCid, dfsBlocks(car)),
     rootCid: rootCid.toString(),
     output,
-    fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
   })
   assert.equal(result.files, (await files(dir)).length)
   assert.equal(result.size, await treeSize(dir))
@@ -483,12 +479,9 @@ test('downloadDag rejects a CAR that declares dups=y but leaves repeats out', as
   const output = join(root, 'out')
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, dfsBlocks(car, { dups: false })),
       rootCid: rootCid.toString(),
       output,
-      fetch: carFetch(() =>
-        carStream(rootCid, dfsBlocks(car, { dups: false }))
-      ),
     }),
     'verification_failed'
   )
@@ -519,64 +512,83 @@ test('downloadDag maps CarError to verification_failed and aborts the fetch', {
     0x02,
   ])
   let requestSignal: AbortSignal | undefined
-  const fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
-    requestSignal = init?.signal ?? undefined
-    let sent = false
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        requestSignal?.addEventListener('abort', () =>
-          controller.error(requestSignal?.reason)
-        )
-      },
-      async pull(controller) {
-        if (!sent) {
-          sent = true
+  server.use(
+    http.get(SP_URL, ({ request }) => {
+      requestSignal = request.signal
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
           controller.enqueue(pragma)
-          return
-        }
-        await new Promise(() => {
-          // Stall until aborted.
-        })
-      },
-    })
-    return Promise.resolve(
-      new Response(stream, {
+          request.signal.addEventListener('abort', () => controller.close(), {
+            once: true,
+          })
+        },
+      })
+      return new Response(stream, {
         headers: { 'content-type': DFS_CAR_ACCEPT },
       })
-    )
-  }) as typeof globalThis.fetch
+    })
+  )
 
   await rejectsWith(
-    downloadDag({ url: SP_URL, rootCid: RAW_ROOT, output, fetch }),
+    downloadDag({ url: SP_URL, rootCid: RAW_ROOT, output }),
     'verification_failed',
     /Invalid CAR version: 2 \(expected 1\)/
   )
-  assert.ok(requestSignal?.aborted, 'the request is aborted')
+  await vi.waitFor(() =>
+    assert.ok(requestSignal?.aborted, 'the request is aborted')
+  )
   await assert.rejects(stat(output))
   await assertNoStaging(root)
 })
 
-test('downloadDag passes an error of the response body through and cleans up staging', {
-  timeout: 10_000,
-}, async () => {
-  const root = await tempDir()
-  const output = join(root, 'out')
+test('the CAR reader passes through errors from its input stream', async () => {
   const reset = new Error('connection reset')
-  const body = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      controller.error(reset)
+  const body = new Readable({
+    read() {
+      this.destroy(reset)
     },
   })
-  const fetch = () =>
-    Promise.resolve(
-      new Response(body, {
-        headers: { 'content-type': DFS_CAR_ACCEPT },
+  await assert.rejects(readGatewayCar(body, SP_URL), (error) => error === reset)
+})
+
+test('downloadDag cleans up staging when a download is cancelled mid-stream', async () => {
+  const root = await tempDir()
+  const output = join(root, 'out')
+  const stop = new AbortController()
+  server.use(
+    http.get(SP_URL, ({ request }) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(0x3a))
+          request.signal.addEventListener('abort', () => controller.close(), {
+            once: true,
+          })
+        },
       })
-    )
-  await assert.rejects(
-    downloadDag({ url: SP_URL, rootCid: RAW_ROOT, output, fetch }),
-    (error) => error === reset
+      return new Response(body, { headers: { 'content-type': DFS_CAR_ACCEPT } })
+    })
   )
+  const pending = assert.rejects(
+    downloadDag({
+      url: SP_URL,
+      rootCid: RAW_ROOT,
+      output,
+      signal: stop.signal,
+    }),
+    { name: 'AbortError' }
+  )
+  try {
+    await vi.waitFor(async () => {
+      assert.ok(
+        (await readdir(root)).some((name) =>
+          name.startsWith('.filecoin-partial-')
+        )
+      )
+    })
+  } finally {
+    stop.abort()
+  }
+  await pending
   await assert.rejects(stat(output))
   await assertNoStaging(root)
 })
@@ -595,16 +607,14 @@ test('concurrent plain downloadDag calls stage separately and never overwrite ea
 
   const results = await Promise.allSettled([
     downloadDag({
-      url: SP_URL,
+      url: serveCar(packedA.rootCid, dfsBlocks(carA)),
       rootCid: packedA.rootCid.toString(),
       output,
-      fetch: carFetch(() => carStream(packedA.rootCid, dfsBlocks(carA))),
     }),
     downloadDag({
-      url: SP_URL,
+      url: serveCar(packedB.rootCid, dfsBlocks(carB)),
       rootCid: packedB.rootCid.toString(),
       output,
-      fetch: carFetch(() => carStream(packedB.rootCid, dfsBlocks(carB))),
     }),
   ])
   const fulfilled = results.filter((r) => r.status === 'fulfilled')
@@ -652,15 +662,12 @@ test('downloadDag refuses a file whose link count and blockSizes length differ',
   const output = join(root, 'out')
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(fileCid, [
+        { cid: fileCid, bytes: fileBytes },
+        { cid: leafCid, bytes: leafBytes },
+      ]),
       rootCid: fileCid.toString(),
       output,
-      fetch: carFetch(() =>
-        carStream(fileCid, [
-          { cid: fileCid, bytes: fileBytes },
-          { cid: leafCid, bytes: leafBytes },
-        ])
-      ),
     }),
     'verification_failed',
     /has 1 links, but 2 block sizes/
@@ -677,16 +684,17 @@ test('downloadDag with decrypt writes a plain root file as it is, rebuilding rep
   const { rootCid } = await packFile(file, car)
   const output = join(root, 'out.bin')
   const result = await downloadDag({
-    url: SP_URL,
+    url: serveCar(
+      rootCid,
+      dfsBlocks(car, { dups: false }),
+      'application/vnd.ipld.car;version=1;order=dfs;dups=n'
+    ),
     rootCid: rootCid.toString(),
     output,
     decrypt: {
       mode: 'detect',
       open: () => assert.fail('A plain file is not decrypted.'),
     },
-    fetch: carFetch(() => carStream(rootCid, dfsBlocks(car, { dups: false })), {
-      contentType: 'application/vnd.ipld.car;version=1;order=dfs;dups=n',
-    }),
   })
   assert.equal(result.encrypted, undefined)
   assert.equal(result.output, output)
@@ -695,17 +703,16 @@ test('downloadDag with decrypt writes a plain root file as it is, rebuilding rep
 
 test('downloadDag with decrypt required refuses a folder root', async () => {
   const root = await tempDir()
-  const { rootCid, fetch } = await served(root, await site(root))
+  const { car, rootCid } = await packSite(root, await site(root))
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, dfsBlocks(car)),
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
       decrypt: {
         mode: 'strict',
         open: () => assert.fail('A folder is not an envelope.'),
       },
-      fetch,
     }),
     'verification_failed',
     /a folder, not one encrypted file/
@@ -723,7 +730,7 @@ test('downloadDag reports the decryption error when the decryption fails first',
   let read = 0
   await rejectsWith(
     downloadDag({
-      url: SP_URL,
+      url: serveCar(rootCid, dfsBlocks(car)),
       rootCid: rootCid.toString(),
       output: join(root, 'out'),
       decrypt: {
@@ -735,7 +742,6 @@ test('downloadDag reports the decryption error when the decryption fails first',
           throw refused
         },
       },
-      fetch: carFetch(() => carStream(rootCid, dfsBlocks(car))),
     }),
     'grant_required'
   )
@@ -755,27 +761,28 @@ test('readRootFilePrefix verifies blocks and aborts the fetch when read cancels'
   assert.ok(blocks.length >= 4)
 
   let requestSignal: AbortSignal | undefined
-  const fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
-    requestSignal = init?.signal ?? undefined
-    const body = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        for await (const chunk of carStream(rootCid, blocks)) {
-          if (requestSignal?.aborted) return
-          controller.enqueue(chunk)
-        }
-        controller.close()
-      },
+  server.use(
+    http.get(SP_URL, ({ request }) => {
+      requestSignal = request.signal
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          // Hold the rest of the response open until the reader cancels.
+          request.signal.addEventListener('abort', () => controller.close(), {
+            once: true,
+          })
+          for await (const chunk of carStream(rootCid, blocks.slice(0, 2))) {
+            controller.enqueue(chunk)
+          }
+        },
+      })
+      return new Response(body, { headers: { 'content-type': DFS_CAR_ACCEPT } })
     })
-    return Promise.resolve(
-      new Response(body, { headers: { 'content-type': DFS_CAR_ACCEPT } })
-    )
-  }) as typeof globalThis.fetch
+  )
 
   const { value } = await readRootFilePrefix({
     url: SP_URL,
     rootCid: rootCid.toString(),
     requireCarType: true,
-    fetch,
     read: async (envelope) => {
       const reader = envelope.getReader()
       const first = await reader.read()
@@ -785,7 +792,9 @@ test('readRootFilePrefix verifies blocks and aborts the fetch when read cancels'
   })
   assert.ok(value && value.length > 0)
   assert.deepEqual(value, new Uint8Array(payload.subarray(0, value.length)))
-  assert.ok(requestSignal?.aborted, 'fetch signal aborted on cancel')
+  await vi.waitFor(() =>
+    assert.ok(requestSignal?.aborted, 'fetch signal aborted on cancel')
+  )
 
   // Rejects a tampered block whose bytes do not match its CID.
   const tampered = blocks.map((block, index) => {
@@ -796,10 +805,9 @@ test('readRootFilePrefix verifies blocks and aborts the fetch when read cancels'
   })
   await rejectsWith(
     readRootFilePrefix({
-      url: SP_URL,
+      url: serveCar(rootCid, tampered),
       rootCid: rootCid.toString(),
       requireCarType: true,
-      fetch: carFetch(() => carStream(rootCid, tampered)),
       read: async (envelope) => {
         const reader = envelope.getReader()
         await reader.read()
@@ -819,12 +827,9 @@ test('readRootFilePrefix throws OutOfOrder for non-DFS CARs and calls notFile fo
 
   await assert.rejects(
     readRootFilePrefix({
-      url: SP_URL,
+      url: serveCar(rootCid, reversed, 'application/octet-stream'),
       rootCid: rootCid.toString(),
       requireCarType: false,
-      fetch: carFetch(() => carStream(rootCid, reversed), {
-        contentType: 'application/octet-stream',
-      }),
       read: async (envelope) => {
         const reader = envelope.getReader()
         await reader.read()
@@ -834,18 +839,17 @@ test('readRootFilePrefix throws OutOfOrder for non-DFS CARs and calls notFile fo
   )
 
   const dir = await site(root)
-  const { rootCid: dirRoot, fetch: dirFetch } = await served(root, dir)
+  const { car: dirCar, rootCid: dirRoot } = await packSite(root, dir)
   const notFileErr = new CliError({
     code: 'decrypt_failed',
     message: 'not a file',
   })
   await assert.rejects(
     readRootFilePrefix({
-      url: SP_URL,
+      url: serveCar(dirRoot, dfsBlocks(dirCar)),
       rootCid: dirRoot.toString(),
       requireCarType: true,
       notFile: () => notFileErr,
-      fetch: dirFetch,
       read: async (envelope) => {
         const reader = envelope.getReader()
         await reader.read()

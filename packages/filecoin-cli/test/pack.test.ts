@@ -10,7 +10,8 @@ import { CarIndexer } from '@filecoin-project/car'
 import { test } from 'vitest'
 import { planDirectory } from '../src/storage/dfs-car.ts'
 import { listEntries } from '../src/storage/pack.ts'
-import { extractCar, POSIX_ONLY, tempDir, writeCar } from './helpers.ts'
+import { extractCar } from './dfs-car.ts'
+import { POSIX_ONLY, tempDir, writeCar } from './helpers.ts'
 
 /** Create a small site with nested assets, a dotfile, and an empty dir. */
 async function site(root: string): Promise<string> {

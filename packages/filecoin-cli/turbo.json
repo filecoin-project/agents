@@ -2,6 +2,9 @@
   "$schema": "https://turbo.build/schema.json",
   "extends": ["//"],
   "tasks": {
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/msw-server.ts"]
+    },
     "build": {
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/plugins/filecoin/skills/**"],
       "outputs": ["dist/**", "skills/**"]
@@ -15,7 +18,9 @@
       "dependsOn": ["^build", "build"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/filecoin-api/src/install.sh"
+        "$TURBO_ROOT$/scripts/msw-server.ts",
+        "$TURBO_ROOT$/apps/filecoin-api/src/install.sh",
+        "$TURBO_ROOT$/apps/filecoin-api/src/install.ps1"
       ]
     }
   }

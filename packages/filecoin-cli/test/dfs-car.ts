@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { decodeCar, writeCar } from '@filecoin-project/car'
 import { type Cid, DAG_PB_CODEC, decodeDagPb } from '@filecoin-project/unixfs'
+import { http } from 'msw'
+import { DFS_CAR_ACCEPT, downloadDag } from '../src/storage/dag.ts'
+import { server } from './server.ts'
 
 /** A block of a CAR stream. */
 export type Block = { cid: Cid; bytes: Uint8Array }
@@ -51,43 +54,40 @@ export async function* carStream(
   yield* writeCar([root], blocks)
 }
 
-/**
- * A `fetch` that answers every request with `body` as a depth-first CAR,
- * the way Curio's `/ipfs` endpoint does, and records the `Accept` header.
- * The response stream errors when the request's signal aborts.
- */
-export function carFetch(
-  body: () => AsyncIterable<Uint8Array>,
-  init: { status?: number; contentType?: string } = {}
-): typeof fetch & { accepts: (string | null)[] } {
-  const accepts: (string | null)[] = []
-  const fn = async (_input: RequestInfo | URL, request?: RequestInit) => {
-    accepts.push(new Headers(request?.headers).get('accept'))
-    const status = init.status ?? 200
-    if (status !== 200) return new Response(null, { status })
-    // Read the whole body first, so no producer outlives a failed test.
-    const chunks: Uint8Array[] = []
-    for await (const chunk of body()) chunks.push(chunk)
-    const signal = request?.signal
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        signal?.addEventListener('abort', () => controller.error(signal.reason))
-      },
-      pull(controller) {
-        const chunk = chunks.shift()
-        if (chunk) controller.enqueue(chunk)
-        else controller.close()
-      },
-    })
-    return new Response(stream, {
-      headers: {
-        'content-type':
-          init.contentType ??
-          'application/vnd.ipld.car;version=1;order=dfs;dups=y',
-      },
-    })
-  }
-  return Object.assign(fn, { accepts }) as typeof fetch & {
-    accepts: (string | null)[]
-  }
+/** Stream the gateway's CAR and stop producing chunks when the request is cancelled. */
+export function carResponse(
+  root: Cid,
+  blocks: AsyncIterable<Block> | Iterable<Block>,
+  contentType = DFS_CAR_ACCEPT
+) {
+  const chunks = carStream(root, blocks)
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const chunk = await chunks.next()
+      if (chunk.done) controller.close()
+      else controller.enqueue(chunk.value)
+    },
+    async cancel() {
+      await chunks.return(undefined)
+    },
+  })
+  return new Response(body, { headers: { 'content-type': contentType } })
+}
+
+/** Extract a stored CAR via the provider's /public route, preserving its original block order. */
+export function extractCar(carPath: string, rootCid: string, output: string) {
+  const url = `https://sp.example/public/${rootCid}`
+  server.use(
+    http.get(
+      url,
+      async () =>
+        new Response(await readFile(carPath), {
+          headers: {
+            'content-type':
+              'application/vnd.ipld.car;version=1;order=dfs;dups=n',
+          },
+        })
+    )
+  )
+  return downloadDag({ url, rootCid, output })
 }
