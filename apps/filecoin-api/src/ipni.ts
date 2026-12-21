@@ -36,8 +36,6 @@ export interface IpniProvider {
 export interface IpniOptions {
   /** IPNI base URL, such as `https://cid.contact`. */
   url: string
-  /** Fetch for the IPNI request; tests inject fakes. */
-  fetch: typeof fetch
   /** Aborts the request, such as when the database answers first. */
   signal?: AbortSignal
 }
@@ -73,7 +71,7 @@ export async function findIpniProviders(
     ? AbortSignal.any([options.signal, timeout])
     : timeout
   try {
-    const res = await options.fetch(url, {
+    const res = await fetch(url, {
       headers: { Accept: 'application/x-ndjson' },
       signal,
     })

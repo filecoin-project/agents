@@ -104,10 +104,10 @@ async function readBoundedText(
  * Fetch and validate `latest.json` from GitHub Releases. Returns `undefined`
  * on 404 so callers do not cache an unpublished manifest.
  */
-async function fetchUpstreamManifest(
-  fetchFn: typeof fetch
-): Promise<CliReleaseManifest | undefined> {
-  const res = await fetchFn(CLI_MANIFEST_UPSTREAM_URL, {
+async function fetchUpstreamManifest(): Promise<
+  CliReleaseManifest | undefined
+> {
+  const res = await fetch(CLI_MANIFEST_UPSTREAM_URL, {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
   })
@@ -134,9 +134,7 @@ async function fetchUpstreamManifest(
  *
  * @see https://github.com/filecoin-project/agents/issues/259
  */
-export function cliReleaseRoutes(
-  releaseFetch: typeof fetch = (input, init) => fetch(input, init)
-) {
+export function cliReleaseRoutes() {
   const routes = new Hono<AppEnv>()
 
   routes.get('/install', rateLimit('RATE_LIMIT_API'), etag(), (c) =>
@@ -160,7 +158,7 @@ export function cliReleaseRoutes(
         key: CLI_MANIFEST_CACHE_KEY,
         freshMs: MANIFEST_FRESH_MS,
         maxAgeSeconds: MANIFEST_MAX_AGE_S,
-        load: () => fetchUpstreamManifest(releaseFetch),
+        load: fetchUpstreamManifest,
         waitUntil: (p) => c.executionCtx.waitUntil(p),
       })
       if (!value) {
