@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Readable } from 'node:stream'
 import { readCar } from '@filecoin-project/car'
 import {
   type Cid,
@@ -24,7 +23,6 @@ import { CliError } from 'clipact'
 import { http } from 'msw'
 import { test, vi } from 'vitest'
 import { DFS_CAR_ACCEPT, downloadDag } from '../src/storage/dag.ts'
-import { readCar as readGatewayCar } from '../src/storage/dag-car.ts'
 import { OutOfOrder, readRootFilePrefix } from '../src/storage/dag-root.ts'
 import { describe as describeCid } from '../src/storage/pack.ts'
 import { type Block, carResponse, carStream, dfsBlocks } from './dfs-car.ts'
@@ -541,14 +539,37 @@ test('downloadDag maps CarError to verification_failed and aborts the fetch', {
   await assertNoStaging(root)
 })
 
-test('the CAR reader passes through errors from its input stream', async () => {
+test('downloadDag propagates a response stream error and removes staging', async () => {
+  const root = await tempDir()
+  const output = join(root, 'out')
   const reset = new Error('connection reset')
-  const body = new Readable({
-    read() {
-      this.destroy(reset)
+  // MSW turns a broken server stream into EOF. Fail the client stream on read.
+  const body = new ReadableStream<Uint8Array>(
+    {
+      /** Fail only after downloadDag has prepared the staging directory. */
+      async pull(controller) {
+        assert.ok(
+          (await readdir(root)).some((name) =>
+            name.startsWith('.filecoin-partial-')
+          )
+        )
+        controller.error(reset)
+      },
     },
-  })
-  await assert.rejects(readGatewayCar(body, SP_URL), (error) => error === reset)
+    { highWaterMark: 0 }
+  )
+  await assert.rejects(
+    downloadDag({
+      url: SP_URL,
+      rootCid: RAW_ROOT,
+      output,
+      fetch: async () =>
+        new Response(body, { headers: { 'content-type': DFS_CAR_ACCEPT } }),
+    }),
+    (error) => error === reset
+  )
+  await assert.rejects(stat(output), { code: 'ENOENT' })
+  await assertNoStaging(root)
 })
 
 test('downloadDag cleans up staging when a download is cancelled mid-stream', async () => {
