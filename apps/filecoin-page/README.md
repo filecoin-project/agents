@@ -80,9 +80,9 @@ The `test` script runs three [Vitest](https://vitest.dev/) projects from `vitest
 
 - `node` tests the retrieval engine and shared code in Node.js.
 - `browser` repeats those tests in Chromium and renders components in [Vitest Browser Mode](https://vitest.dev/guide/browser/).
-- `worker` runs `test/worker.test.ts` in workerd with `@cloudflare/vitest-plugin`. The tests use `@msw/cloudflare` to mock the app shell returned by `ASSETS.fetch`.
+- `worker` runs `test/worker.test.ts` in workerd with `@cloudflare/vitest-plugin`. The tests mock the app shell that `ASSETS.fetch` returns.
 
-The `node` and `browser` projects use [`msw/vite`](https://mswjs.io/guides/integrations/vite) to intercept HTTP requests. Import `msw` from `test/helpers/msw.ts` and register handlers with `msw.use(...handlers)`. The helper resets them after each test.
+All three projects use [`iso-web/msw`](https://github.com/hugomrdias/iso-repo/tree/main/packages/iso-web) to select the MSW adapter for each runtime. Import `msw` from `test/helpers/msw.ts` and register handlers with `msw.use(...handlers)`. The helper rejects unhandled requests and resets handlers after each test. In Chromium, [`msw/vite`](https://mswjs.io/guides/integrations/vite) serves the service worker script.
 
 CI runs the `e2e` project as a separate [Turborepo](https://turborepo.dev/) task. The app's `turbo.json` makes that task wait for `build` because both write to the same directory.
 

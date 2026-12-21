@@ -20,7 +20,6 @@ export default defineConfig({
     silent: 'passed-only',
     projects: [
       {
-        plugins: [msw()],
         resolve: { alias },
         test: {
           name: 'node',
@@ -30,7 +29,9 @@ export default defineConfig({
         },
       },
       {
-        plugins: [react(), tailwindcss(), msw()],
+        plugins: [react(), tailwindcss(), msw({ mode: 'worker-only' })],
+        // Prebundle the browser adapter before Vitest loads the first test.
+        optimizeDeps: { include: ['iso-web/msw'] },
         resolve: { alias },
         test: {
           name: 'browser',
