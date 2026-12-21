@@ -2,7 +2,6 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { setupNetwork } from '@msw/cloudflare'
 import { http } from 'msw'
-import { afterAll, afterEach, beforeAll } from 'vitest'
 import { createApp } from '../src/app.ts'
 import type { Db, Row } from '../src/db.ts'
 import type { Bindings } from '../src/networks.ts'
@@ -77,9 +76,6 @@ network.configure({
     ),
   ],
 })
-beforeAll(() => network.enable())
-afterEach(() => network.resetHandlers())
-afterAll(() => network.disable())
 
 /** Rate limiter that always allows or always rejects. */
 export function fakeLimiter(success: boolean): RateLimit {
