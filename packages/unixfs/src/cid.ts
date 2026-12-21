@@ -95,6 +95,58 @@ export function toCidBytes(input: CidInput): Uint8Array {
   )
 }
 
+/** Internal `Cid` implementation with prototype IPLD link marker (`'/'`) and cached base32/base58 formatting. */
+class CidValue implements Cid {
+  readonly version: 0 | 1
+  readonly code: number
+  readonly multihash: MultihashDigest
+  readonly bytes: Uint8Array
+  #cached: string | undefined
+
+  constructor(
+    version: 0 | 1,
+    code: number,
+    multihash: MultihashDigest,
+    bytes: Uint8Array,
+    initialString?: string
+  ) {
+    this.version = version
+    this.code = code
+    this.multihash = multihash
+    this.bytes = bytes
+    this.#cached = initialString
+  }
+
+  /**
+   * Standard IPLD link marker (`cid['/'] === cid.bytes`) so third-party IPLD
+   * libraries recognizing `CID.asCID` accept our `Cid` at runtime without
+   * leaking an enumerable key into object inspection or deep-equality checks.
+   */
+  get '/'(): Uint8Array {
+    return this.bytes
+  }
+
+  toString(): string {
+    if (this.#cached === undefined) {
+      this.#cached =
+        this.version === 0
+          ? encodeBase58(this.bytes)
+          : encodeMultibase(this.bytes, 'base32')
+    }
+    return this.#cached
+  }
+}
+
+/**
+ * Return whether `input` is a {@link Cid} already constructed or validated by
+ * this package.
+ *
+ * @internal
+ */
+export function isValidatedCid(input: CidInput): input is Cid {
+  return input instanceof CidValue
+}
+
 function makeCid(
   version: 0 | 1,
   code: number,
@@ -102,25 +154,17 @@ function makeCid(
   bytes: Uint8Array,
   initialString?: string
 ): Cid {
-  let cached = initialString
-  const cid: Cid = {
-    version,
-    code,
-    multihash,
-    bytes,
-    toString(): string {
-      if (cached === undefined) {
-        cached =
-          version === 0 ? encodeBase58(bytes) : encodeMultibase(bytes, 'base32')
-      }
-      return cached
-    },
-  }
-  // Standard IPLD link marker (`cid['/'] === cid.bytes`) so third-party IPLD
-  // libraries recognizing `CID.asCID` accept our `Cid` at runtime without
-  // leaking an enumerable key into object inspection or deep-equality checks.
-  Object.defineProperty(cid, '/', { value: bytes })
-  return cid
+  return new CidValue(version, code, multihash, bytes, initialString)
+}
+
+/** Options for {@link decodeCidPrefix}. */
+export interface DecodeCidPrefixOptions {
+  /**
+   * Copy decoded CID bytes into a standalone `ArrayBuffer` so retaining the
+   * returned {@link Cid} (or its `multihash`) never pins a larger caller
+   * buffer. Defaults to `false`.
+   */
+  readonly copy?: boolean | undefined
 }
 
 /**
@@ -132,16 +176,19 @@ function makeCid(
  *
  * @param bytes - Buffer containing a binary CID at `offset`.
  * @param offset - Starting byte offset (defaults to `0`).
+ * @param options - Optional decoding behavior (such as copying CID bytes into an owned buffer).
  * @throws {UnixFSError} `invalid-cid` if the CID is empty, truncated, uses non-minimal varints, or has an unsupported version.
  */
 export function decodeCidPrefix(
   bytes: Uint8Array,
-  offset = 0
+  offset = 0,
+  options?: DecodeCidPrefixOptions
 ): { cid: Cid; nextOffset: number } {
   const len = bytes.length
   if (!Number.isInteger(offset) || offset < 0 || offset >= len) {
     throw new UnixFSError('invalid-cid', 'CID bytes cannot be empty')
   }
+  const copy = options?.copy === true
   const remaining = len - offset
   // Fast path: standard 36-byte CIDv1 with 1-byte codec and sha2-256.
   if (
@@ -152,13 +199,16 @@ export function decodeCidPrefix(
     bytes[offset + 3] === 0x20
   ) {
     const end = offset + 36
-    const cidBytes =
-      offset === 0 && end === len ? bytes : bytes.subarray(offset, end)
+    const cidBytes = copy
+      ? bytes.slice(offset, end)
+      : offset === 0 && end === len
+        ? bytes
+        : bytes.subarray(offset, end)
     const multihash: MultihashDigest = {
       code: SHA256_CODE,
       size: 32,
-      digest: bytes.subarray(offset + 4, end),
-      bytes: bytes.subarray(offset + 2, end),
+      digest: cidBytes.subarray(4),
+      bytes: cidBytes.subarray(2),
     }
     return {
       cid: makeCid(1, bytes[offset + 1] as number, multihash, cidBytes),
@@ -172,12 +222,15 @@ export function decodeCidPrefix(
     bytes[offset + 1] === 0x20
   ) {
     const end = offset + 34
-    const cidBytes =
-      offset === 0 && end === len ? bytes : bytes.subarray(offset, end)
+    const cidBytes = copy
+      ? bytes.slice(offset, end)
+      : offset === 0 && end === len
+        ? bytes
+        : bytes.subarray(offset, end)
     const multihash: MultihashDigest = {
       code: SHA256_CODE,
       size: 32,
-      digest: bytes.subarray(offset + 2, end),
+      digest: cidBytes.subarray(2),
       bytes: cidBytes,
     }
     return {
@@ -226,13 +279,16 @@ export function decodeCidPrefix(
         'CID multihash digest length exceeds buffer length'
       )
     }
-    const cidBytes =
-      offset === 0 && end === len ? bytes : bytes.subarray(offset, end)
+    const cidBytes = copy
+      ? bytes.slice(offset, end)
+      : offset === 0 && end === len
+        ? bytes
+        : bytes.subarray(offset, end)
     const multihash: MultihashDigest = {
       code: Number(hashCodeBig),
       size: digestLen,
-      digest: bytes.subarray(reader.pos, end),
-      bytes: bytes.subarray(mhStart, end),
+      digest: cidBytes.subarray(reader.pos - offset),
+      bytes: cidBytes.subarray(mhStart - offset),
     }
     return {
       cid: makeCid(1, Number(codecBig), multihash, cidBytes),
@@ -390,6 +446,28 @@ export function createCidV1(
   digest: Uint8Array,
   hashCode = SHA256_CODE
 ): Cid {
+  // Fast path: standard 36-byte CIDv1 with 1-byte codec and sha2-256 digest.
+  if (
+    hashCode === SHA256_CODE &&
+    digest.length === SHA256_LENGTH &&
+    codec >= 0 &&
+    codec < 0x80 &&
+    Number.isInteger(codec)
+  ) {
+    const bytes = new Uint8Array(36)
+    bytes[0] = 0x01
+    bytes[1] = codec
+    bytes[2] = SHA256_CODE
+    bytes[3] = SHA256_LENGTH
+    bytes.set(digest, 4)
+    const multihash: MultihashDigest = {
+      code: SHA256_CODE,
+      size: SHA256_LENGTH,
+      digest: bytes.subarray(4),
+      bytes: bytes.subarray(2),
+    }
+    return makeCid(1, codec, multihash, bytes)
+  }
   const mhPrefixLen = varintLength(hashCode) + varintLength(digest.length)
   const cidPrefixLen = 1 + varintLength(codec)
   const bytes = new Uint8Array(cidPrefixLen + mhPrefixLen + digest.length)
@@ -450,6 +528,7 @@ export async function hashBlock(
  * @param b - Second byte array.
  */
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a === b) return true
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false

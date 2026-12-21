@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs'
 import type { DataSetInfo } from '@filecoin-project/encryption/group-key'
 import {
   DataSetNotFoundError,
@@ -23,6 +22,7 @@ import type { App } from '../app.ts'
 import { fundingUrlFor } from '../auth/login.ts'
 import type { SessionKey } from '../auth/session.ts'
 import { ErrorCodes, notFound } from '../errors.ts'
+import { openFileStream } from './files.ts'
 import { createSecondaryCopyBackend } from './secondary-copy.ts'
 import {
   type CopyQuote,
@@ -30,6 +30,7 @@ import {
   type StorageBackend,
   toPlacement,
 } from './types.ts'
+import { uploadPieceStreaming } from './upload-streaming.ts'
 
 /**
  * Create the synapse-core storage backend for copies on Curio providers,
@@ -150,9 +151,9 @@ export function createSynapseBackend(
     },
 
     async upload({ serviceURL, path, size, pieceCid }) {
-      await SP.uploadPieceStreaming({
+      await uploadPieceStreaming({
         serviceURL,
-        data: createReadStream(path, { signal }),
+        data: openFileStream(path, 1024 * 1024, signal),
         size,
         pieceCid: Piece.from(pieceCid),
         signal,
@@ -161,8 +162,8 @@ export function createSynapseBackend(
     },
 
     async uploadStream({ serviceURL, data, size }) {
-      // Without `pieceCid`, synapse-core hashes the body as it sends it.
-      const result = await SP.uploadPieceStreaming({
+      // Without `pieceCid`, hash the body on the fly with native CommP.
+      const result = await uploadPieceStreaming({
         serviceURL,
         data,
         size,

@@ -8,7 +8,6 @@
  */
 
 import type { PieceMetadata } from '@filoz/keysmith'
-import * as fee from 'filecoin-encryption-envelope'
 import {
   emitInnerCar,
   type InnerCarPlan,
@@ -16,9 +15,9 @@ import {
 } from '../car/pack.ts'
 import { errorCode } from '../errors.ts'
 import { checkGroup } from '../group-key.ts'
-import { type ByteSource, guarded, toStream } from '../internal/bytes.ts'
-import { CAR_CONTENT_TYPE } from '../internal/constants.ts'
+import type { ByteSource } from '../internal/bytes.ts'
 import { EncryptionError } from '../internal/error-classes.ts'
+import { createConcurrentEncryptStream } from '../internal/fee-stream.ts'
 import { type NewPieceKey, newPieceKey, type WriteKeyOptions } from '../keys.ts'
 
 /**
@@ -91,27 +90,19 @@ export async function encrypt(
     // A wallet that refused to sign, or a key Keysmith refused, has no code of its own.
     throw encryptFailed(error)
   }
-  let pair: ReadableWritablePair<Uint8Array, Uint8Array>
-  try {
-    pair = fee.encrypt({
-      cek: key.cek,
-      contentLength: options.contentLength,
-      contentType: CAR_CONTENT_TYPE,
-      appMetadata: key.labels,
-    })
-  } catch (error) {
-    key.cek.fill(0)
-    throw encryptFailed(error)
-  }
   let envelope: ReadableStream<Uint8Array>
   try {
-    envelope = guarded(
-      toStream(plaintext).pipeThrough(pair),
-      () => key.cek.fill(0),
-      encryptFailed
-    )
+    envelope = await createConcurrentEncryptStream(plaintext, {
+      cek: key.cek,
+      contentLength: options.contentLength,
+      appMetadata: key.labels,
+      onEnd: () => {
+        key.cek.fill(0)
+      },
+      mapError: encryptFailed,
+    })
   } catch (error) {
-    // A locked plaintext stream throws here, before the guard owns the key.
+    // A locked plaintext stream or invalid option throws here, before the stream owns the key.
     key.cek.fill(0)
     throw encryptFailed(error)
   }

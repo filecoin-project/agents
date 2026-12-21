@@ -39,6 +39,7 @@ import {
   inspectEncrypted,
   MAX_ENCRYPTED_BYTES,
   planEncrypted,
+  stageEncrypted,
 } from '../src/storage/encrypt.ts'
 import {
   CAR_DATA_SET_METADATA,
@@ -934,5 +935,35 @@ describe('staging an encrypted put', () => {
       planEncrypted(source, undefined, 'calibration', { signal: stop.signal }),
       { name: 'AbortError' }
     )
+  })
+
+  test('planOuter surfaces its own invalid_input error and removes the staging directory when maxSize is exceeded', async () => {
+    const credentials = await holder()
+    const dir = await tempDir()
+    const file = join(dir, 'payload.bin')
+    await writeFile(file, new Uint8Array(2 * 1024 * 1024 + 123).fill(7))
+    const source = await inspectEncrypted(file, {})
+    const plan = await planEncrypted(source, undefined, 'calibration')
+    const staging = join(dir, 'stage-oversized')
+
+    await assert.rejects(
+      stageEncrypted({
+        source,
+        plan,
+        dir: staging,
+        credentials,
+        dataSets: [],
+        group: undefined,
+        network: 'calibration',
+        planOuter: { maxSize: 1024 },
+      }),
+      (error) => {
+        assert.ok(isCliError(error))
+        assert.equal(error.code, 'invalid_input')
+        assert.match(error.message, /larger than 1024 bytes/)
+        return true
+      }
+    )
+    await assert.rejects(stat(staging), { code: 'ENOENT' })
   })
 })

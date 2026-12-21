@@ -10,7 +10,13 @@
  * @module
  */
 
-import { type Cid, type CidInput, decodeCid, toCidBytes } from './cid.ts'
+import {
+  type Cid,
+  type CidInput,
+  decodeCid,
+  isValidatedCid,
+  toCidBytes,
+} from './cid.ts'
 import { UnixFSError } from './errors.ts'
 import { toUint64, varintLength, writeVarintFast } from './varint.ts'
 import {
@@ -297,7 +303,9 @@ export function encodeDagPb(
     const link = rawLinks[i] as PBLinkInput
     const hash = toCidBytes(link.hash)
     // Validate CID framing so encodeDagPb cannot emit a link that decodeDagPb rejects.
-    decodeCid(hash)
+    if (!isValidatedCid(link.hash)) {
+      decodeCid(hash)
+    }
     const nameBytes =
       link.name === undefined
         ? undefined

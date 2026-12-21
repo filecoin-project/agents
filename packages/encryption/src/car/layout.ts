@@ -465,12 +465,12 @@ export function layout(
     cid: Cid,
     tsize: number,
     path: string,
+    bytes: number,
     depth: number
   ): void => {
     visit()
     if (++entries > maxEntries)
       throw limit(`The inner CAR holds more than ${maxEntries} entries`)
-    const bytes = byteLength(path)
     if (bytes > MAX_PATH_BYTES)
       throw limit(`The inner CAR holds a path over ${MAX_PATH_BYTES} bytes`)
     // Counted before the path is kept, so the paths a reader holds stay within the budget.
@@ -504,7 +504,7 @@ export function layout(
         'not-unixfs',
         'Symlinks are not part of the profile'
       )
-    dir(cid, path, depth)
+    dir(cid, path, bytes, depth)
   }
 
   const named = (
@@ -512,6 +512,7 @@ export function layout(
     child: Cid,
     tsize: number,
     path: string,
+    pathByteLen: number,
     depth: number
   ): void => {
     if (isUnsafeName(name, options))
@@ -519,13 +520,22 @@ export function layout(
         'unsafe-name',
         'The inner CAR holds an unsafe entry name'
       )
-    if (byteLength(name) > MAX_NAME_BYTES)
+    const nameBytes = byteLength(name)
+    if (nameBytes > MAX_NAME_BYTES)
       throw limit(`The inner CAR holds a name over ${MAX_NAME_BYTES} bytes`)
-    entry(child, tsize, path === '' ? name : `${path}/${name}`, depth)
+    const nextPath = path === '' ? name : `${path}/${name}`
+    // `isUnsafeName` rejects unpaired surrogates, so UTF-8 byte lengths add across `/`.
+    const nextBytes = path === '' ? nameBytes : pathByteLen + 1 + nameBytes
+    entry(child, tsize, nextPath, nextBytes, depth)
   }
 
   // HAMT shards nest: a link named with only its 2-character bucket prefix is a sub-shard of the same directory.
-  const shard = (cid: Cid, path: string, depth: number): void => {
+  const shard = (
+    cid: Cid,
+    path: string,
+    pathByteLen: number,
+    depth: number
+  ): void => {
     visit()
     const below = descend(depth)
     if (cid.code !== DAG_PB_CODEC)
@@ -535,12 +545,25 @@ export function layout(
       throw new InnerCarError('not-unixfs', 'A shard link is not a shard')
     for (const link of links) {
       const name = (link.name ?? '').slice(2)
-      if (name === '') shard(link.hash, path, below)
-      else named(name, link.hash, Number(link.tsize ?? 0n), path, below)
+      if (name === '') shard(link.hash, path, pathByteLen, below)
+      else
+        named(
+          name,
+          link.hash,
+          Number(link.tsize ?? 0n),
+          path,
+          pathByteLen,
+          below
+        )
     }
   }
 
-  const dir = (cid: Cid, path: string, depth: number): void => {
+  const dir = (
+    cid: Cid,
+    path: string,
+    pathByteLen: number,
+    depth: number
+  ): void => {
     visit()
     const below = descend(depth)
     const { links, unixfs } = node(cid)
@@ -559,14 +582,21 @@ export function layout(
     }
     // The shard is this directory's own node: it starts at the directory's depth.
     if (unixfs.type === 'hamt-sharded-directory') {
-      shard(cid, path, depth)
+      shard(cid, path, pathByteLen, depth)
       return
     }
     for (const link of links)
-      named(link.name ?? '', link.hash, Number(link.tsize ?? 0n), path, below)
+      named(
+        link.name ?? '',
+        link.hash,
+        Number(link.tsize ?? 0n),
+        path,
+        pathByteLen,
+        below
+      )
   }
 
-  dir(root, '', 0)
+  dir(root, '', 0, 0)
 
   for (const placement of leaves) {
     placement.offset = pos

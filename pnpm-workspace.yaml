@@ -50,6 +50,15 @@ overrides:
   zod: "catalog:"
 
 minimumReleaseAgeExclude:
+  - "@hugomrdias/commp-native-darwin-arm64@0.3.0"
+  - "@hugomrdias/commp-native-darwin-x64@0.3.0"
+  - "@hugomrdias/commp-native-linux-arm64-gnu@0.3.0"
+  - "@hugomrdias/commp-native-linux-arm64-musl@0.3.0"
+  - "@hugomrdias/commp-native-linux-x64-gnu@0.3.0"
+  - "@hugomrdias/commp-native-linux-x64-musl@0.3.0"
+  - "@hugomrdias/commp-native-win32-x64-msvc@0.3.0"
+  - "@hugomrdias/commp-native@0.3.0"
+  - "@hugomrdias/commp-wasm@0.2.0"
   - "@typescript/typescript-aix-ppc64@7.1.2"
   - "@typescript/typescript-android-arm64@7.1.2"
   - "@typescript/typescript-darwin-arm64@7.1.2"

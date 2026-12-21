@@ -999,4 +999,29 @@ describe('readAuthenticatedHeader', () => {
       'not-encrypted'
     )
   })
+
+  test('round-trips a multi-chunk envelope concurrently, interoperates with FEE, and rejects mid-stream tampering', async () => {
+    // 10 FEE chunks (> CRYPTO_CONCURRENCY=8) so concurrent prefetch windows wrap.
+    const big = new Uint8Array(randomBytes(CHUNK_SIZE * 10 + 777))
+    const { bytes } = await sealTree({ 'big.bin': big }, owner)
+
+    // Must decrypt identically via upstream `fee.decrypt` directly.
+    const feePlain = await collect(
+      streamOf(bytes).pipeThrough(fee.decrypt(ownerKeyResolver(OWNER)))
+    )
+    const ourPlain = await collect(
+      decrypt(streamOf(bytes), ownerKeyResolver(OWNER))
+    )
+    assert.ok(sameBytes(ourPlain, feePlain))
+
+    // Full decryptToSink round-trip.
+    const { sink } = await open(bytes, owner)
+    assert.ok(sameBytes(sink.files.get('big.bin') as Uint8Array, big))
+
+    // Tamper with a byte deep inside chunk 6 (well past chunk 0).
+    const tampered = bytes.slice()
+    const offset = CHUNK_SIZE * 6 + 1234
+    tampered[offset] = (tampered[offset] ?? 0) ^ 0x80
+    await fails(open(tampered, owner), 'wrong-key-or-modified')
+  })
 })

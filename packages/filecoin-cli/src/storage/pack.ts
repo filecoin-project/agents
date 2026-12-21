@@ -1,4 +1,4 @@
-import { createReadStream, type Stats } from 'node:fs'
+import type { Stats } from 'node:fs'
 import { lstat, readdir } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import {
@@ -12,6 +12,7 @@ import {
 } from '@filecoin-project/unixfs'
 import { CliError } from 'clipact'
 import { ErrorCodes, invalidInput } from '../errors.ts'
+import { openFileStream } from './files.ts'
 
 /**
  * The single UnixFS profile used for every CAR: IPIP-499
@@ -162,15 +163,33 @@ export async function listEntries(
   const files: PackEntry[] = []
   const directories: string[] = []
   const unsupported: UnsupportedEntry[] = []
+  /** Maximum `lstat` calls in flight per directory walk. */
+  const STAT_CONCURRENCY = 64
   /** Add the entries under `dir` to the lists, depth first. */
   async function walk(dir: string): Promise<void> {
     options.signal?.throwIfAborted()
-    const names = (await readdir(dir)).sort()
-    for (const name of names) {
+    const names = (await readdir(dir))
+      .filter((name) => options.includeHidden || !name.startsWith('.'))
+      .sort()
+    // Stat entries in bounded parallel batches while keeping sorted order.
+    const statsList: Stats[] = new Array(names.length)
+    for (let start = 0; start < names.length; start += STAT_CONCURRENCY) {
       options.signal?.throwIfAborted()
-      if (!options.includeHidden && name.startsWith('.')) continue
+      const end = Math.min(start + STAT_CONCURRENCY, names.length)
+      const batch = new Array<Promise<Stats>>(end - start)
+      for (let i = start; i < end; i++) {
+        batch[i - start] = lstat(join(dir, names[i] as string))
+      }
+      const resolved = await Promise.all(batch)
+      for (let i = 0; i < resolved.length; i++) {
+        statsList[start + i] = resolved[i] as Stats
+      }
+    }
+    for (let i = 0; i < names.length; i++) {
+      options.signal?.throwIfAborted()
+      const name = names[i] as string
+      const stats = statsList[i] as Stats
       const path = join(dir, name)
-      const stats = await lstat(path)
       const rel = relative(root, path).split(sep).join('/')
       const kind = unsupportedKind(name, stats)
       if (kind) {
@@ -219,13 +238,11 @@ export function* directoryCandidates(
     signal?.throwIfAborted()
     yield {
       path: `${name}/${file.path}`,
-      content: createReadStream(join(root, file.path), {
-        highWaterMark: Math.min(
-          Math.max(file.size, 1),
-          UNIXFS_V1_2025_CHUNK_SIZE
-        ),
-        ...(signal ? { signal } : {}),
-      }),
+      content: openFileStream(
+        join(root, file.path),
+        Math.min(Math.max(file.size, 1), UNIXFS_V1_2025_CHUNK_SIZE),
+        signal
+      ),
     }
   }
 }

@@ -370,6 +370,33 @@ export async function downloadDag(
   }
 }
 
+/** Maximum raw blocks verified or written concurrently during {@link downloadDag}. */
+const VERIFY_CONCURRENCY = 8
+
+/** Maximum single-block raw files written concurrently during {@link downloadDag}. */
+const SMALL_FILE_CONCURRENCY = 16
+
+/** Maximum raw block bytes queued for concurrent verification. */
+const VERIFY_MAX_BYTES = 8 * 1024 * 1024
+
+/** A raw leaf queued for concurrent verification (and parallel file write for single-block files). */
+type PendingRaw =
+  | {
+      kind: 'chunk'
+      role: { kind: 'chunk'; sink: Sink }
+      cid: Cid
+      bytes: Uint8Array
+      verified: Promise<void>
+    }
+  | {
+      kind: 'file'
+      path: string
+      cid: Cid
+      length: number
+      key: string
+      done: Promise<void>
+    }
+
 /**
  * The verifying walk of {@link downloadDag}: a stack of the blocks still
  * expected, in the depth-first order of the CAR. When `reuse` is set, it
@@ -399,6 +426,10 @@ class DagWalk {
   readonly #nodes = new Map<string, Uint8Array>()
   /** Finished whole files by the key of their root block. */
   readonly #files = new Map<string, { path: string; size: number }>()
+  /** Bounded ordered queue of raw leaves verifying (and small files writing) concurrently. */
+  readonly #pending: PendingRaw[] = []
+  readonly #pendingPaths = new Set<string>()
+  #pendingBytes = 0
 
   /** Start a walk that extracts `root` to `target`. */
   constructor(root: Cid, target: string, reuse: boolean, hooks: WalkHooks) {
@@ -422,6 +453,7 @@ class DagWalk {
       if (frame && (await this.#rebuild(frame))) continue
       // A gateway may send an identity block that the walk read inline.
       if (cid.multihash.code === IDENTITY_CODE) return
+      await this.#flushPending()
       if (frame) {
         throw invalid(
           `Expected block ${describe(frame.cid)}, got ${describe(cid)}.`
@@ -432,12 +464,69 @@ class DagWalk {
       )
     }
     this.#stack.pop()
+    if (cid.code === RAW_CODEC) {
+      if (frame.role.kind === 'chunk') {
+        const verified = assertBlock(cid, bytes)
+        verified.catch(() => undefined)
+        this.#pending.push({
+          kind: 'chunk',
+          role: frame.role,
+          cid,
+          bytes,
+          verified,
+        })
+        this.#pendingBytes += bytes.length
+        while (
+          this.#pending.length >= VERIFY_CONCURRENCY ||
+          this.#pendingBytes >= VERIFY_MAX_BYTES
+        ) {
+          await this.#flushOne()
+        }
+        return
+      }
+      if (frame.role.kind === 'entry' && !frame.role.root) {
+        const path = frame.role.path
+        if (this.#pendingPaths.has(path)) {
+          await this.#flushPending()
+        }
+        const key = this.#reuse ? keyOf(cid) : ''
+        const done = (async () => {
+          await assertBlock(cid, bytes)
+          const handle = await open(path, 'wx')
+          try {
+            await writeAll(handle, bytes)
+          } finally {
+            await handle.close()
+          }
+        })()
+        done.catch(() => undefined)
+        this.#pendingPaths.add(path)
+        this.#pending.push({
+          kind: 'file',
+          path,
+          cid,
+          length: bytes.length,
+          key,
+          done,
+        })
+        this.#pendingBytes += bytes.length
+        while (
+          this.#pending.length >= SMALL_FILE_CONCURRENCY ||
+          this.#pendingBytes >= VERIFY_MAX_BYTES
+        ) {
+          await this.#flushOne()
+        }
+        return
+      }
+    }
+    await this.#flushPending()
     await assertBlock(cid, bytes)
     await this.#visit(frame.role, cid, bytes)
   }
 
   /** Finish the walk; fails if the stream ended before the DAG did. */
   async end(): Promise<void> {
+    await this.#flushPending()
     for (;;) {
       await this.#settle()
       const frame = this.#stack.at(-1) as { cid: Cid; role: Role } | undefined
@@ -447,12 +536,56 @@ class DagWalk {
     }
   }
 
+  /** Drain the oldest pending raw block, verifying it before writing or recording it. */
+  async #flushOne(): Promise<void> {
+    const item = this.#pending.shift()
+    if (!item) return
+    if (item.kind === 'chunk') {
+      this.#pendingBytes -= item.bytes.length
+      await item.verified
+      const key = this.#reuse ? keyOf(item.cid) : ''
+      await this.#visitRaw(item.role, item.cid, item.bytes, key)
+      return
+    }
+    this.#pendingBytes -= item.length
+    this.#pendingPaths.delete(item.path)
+    await item.done
+    this.files++
+    this.bytes += item.length
+    if (this.#reuse) {
+      if (!this.#spans.has(item.key)) {
+        this.#spans.set(item.key, {
+          out: {
+            onDisk: true,
+            write: () => Promise.resolve(),
+            close: () => Promise.resolve(),
+            abort: () => Promise.resolve(),
+            read: (offset, length) => readAt(item.path, offset, length),
+          },
+          offset: 0,
+          length: item.length,
+        })
+      }
+      if (!this.#files.has(item.key)) {
+        this.#files.set(item.key, { path: item.path, size: item.length })
+      }
+    }
+  }
+
+  /** Drain every pending raw block in arrival order. */
+  async #flushPending(): Promise<void> {
+    while (this.#pending.length > 0) {
+      await this.#flushOne()
+    }
+  }
+
   /**
    * Rebuild the block on top of the stack from the output, if the walk
    * already wrote it. Returns whether it did.
    */
   async #rebuild(frame: { cid: Cid; role: Role }): Promise<boolean> {
     if (!this.#reuse) return false
+    await this.#flushPending()
     const key = keyOf(frame.cid)
     const { role } = frame
     const file = this.#files.get(key)
@@ -480,7 +613,17 @@ class DagWalk {
   /** Close any file left open by a failed walk, and fail a decryption. */
   async abort(reason: unknown): Promise<void> {
     this.#failed = true
-    await Promise.all([...this.#open].map((sink) => sink.out.abort(reason)))
+    const pending = this.#pending.splice(0)
+    this.#pendingPaths.clear()
+    this.#pendingBytes = 0
+    await Promise.all([
+      ...pending.map((item) =>
+        (item.kind === 'chunk' ? item.verified : item.done).catch(
+          () => undefined
+        )
+      ),
+      ...[...this.#open].map((sink) => sink.out.abort(reason)),
+    ])
     this.#open.clear()
   }
 
@@ -491,9 +634,11 @@ class DagWalk {
   async #settle(): Promise<void> {
     for (let frame = this.#stack.at(-1); frame; frame = this.#stack.at(-1)) {
       if ('close' in frame) {
+        await this.#flushPending()
         this.#stack.pop()
         await this.#close(frame.close)
       } else if (frame.cid.multihash.code === IDENTITY_CODE) {
+        await this.#flushPending()
         this.#stack.pop()
         await this.#visit(frame.role, frame.cid, frame.cid.multihash.digest)
       } else {

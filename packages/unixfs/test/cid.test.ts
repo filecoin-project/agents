@@ -4,6 +4,7 @@ import {
   createCidV1,
   DAG_PB_CODEC,
   decodeCid,
+  decodeCidPrefix,
   equalCidBytes,
   formatCid,
   IDENTITY_CODE,
@@ -258,5 +259,41 @@ describe('parseCid, formatCid, createCidV0, and toCidV0', () => {
     expectInvalidCid(() =>
       toCidV0(createCidV1(DAG_PB_CODEC, new Uint8Array(4), IDENTITY_CODE))
     )
+  })
+
+  it('copies CID bytes into an owned buffer when decodeCidPrefix copy is true', () => {
+    const digest = new Uint8Array(32).fill(0xab)
+    const cids = [
+      // 36-byte CIDv1 fast path
+      createCidV1(RAW_CODEC, digest),
+      // 34-byte CIDv0 fast path
+      createCidV0(digest),
+      // General varint path (multi-byte codec >= 0x80)
+      createCidV1(0x0129, digest),
+    ]
+
+    for (const expected of cids) {
+      const container = new Uint8Array(128)
+      const offset = 7
+      container.set(expected.bytes, offset)
+
+      const view = decodeCidPrefix(container, offset)
+      expect(view.nextOffset).toBe(offset + expected.bytes.length)
+      expect(view.cid.bytes.buffer).toBe(container.buffer)
+
+      const owned = decodeCidPrefix(container, offset, { copy: true })
+      expect(owned.nextOffset).toBe(offset + expected.bytes.length)
+      expect(owned.cid.bytes.buffer).not.toBe(container.buffer)
+      expect(owned.cid.bytes.byteLength).toBe(expected.bytes.length)
+      expect(owned.cid.bytes.buffer.byteLength).toBe(expected.bytes.length)
+      expect(owned.cid.multihash.bytes.buffer).toBe(owned.cid.bytes.buffer)
+      expect(owned.cid.multihash.digest.buffer).toBe(owned.cid.bytes.buffer)
+
+      // Mutating the original buffer must not alter the owned CID.
+      container.fill(0)
+      expect(owned.cid.toString()).toBe(expected.toString())
+      expect(owned.cid.bytes).toEqual(expected.bytes)
+      expect(owned.cid.multihash.digest).toEqual(digest)
+    }
   })
 })

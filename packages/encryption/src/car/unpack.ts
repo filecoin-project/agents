@@ -170,6 +170,24 @@ class SectionReader {
 
   /** Read an unsigned CAR varint, or undefined at a clean end of stream. */
   async readVarint(): Promise<[value: number, bytes: Uint8Array] | undefined> {
+    if (this.#pos < this.#chunk.length) {
+      const b0 = this.#chunk[this.#pos] as number
+      if (b0 < 0x80) {
+        const bytes = new Uint8Array(1)
+        bytes[0] = b0
+        this.#pos++
+        return [b0, bytes]
+      }
+      const fast = readVarint(this.#chunk, this.#pos)
+      if (fast != null) {
+        const [value, len] = fast
+        const bytes = new Uint8Array(
+          this.#chunk.subarray(this.#pos, this.#pos + len)
+        )
+        this.#pos += len
+        return [value, bytes]
+      }
+    }
     const buf = new Uint8Array(VARINT_BYTES)
     let len = 0
     while (len < VARINT_BYTES) {
@@ -189,6 +207,12 @@ class SectionReader {
 
   /** Read up to `n` bytes into a fresh owned buffer without failing on EOF. */
   async readUpTo(n: number): Promise<Uint8Array> {
+    const avail = this.#chunk.length - this.#pos
+    if (avail >= n) {
+      const out = new Uint8Array(this.#chunk.subarray(this.#pos, this.#pos + n))
+      this.#pos += n
+      return out
+    }
     const out = new Uint8Array(n)
     let filled = 0
     while (filled < n && (await this.#refill())) {
@@ -203,6 +227,12 @@ class SectionReader {
   /** Fill `target` from `offset` to its end, throwing if the source ends short. */
   async readInto(target: Uint8Array, offset = 0): Promise<void> {
     let filled = offset
+    const need = target.length - filled
+    if (need > 0 && this.#chunk.length - this.#pos >= need) {
+      target.set(this.#chunk.subarray(this.#pos, this.#pos + need), filled)
+      this.#pos += need
+      return
+    }
     while (filled < target.length) {
       if (!(await this.#refill())) throw cutShort()
       const take = Math.min(
@@ -328,6 +358,12 @@ const overBudget = (maxBytes: number): InnerCarError =>
     `The inner CAR's metadata is over ${maxBytes} bytes`
   )
 
+/** Maximum leaf hashes verified concurrently during unpack. */
+const UNPACK_VERIFY_CONCURRENCY = 8
+
+/** Maximum leaf bytes queued for concurrent verification during unpack. */
+const UNPACK_VERIFY_MAX_BYTES = 8 * 1024 * 1024
+
 /** The body of {@link unpackInnerCar}, over the section reader. */
 async function unpackSections(
   reader: SectionReader,
@@ -387,75 +423,113 @@ async function unpackSections(
     await sink.begin(tree)
   }
 
+  interface PendingLeaf {
+    leaf: LeafPlacement
+    bytes: Uint8Array
+    verified: Promise<void>
+  }
+  const verifyQueue: PendingLeaf[] = []
+  let queuedBytes = 0
+  const flushOne = async (): Promise<void> => {
+    const item = verifyQueue.shift() as PendingLeaf
+    queuedBytes -= item.bytes.length
+    await item.verified
+    for (const target of item.leaf.targets) {
+      await sink.write(target.path, target.fileOffset, item.bytes)
+      bytesWritten += item.bytes.length
+    }
+  }
+  const flushAll = async (): Promise<void> => {
+    while (verifyQueue.length > 0) {
+      await flushOne()
+    }
+  }
+
   // The loop ends only once the source has: FEE verifies the final chunk at the end of its stream.
   // Reads stay inside the section, so nothing past the last one is pulled before the sink has it.
-  for (;;) {
-    const prefix = await reader.readVarint()
-    if (prefix == null) break
-    const [length, varintBytes] = prefix
-    const head = await reader.readUpTo(Math.min(length, CID_BYTES))
-    let cid: Cid
-    try {
-      cid = decodeCidPrefix(head).cid
-    } catch {
-      throw cutShort()
-    }
-    const blockLength = length - cid.bytes.length
-    const extra = head.subarray(cid.bytes.length)
-    const readBody = async (): Promise<Uint8Array> => {
-      const bytes = new Uint8Array(blockLength)
-      bytes.set(extra)
-      await reader.readInto(bytes, extra.length)
-      return bytes
-    }
-    if (cid.code === DAG_PB_CODEC) {
-      if (lay != null) {
+  try {
+    for (;;) {
+      const prefix = await reader.readVarint()
+      if (prefix == null) break
+      const [length, varintBytes] = prefix
+      const head = await reader.readUpTo(Math.min(length, CID_BYTES))
+      let cid: Cid
+      try {
+        cid = decodeCidPrefix(head).cid
+      } catch {
+        throw cutShort()
+      }
+      const blockLength = length - cid.bytes.length
+      const extra = head.subarray(cid.bytes.length)
+      const readBody = async (): Promise<Uint8Array> => {
+        const bytes = new Uint8Array(blockLength)
+        bytes.set(extra)
+        await reader.readInto(bytes, extra.length)
+        return bytes
+      }
+      if (cid.code === DAG_PB_CODEC) {
+        if (lay != null) {
+          throw new InnerCarError(
+            'not-metadata-first',
+            'A dag-pb block follows the first leaf: the CAR is not metadata-first'
+          )
+        }
+        metadataBytes += varintBytes.length + length
+        if (metadataBytes > maxMetadataBytes) throw overBudget(maxMetadataBytes)
+        const key = cid.toString()
+        if (nodes.has(key)) {
+          throw new InnerCarError(
+            'bad-tree',
+            'The inner CAR holds a dag-pb node twice'
+          )
+        }
+        const bytes = await readBody()
+        await verifyBlock(cid, bytes)
+        nodes.set(key, { cid, bytes })
+        arrived.push(key)
+        continue
+      }
+      if (cid.code !== RAW_CODEC)
         throw new InnerCarError(
-          'not-metadata-first',
-          'A dag-pb block follows the first leaf: the CAR is not metadata-first'
+          'bad-codec',
+          'The inner CAR holds a block of another codec'
+        )
+      if (lay == null) await startData(true)
+      const leaf = expected[next]
+      next++
+      if (leaf == null || !equalCidBytes(leaf.cid, cid)) {
+        await flushAll()
+        throw new InnerCarError(
+          'out-of-order',
+          'A leaf arrived out of order: the CAR is not metadata-first'
         )
       }
-      metadataBytes += varintBytes.length + length
-      if (metadataBytes > maxMetadataBytes) throw overBudget(maxMetadataBytes)
-      const key = cid.toString()
-      if (nodes.has(key)) {
+      // The layout caps a leaf at MAX_LEAF_BYTES, so this bounds what one read buffers.
+      if (blockLength !== leaf.len || blockLength > MAX_LEAF_BYTES) {
+        await flushAll()
         throw new InnerCarError(
           'bad-tree',
-          'The inner CAR holds a dag-pb node twice'
+          'A leaf has another size than its file node says'
         )
       }
       const bytes = await readBody()
-      await verifyBlock(cid, bytes)
-      nodes.set(key, { cid, bytes })
-      arrived.push(key)
-      continue
+      const verified = verifyBlock(cid, bytes)
+      verified.catch(() => undefined)
+      verifyQueue.push({ leaf, bytes, verified })
+      queuedBytes += bytes.length
+      while (
+        verifyQueue.length >= UNPACK_VERIFY_CONCURRENCY ||
+        queuedBytes >= UNPACK_VERIFY_MAX_BYTES ||
+        next === expected.length
+      ) {
+        if (verifyQueue.length === 0) break
+        await flushOne()
+      }
     }
-    if (cid.code !== RAW_CODEC)
-      throw new InnerCarError(
-        'bad-codec',
-        'The inner CAR holds a block of another codec'
-      )
-    if (lay == null) await startData(true)
-    const leaf = expected[next]
-    next++
-    if (leaf == null || !equalCidBytes(leaf.cid, cid)) {
-      throw new InnerCarError(
-        'out-of-order',
-        'A leaf arrived out of order: the CAR is not metadata-first'
-      )
-    }
-    // The layout caps a leaf at MAX_LEAF_BYTES, so this bounds what one read buffers.
-    if (blockLength !== leaf.len || blockLength > MAX_LEAF_BYTES)
-      throw new InnerCarError(
-        'bad-tree',
-        'A leaf has another size than its file node says'
-      )
-    const bytes = await readBody()
-    await verifyBlock(cid, bytes)
-    for (const target of leaf.targets) {
-      await sink.write(target.path, target.fileOffset, bytes)
-      bytesWritten += bytes.length
-    }
+    await flushAll()
+  } finally {
+    for (const item of verifyQueue) item.verified.catch(() => undefined)
+    verifyQueue.length = 0
   }
   // Only directories and empty files: no leaf ever arrived.
   if (lay == null) await startData(false)

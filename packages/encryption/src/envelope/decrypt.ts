@@ -12,7 +12,7 @@ import {
   type PieceMetadataView,
   readPieceMetadata,
 } from '@filoz/keysmith'
-import * as fee from 'filecoin-encryption-envelope'
+import type * as fee from 'filecoin-encryption-envelope'
 import {
   checkUnpackOptions,
   type UnpackOptions,
@@ -20,10 +20,11 @@ import {
   type UnpackSink,
   unpackInnerCar,
 } from '../car/unpack.ts'
-import { type ByteSource, guarded, toStream } from '../internal/bytes.ts'
-import { CAR_CONTENT_TYPE, NOT_ENCRYPTED } from '../internal/constants.ts'
+import { type ByteSource, toStream } from '../internal/bytes.ts'
+import { NOT_ENCRYPTED } from '../internal/constants.ts'
 import { toDecryptError } from '../internal/decrypt-error.ts'
 import { DecryptError } from '../internal/error-classes.ts'
+import { createConcurrentDecryptStream } from '../internal/fee-stream.ts'
 import { format1Message } from '../internal/format1.ts'
 import type { EnvelopeHeader } from './header.ts'
 
@@ -53,51 +54,7 @@ export function decrypt(
   resolveKey: fee.KeyResolver,
   options: DecryptOptions = {}
 ): ReadableStream<Uint8Array> {
-  let resolvedKey: Uint8Array | undefined
-  let resolved = false
-  let ended = false
-  const resolver: fee.KeyResolver = async (info, signal) => {
-    resolved = true
-    // FEE refuses any scheme but chunked before it calls a resolver.
-    if (info.contentType !== CAR_CONTENT_TYPE)
-      throw new DecryptError('not-encrypted', NOT_ENCRYPTED)
-    const key = await resolveKey(info, signal)
-    // The stream ended while the resolver ran: FEE discards this key, and nothing will zero it later.
-    if (ended || signal.aborted) {
-      key.fill(0)
-      throw new DecryptError('decrypt-failed', 'The decryption was cancelled')
-    }
-    resolvedKey = key
-    return key
-  }
-  const pair = fee.decrypt(
-    resolver,
-    options.signal == null ? undefined : { signal: options.signal }
-  )
-  let ciphertext: ReadableStream<Uint8Array>
-  try {
-    ciphertext = toStream(envelope).pipeThrough(pair)
-  } catch (error) {
-    // A locked envelope stream throws here, before any key exists.
-    throw toDecryptError(error)
-  }
-  return guarded(
-    ciphertext,
-    () => {
-      ended = true
-      resolvedKey?.fill(0)
-    },
-    (error) =>
-      !resolved &&
-      error instanceof fee.errors.InvalidCiphertextLengthError &&
-      !(error instanceof fee.errors.TruncatedCiphertextError) &&
-      !(error instanceof fee.errors.ExcessCiphertextError)
-        ? new DecryptError(
-            'wrong-key-or-modified',
-            'The encrypted upload is larger than the 64 GiB an upload can be'
-          )
-        : toDecryptError(error)
-  )
+  return createConcurrentDecryptStream(envelope, resolveKey, options.signal)
 }
 
 /**
