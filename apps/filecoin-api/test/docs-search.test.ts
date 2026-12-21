@@ -1,10 +1,7 @@
+import { http } from 'msw'
 import { describe, expect, it } from 'vitest'
-import {
-  DOCS_MCP_URL,
-  normalizeQuery,
-  parseRpcResponse,
-} from '../src/mcp/docs-search.ts'
-import { testApp } from './helpers.ts'
+import { DOCS_MCP_URL, parseRpcResponse } from '../src/mcp/docs-search.ts'
+import { network, testApp } from './helpers.ts'
 
 /** A `tools/call` request for `search_docs`. */
 function searchCall(query: string) {
@@ -30,24 +27,24 @@ const RESULT_TEXT =
 /** Fake GitBook MCP server that answers every call over SSE and records the requests. */
 function fakeGitBook(respond?: () => Response) {
   const calls: { url: string; body: unknown }[] = []
-  const docsFetch: typeof fetch = (input, init) => {
-    calls.push({
-      url: String(input),
-      body: JSON.parse(String(init?.body)),
+  network.use(
+    http.post(DOCS_MCP_URL, async ({ request }) => {
+      calls.push({ url: request.url, body: await request.json() })
+      if (respond) return respond()
+      const message = {
+        jsonrpc: '2.0',
+        id: 1,
+        result: { content: [{ type: 'text', text: RESULT_TEXT }] },
+      }
+      return new Response(
+        `event: message\ndata: ${JSON.stringify(message)}\n\n`,
+        {
+          headers: { 'Content-Type': 'text/event-stream' },
+        }
+      )
     })
-    if (respond) return Promise.resolve(respond())
-    const message = {
-      jsonrpc: '2.0',
-      id: 1,
-      result: { content: [{ type: 'text', text: RESULT_TEXT }] },
-    }
-    return Promise.resolve(
-      new Response(`event: message\ndata: ${JSON.stringify(message)}\n\n`, {
-        headers: { 'Content-Type': 'text/event-stream' },
-      })
-    )
-  }
-  return { calls, docsFetch }
+  )
+  return calls
 }
 
 interface ToolResult {
@@ -56,13 +53,16 @@ interface ToolResult {
 
 describe('search_docs', () => {
   it('forwards the query to GitBook and returns its content', async () => {
-    const gitbook = fakeGitBook()
-    const { request } = testApp(undefined, {}, gitbook)
-    const res = await request('/mcp', searchCall('  Payment   RAILS forward '))
+    const calls = fakeGitBook()
+    const { request } = testApp()
+    const res = await request(
+      '/mcp',
+      searchCall('  Payment\n   RAILS forward ')
+    )
     const body = (await res.json()) as ToolResult
     expect(body.result.isError).toBeUndefined()
     expect(body.result.content).toEqual([{ type: 'text', text: RESULT_TEXT }])
-    expect(gitbook.calls).toEqual([
+    expect(calls).toEqual([
       {
         url: DOCS_MCP_URL,
         body: {
@@ -78,22 +78,12 @@ describe('search_docs', () => {
     ])
   })
 
-  it('answers equivalent queries from the cache', async () => {
-    const gitbook = fakeGitBook()
-    const { request } = testApp(undefined, {}, gitbook)
-    await request('/mcp', searchCall('cached docs query'))
-    const res = await request('/mcp', searchCall('Cached  DOCS query'))
-    const body = (await res.json()) as ToolResult
-    expect(body.result.content[0]?.text).toBe(RESULT_TEXT)
-    expect(gitbook.calls).toHaveLength(1)
-  })
-
-  it('shares cached search results across hostnames', async () => {
-    const gitbook = fakeGitBook()
-    const { request } = testApp(undefined, {}, gitbook)
+  it('shares cached results for equivalent queries across hostnames', async () => {
+    const calls = fakeGitBook()
+    const { request } = testApp()
     await request(
       'https://api.filecoin.io/mcp',
-      searchCall('cross-host docs query')
+      searchCall(' Cross-host   DOCS query ')
     )
     const res = await request(
       'https://api.filecoin.cloud/mcp',
@@ -101,12 +91,12 @@ describe('search_docs', () => {
     )
     const body = (await res.json()) as ToolResult
     expect(body.result.content[0]?.text).toBe(RESULT_TEXT)
-    expect(gitbook.calls).toHaveLength(1)
+    expect(calls).toHaveLength(1)
   })
 
   it('returns a tool error when GitBook fails, without caching it', async () => {
-    const failing = fakeGitBook(() => new Response('oops', { status: 500 }))
-    const { request } = testApp(undefined, {}, failing)
+    fakeGitBook(() => new Response('oops', { status: 500 }))
+    const { request } = testApp()
     const body = (await (
       await request('/mcp', searchCall('failing docs query'))
     ).json()) as ToolResult
@@ -115,20 +105,19 @@ describe('search_docs', () => {
       'docs_unavailable: Filecoin docs search is unavailable: GitBook returned 500'
     )
 
-    const gitbook = fakeGitBook()
-    const retry = testApp(undefined, {}, gitbook)
-    await retry.request('/mcp', searchCall('failing docs query'))
-    expect(gitbook.calls).toHaveLength(1)
+    const calls = fakeGitBook()
+    await request('/mcp', searchCall('failing docs query'))
+    expect(calls).toHaveLength(1)
   })
 
   it('rejects an empty query', async () => {
-    const gitbook = fakeGitBook()
-    const { request } = testApp(undefined, {}, gitbook)
+    const calls = fakeGitBook()
+    const { request } = testApp()
     const body = (await (
       await request('/mcp', searchCall('   '))
     ).json()) as ToolResult
     expect(body.result.isError).toBe(true)
-    expect(gitbook.calls).toHaveLength(0)
+    expect(calls).toHaveLength(0)
   })
 })
 
@@ -143,11 +132,5 @@ describe('parseRpcResponse', () => {
       id: 1,
       result: { content: [] },
     })
-  })
-})
-
-describe('normalizeQuery', () => {
-  it('trims, collapses whitespace and lowercases', () => {
-    expect(normalizeQuery('  Filecoin\n Pay  ')).toBe('filecoin pay')
   })
 })

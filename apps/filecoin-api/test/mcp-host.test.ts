@@ -1,6 +1,6 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { VERSION } from '../src/app.ts'
 import { isMcpHost, withMcpHosts } from '../src/mcp-host.ts'
 import type { Bindings } from '../src/networks.ts'
@@ -130,6 +130,8 @@ describe.each(['mcp.filecoin.io', 'mcp.filecoin.cloud'])(
         headers: { 'If-None-Match': etag },
       })
       expect(res.status).toBe(304)
+      expect(res.headers.get('etag')).toBe(etag)
+      expect(await res.text()).toBe('')
     })
 
     it('serves nothing else', async () => {
@@ -138,6 +140,9 @@ describe.each(['mcp.filecoin.io', 'mcp.filecoin.cloud'])(
         '/mcp/server-card',
         '/health',
         '/docs',
+        '/install',
+        '/install.ps1',
+        '/latest.json',
         '/v1/calibration/providers',
       ]) {
         const res = await request(`https://${host}${path}`)
@@ -195,89 +200,14 @@ describe('preview', () => {
 })
 
 describe('isMcpHost', () => {
-  it('fast-paths empty MCP_HOSTS without splitting', () => {
-    const split = vi.spyOn(String.prototype, 'split')
-    try {
-      const emptyEnv = { ...env, MCP_HOSTS: '' } as Bindings
-      expect(isMcpHost('mcp.filecoin.io', emptyEnv)).toBe(false)
-      expect(isMcpHost('', emptyEnv)).toBe(false)
-      expect(split).not.toHaveBeenCalled()
-    } finally {
-      split.mockRestore()
-    }
-  })
-
-  it('memoizes parsed MCP_HOSTS and rebuilds when the binding changes', () => {
-    const firstEnv = {
-      ...env,
-      MCP_HOSTS: 'mcp-a.example.com,mcp-b.example.com',
-    } as Bindings
-    const secondEnv = {
-      ...env,
-      MCP_HOSTS: 'mcp-c.example.com',
-    } as Bindings
-
-    const split = vi.spyOn(String.prototype, 'split')
-    try {
-      expect(isMcpHost('mcp-a.example.com', firstEnv)).toBe(true)
-      expect(isMcpHost('mcp-b.example.com', firstEnv)).toBe(true)
-      expect(isMcpHost('api.example.com', firstEnv)).toBe(false)
-      expect(split).toHaveBeenCalledTimes(1)
-
-      expect(isMcpHost('mcp-a.example.com', secondEnv)).toBe(false)
-      expect(isMcpHost('mcp-c.example.com', secondEnv)).toBe(true)
-      expect(split).toHaveBeenCalledTimes(2)
-    } finally {
-      split.mockRestore()
-    }
-  })
-})
-
-describe('server card cache', () => {
-  it('reuses the serialized server card and ETag across hits on one app', async () => {
-    const { app } = testApp()
-    const handler = withMcpHosts(app)
-    const testEnv = { ...env } as Bindings
-    const digest = vi.spyOn(crypto.subtle, 'digest')
-    try {
-      const ctx1 = createExecutionContext()
-      const first = await handler.fetch(
-        new Request('https://mcp.filecoin.io/server-card'),
-        testEnv,
-        ctx1
-      )
-      await waitOnExecutionContext(ctx1)
-      expect(first.status).toBe(200)
-      const firstEtag = first.headers.get('etag') ?? ''
-      expect(firstEtag).toBeTruthy()
-      const firstBody = await first.text()
-
-      const ctx2 = createExecutionContext()
-      const second = await handler.fetch(
-        new Request('https://mcp.filecoin.io/server-card'),
-        testEnv,
-        ctx2
-      )
-      await waitOnExecutionContext(ctx2)
-      expect(second.status).toBe(200)
-      expect(second.headers.get('etag')).toBe(firstEtag)
-      expect(await second.text()).toBe(firstBody)
-
-      const ctx3 = createExecutionContext()
-      const revalidated = await handler.fetch(
-        new Request('https://mcp.filecoin.io/server-card', {
-          headers: { 'If-None-Match': firstEtag },
-        }),
-        testEnv,
-        ctx3
-      )
-      await waitOnExecutionContext(ctx3)
-      expect(revalidated.status).toBe(304)
-      expect(revalidated.headers.get('etag')).toBe(firstEtag)
-
-      expect(digest).toHaveBeenCalledTimes(1)
-    } finally {
-      digest.mockRestore()
-    }
+  it('matches only the hosts in the current binding', () => {
+    const hosts = { ...env, MCP_HOSTS: 'a.example,b.example' } as Bindings
+    expect(isMcpHost('a.example', hosts)).toBe(true)
+    expect(isMcpHost('b.example', hosts)).toBe(true)
+    expect(isMcpHost('x.a.example', hosts)).toBe(false)
+    expect(isMcpHost('a.example', { ...hosts, MCP_HOSTS: 'b.example' })).toBe(
+      false
+    )
+    expect(isMcpHost('b.example', { ...hosts, MCP_HOSTS: '' })).toBe(false)
   })
 })

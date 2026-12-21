@@ -2,7 +2,8 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { createCidV1, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { calculate } from '@filoz/synapse-core/piece'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { http } from 'msw'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { parseRetrievalCid } from '../src/cid.ts'
 import type { Db, Row } from '../src/db.ts'
@@ -18,7 +19,7 @@ import { render, type Sql } from '../src/sql.ts'
 import {
   type FakeDbHandler,
   fakeLimiter,
-  ipniNotFound,
+  network,
   rows,
   testApp,
 } from './helpers.ts'
@@ -77,26 +78,19 @@ function fakeIpni(
   records: object[] = [],
   respond?: () => Response | Promise<Response>
 ) {
-  const calls: { url: string; accept: string | null; signal?: AbortSignal }[] =
-    []
-  const ipniFetch: typeof fetch = (input, init) => {
-    calls.push({
-      url: String(input),
-      accept: new Headers(init?.headers).get('accept'),
-      signal: init?.signal ?? undefined,
-    })
-    if (respond) return Promise.resolve(respond())
-    if (records.length === 0) {
-      return Promise.resolve(new Response('', { status: 404 }))
-    }
-    const body = records.map((r) => `${JSON.stringify(r)}\n`).join('')
-    return Promise.resolve(
-      new Response(body, {
+  const calls: Pick<Request, 'url' | 'headers' | 'signal'>[] = []
+  network.use(
+    http.get('*/routing/v1/providers/:cid', ({ request }) => {
+      calls.push(request)
+      if (respond) return respond()
+      if (!records.length) return new Response(null, { status: 404 })
+      const body = records.map((r) => `${JSON.stringify(r)}\n`).join('')
+      return new Response(body, {
         headers: { 'Content-Type': 'application/x-ndjson' },
       })
-    )
-  }
-  return { ipniFetch, calls }
+    })
+  )
+  return calls
 }
 
 /** A raw-codec IPFS CID no other test uses. */
@@ -110,10 +104,7 @@ function uniqueIpfsCid() {
  * Create an app backed by a strict `dbFactory` that counts opened/closed
  * clients and throws if a query runs on a client after `close()`.
  */
-function strictDbApp(
-  handler: FakeDbHandler,
-  ipniFetch: typeof fetch = ipniNotFound
-) {
+function strictDbApp(handler: FakeDbHandler) {
   let opened = 0
   let closed = 0
   const queries: string[] = []
@@ -136,7 +127,7 @@ function strictDbApp(
       },
     }
   }
-  const app = createApp({ dbFactory, ipniFetch })
+  const app = createApp({ dbFactory })
   const testEnv = { ...env } as Bindings
   async function request(path: string, init?: RequestInit) {
     const ctx = createExecutionContext()
@@ -328,8 +319,8 @@ describe('GET /get/{cid}', () => {
 
     it('redirects to the hinted provider without asking IPNI or caching it', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni()
-      const { request, fake } = testApp(hintOnly, {}, ipni)
+      const calls = fakeIpni()
+      const { request, fake } = testApp(hintOnly)
       const res = await request(
         `/get/${cid}?network=calibration&browser=true&provider=9&filename=a.bin`
       )
@@ -341,46 +332,44 @@ describe('GET /get/{cid}', () => {
       expect(res.headers.get('cache-control')).toBe(
         PROVIDER_REDIRECT_CACHE_CONTROL
       )
-      expect(ipni.calls).toHaveLength(0)
+      expect(calls).toHaveLength(0)
       expect(fake.queries.filter((q) => isProviderList(q.text))).toHaveLength(1)
 
       // The piece lookup runs again, and the provider list is cached.
       await request(`/get/${cid}?network=calibration&provider=9`)
       expect(fake.queries).toHaveLength(3)
-      expect(ipni.calls).toHaveLength(0)
+      expect(calls).toHaveLength(0)
     })
 
     it('prefers an indexed copy over the hint', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni()
-      const { request, fake } = testApp(() => [providerRow], {}, ipni)
+      const calls = fakeIpni()
+      const { request, fake } = testApp(() => [providerRow])
       const res = await request(`/get/${cid}?provider=9`)
       expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
       expect(res.headers.get('x-source')).toBe('index')
       expect(fake.queries).toHaveLength(1)
-      expect(ipni.calls).toHaveLength(0)
+      expect(calls).toHaveLength(0)
     })
 
     it('asks IPNI when the hinted provider is unknown or inactive', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni([
+      const calls = fakeIpni([
         peer(
           'p1',
           ['/dns/other.example/tcp/443/https'],
           ['transport-filecoin-piece-http']
         ),
       ])
-      const { request } = testApp(
-        (text) => (isProviderList(text) ? [activeRow('3', HINT_URL)] : []),
-        {},
-        ipni
+      const { request } = testApp((text) =>
+        isProviderList(text) ? [activeRow('3', HINT_URL)] : []
       )
       const res = await request(`/get/${cid}?provider=9`)
       expect(res.headers.get('location')).toBe(
         `https://other.example/piece/${cid}`
       )
       expect(res.headers.get('x-source')).toBe('ipni')
-      expect(ipni.calls).toHaveLength(1)
+      expect(calls).toHaveLength(1)
     })
 
     it('returns 404 when neither the hint nor IPNI knows the piece', async () => {
@@ -392,14 +381,14 @@ describe('GET /get/{cid}', () => {
 
     it('prefers a cached target over a provider hint', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni([
+      fakeIpni([
         peer(
           'p1',
           ['/dns/cached.example/tcp/443/https'],
           ['transport-filecoin-piece-http']
         ),
       ])
-      const { request } = testApp(hintOnly, {}, ipni)
+      const { request } = testApp(hintOnly)
       const first = await request(`/get/${cid}`)
       expect(first.headers.get('x-source')).toBe('ipni')
 
@@ -411,60 +400,45 @@ describe('GET /get/{cid}', () => {
       )
     })
 
-    it('opens one DB client and checks caches once on an unusable hint', async () => {
+    it('caches the IPNI fallback when a provider hint is unusable', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni([
+      const calls = fakeIpni([
         peer(
           'p1',
           ['/dns/other.example/tcp/443/https'],
           ['transport-filecoin-piece-http']
         ),
       ])
-      const app = strictDbApp(
-        (text) => (isProviderList(text) ? [activeRow('3', HINT_URL)] : []),
-        ipni.ipniFetch
+      const app = strictDbApp((text) =>
+        isProviderList(text) ? [activeRow('3', HINT_URL)] : []
       )
-      const matchSpy = vi.spyOn(caches.default, 'match')
-      try {
-        const res = await app.request(`/get/${cid}?provider=9`)
-        expect(res.status).toBe(302)
-        expect(res.headers.get('x-source')).toBe('ipni')
-        expect(res.headers.get('x-cache')).toBe('miss')
+      const res = await app.request(`/get/${cid}?provider=9`)
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe(
+        `https://other.example/piece/${cid}`
+      )
+      expect(res.headers.get('x-source')).toBe('ipni')
+      expect(res.headers.get('x-cache')).toBe('miss')
+      expect(app.opened).toBe(1)
+      expect(app.closed).toBe(1)
 
-        const targetKey = targetCacheKey('mainnet', parseRetrievalCid(cid))
-        const providersKey = providersCacheKey('mainnet')
-        const keys = matchSpy.mock.calls.map(([req]) =>
-          req instanceof Request ? req.url : String(req)
-        )
-        expect(keys.filter((k) => k === targetKey)).toHaveLength(1)
-        expect(keys.filter((k) => k === providersKey)).toHaveLength(1)
-        expect(app.opened).toBe(1)
-        expect(app.closed).toBe(1)
-      } finally {
-        matchSpy.mockRestore()
-      }
-
-      // The IPNI fallback result from the unusable hint was cached.
       const again = await app.request(`/get/${cid}?provider=9`)
       expect(again.headers.get('x-cache')).toBe('hit')
       expect(again.headers.get('x-source')).toBe('ipni')
-      expect(ipni.calls).toHaveLength(1)
+      expect(calls).toHaveLength(1)
     })
   })
 
   describe('IPNI', () => {
     it('redirects an IPFS CID the indexer lacks to a registry provider from IPNI', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([
+      const calls = fakeIpni([
         peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https']),
       ])
-      const { request, fake } = testApp(
-        (text) =>
-          isProviderList(text)
-            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
-            : [],
-        {},
-        ipni
+      const { request, fake } = testApp((text) =>
+        isProviderList(text)
+          ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+          : []
       )
       const res = await request(`/get/${cid}?format=car`)
       expect(res.status).toBe(302)
@@ -473,22 +447,22 @@ describe('GET /get/{cid}', () => {
       )
       expect(res.headers.get('x-source')).toBe('ipni')
       expect(res.headers.get('x-cache')).toBe('miss')
-      expect(ipni.calls[0]?.url).toBe(
+      expect(calls[0]?.url).toBe(
         `https://cid.contact/routing/v1/providers/${cid}`
       )
-      expect(ipni.calls[0]?.accept).toBe('application/x-ndjson')
+      expect(calls[0]?.headers.get('accept')).toBe('application/x-ndjson')
 
       const again = await request(`/get/${cid}`)
       expect(again.headers.get('x-cache')).toBe('hit')
       expect(again.headers.get('x-source')).toBe('ipni')
-      expect(ipni.calls).toHaveLength(1)
+      expect(calls).toHaveLength(1)
       expect(fake.queries).toHaveLength(2)
     })
 
     it('redirects to a provider outside the registry', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([peer('p1', ['/dns4/gw.example/tcp/8443/https'])])
-      const { request } = testApp(() => [], {}, ipni)
+      fakeIpni([peer('p1', ['/dns4/gw.example/tcp/8443/https'])])
+      const { request } = testApp(() => [])
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(
         `https://gw.example:8443/ipfs/${cid}`
@@ -497,21 +471,18 @@ describe('GET /get/{cid}', () => {
 
     it('ranks endorsed, then approved registry providers ahead of IPNI order', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([
+      fakeIpni([
         peer('p1', ['/dns/outside.example/tcp/443/https']),
         peer('p2', ['/dns/approved.example/tcp/443/https']),
         peer('p3', ['/dns/endorsed.example/tcp/443/https']),
       ])
-      const { request } = testApp(
-        (text) =>
-          isProviderList(text)
-            ? [
-                activeRow('5', 'https://endorsed.example', { endorsed: true }),
-                activeRow('4', 'https://approved.example', { approved: true }),
-              ]
-            : [],
-        {},
-        ipni
+      const { request } = testApp((text) =>
+        isProviderList(text)
+          ? [
+              activeRow('5', 'https://endorsed.example', { endorsed: true }),
+              activeRow('4', 'https://approved.example', { approved: true }),
+            ]
+          : []
       )
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(
@@ -521,7 +492,7 @@ describe('GET /get/{cid}', () => {
 
     it('skips providers without the transport or an https DNS address', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([
+      fakeIpni([
         peer('p1', ['/ip4/1.2.3.4/tcp/443/https']),
         peer('p2', ['/dns/plain.example/tcp/80/http']),
         peer(
@@ -531,14 +502,14 @@ describe('GET /get/{cid}', () => {
         ),
         peer('p4', ['/dns/ok.example/tcp/443/tls/http']),
       ])
-      const { request } = testApp(() => [], {}, ipni)
+      const { request } = testApp(() => [])
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(`https://ok.example/ipfs/${cid}`)
     })
 
     it('looks up PieceCIDs by the piece transport', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni([
+      fakeIpni([
         peer('p1', ['/dns/gateway.example/tcp/443/https']),
         peer(
           'p2',
@@ -546,7 +517,7 @@ describe('GET /get/{cid}', () => {
           ['transport-filecoin-piece-http']
         ),
       ])
-      const { request } = testApp(() => [], {}, ipni)
+      const { request } = testApp(() => [])
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(
         `https://piece.example/piece/${cid}`
@@ -555,20 +526,17 @@ describe('GET /get/{cid}', () => {
 
     it('keeps /piece for IPNI PieceCID answers that match a registry host', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni([
+      fakeIpni([
         peer(
           'p1',
           ['/dns/calib2.ezpdpz.net/tcp/443/https'],
           ['transport-filecoin-piece-http']
         ),
       ])
-      const { request } = testApp(
-        (text) =>
-          isProviderList(text)
-            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
-            : [],
-        {},
-        ipni
+      const { request } = testApp((text) =>
+        isProviderList(text)
+          ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+          : []
       )
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(
@@ -579,20 +547,20 @@ describe('GET /get/{cid}', () => {
 
     it(`reads at most ${IPNI_MAX_PROVIDERS} records`, async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([
+      fakeIpni([
         ...Array.from({ length: IPNI_MAX_PROVIDERS }, (_, i) =>
           peer(`p${i}`, [], [])
         ),
         peer('late', ['/dns/late.example/tcp/443/https']),
       ])
-      const { request } = testApp(() => [], {}, ipni)
+      const { request } = testApp(() => [])
       const res = await request(`/get/${cid}`)
       expect(res.status).toBe(404)
     })
 
     it('prefers the indexer and aborts the IPNI request', async () => {
       const cid = await uniquePieceCid()
-      const ipni = fakeIpni([
+      const calls = fakeIpni([
         peer(
           'p1',
           ['/dns/fast.example/tcp/443/https'],
@@ -603,18 +571,18 @@ describe('GET /get/{cid}', () => {
         new Promise<(typeof providerRow)[]>((resolve) =>
           setTimeout(() => resolve([providerRow]), 20)
         )
-      const { request, fake } = testApp(slowDb, {}, ipni)
+      const { request, fake } = testApp(slowDb)
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(`${SERVICE_URL}/public/${cid}`)
       expect(res.headers.get('x-source')).toBe('index')
-      expect(ipni.calls[0]?.signal?.aborted).toBe(true)
+      expect(calls[0]?.signal.aborted).toBe(true)
       expect(fake.queries).toHaveLength(1)
     })
 
     it('returns 502 without caching when IPNI fails', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([], () => new Response('down', { status: 500 }))
-      const { request } = testApp(() => [], {}, ipni)
+      const calls = fakeIpni([], () => new Response('down', { status: 500 }))
+      const { request } = testApp(() => [])
       const res = await request(`/get/${cid}`)
       expect(res.status).toBe(502)
       expect(await res.json()).toEqual({
@@ -624,39 +592,37 @@ describe('GET /get/{cid}', () => {
         },
       })
       await request(`/get/${cid}`)
-      expect(ipni.calls).toHaveLength(2)
+      expect(calls).toHaveLength(2)
     })
 
     it('returns 502 when the IPNI request throws', async () => {
       const cid = uniqueIpfsCid()
-      const ipniFetch: typeof fetch = () => Promise.reject(new Error('boom'))
-      const { request } = testApp(() => [], {}, { ipniFetch })
+      const calls = fakeIpni([], () => Response.error())
+      const { request } = testApp(() => [])
+
       const res = await request(`/get/${cid}`)
       expect(res.status).toBe(502)
+      expect(calls).toHaveLength(1)
     })
 
     it('uses IPNI_URL', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni()
-      const { request } = testApp(
-        () => [],
-        { IPNI_URL: 'https://ipni.example/base' },
-        ipni
-      )
+      const calls = fakeIpni()
+      const { request } = testApp(() => [], {
+        IPNI_URL: 'https://ipni.example/base',
+      })
       await request(`/get/${cid}`)
-      expect(ipni.calls[0]?.url).toBe(
+      expect(calls[0]?.url).toBe(
         `https://ipni.example/base/routing/v1/providers/${cid}`
       )
     })
 
     it('resolves through IPNI for a network without a database binding', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([peer('p1', ['/dns/gw.example/tcp/443/https'])])
-      const { request, fake } = testApp(
-        () => [],
-        { HYPERDRIVE_MAINNET: undefined },
-        ipni
-      )
+      fakeIpni([peer('p1', ['/dns/gw.example/tcp/443/https'])])
+      const { request, fake } = testApp(() => [], {
+        HYPERDRIVE_MAINNET: undefined,
+      })
       const res = await request(`/get/${cid}`)
       expect(res.headers.get('location')).toBe(`https://gw.example/ipfs/${cid}`)
       expect(fake.queries).toHaveLength(0)
@@ -664,15 +630,11 @@ describe('GET /get/{cid}', () => {
 
     it('opens one DB client on an indexer miss with cold activeProviders', async () => {
       const cid = uniqueIpfsCid()
-      const ipni = fakeIpni([
-        peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https']),
-      ])
-      const app = strictDbApp(
-        (text) =>
-          isProviderList(text)
-            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
-            : [],
-        ipni.ipniFetch
+      fakeIpni([peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https'])])
+      const app = strictDbApp((text) =>
+        isProviderList(text)
+          ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+          : []
       )
       const res = await app.request(`/get/${cid}`)
       expect(res.status).toBe(302)
@@ -686,14 +648,14 @@ describe('GET /get/{cid}', () => {
       const cid = uniqueIpfsCid()
       const ipniGate = Promise.withResolvers<Response>()
       const providersStarted = Promise.withResolvers<void>()
-      const ipni = fakeIpni([], () => ipniGate.promise)
+      fakeIpni([], () => ipniGate.promise)
       const app = strictDbApp((text) => {
         if (isProviderList(text)) {
           providersStarted.resolve()
           return Promise.reject(new Error('db failed'))
         }
         return []
-      }, ipni.ipniFetch)
+      })
 
       const pending = app.request(`/get/${cid}`)
       // activeProviders starts before IPNI finishes.
@@ -734,15 +696,11 @@ describe('GET /get/{cid}', () => {
           }
         )
       )
-      const ipni = fakeIpni([
-        peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https']),
-      ])
-      const app = strictDbApp(
-        (text) =>
-          isProviderList(text)
-            ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
-            : [],
-        ipni.ipniFetch
+      fakeIpni([peer('p1', ['/dns/calib2.ezpdpz.net/tcp/443/https'])])
+      const app = strictDbApp((text) =>
+        isProviderList(text)
+          ? [activeRow('2', 'https://calib2.ezpdpz.net/curio')]
+          : []
       )
       const res = await app.request(`/get/${cid}`)
       expect(res.status).toBe(302)

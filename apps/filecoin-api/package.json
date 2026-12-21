@@ -27,10 +27,12 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "catalog:",
-    "@cloudflare/vitest-plugin": "1.12.1",
+    "@cloudflare/vitest-plugin": "catalog:",
     "@filoz/synapse-core": "catalog:",
+    "@msw/cloudflare": "catalog:",
     "@types/node": "catalog:",
     "cf": "catalog:",
+    "msw": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"

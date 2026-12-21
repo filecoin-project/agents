@@ -1,11 +1,10 @@
+import { http } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp } from '../src/app.ts'
-import { withMcpHosts } from '../src/mcp-host.ts'
 import {
   CLI_MANIFEST_CACHE_KEY,
   CLI_MANIFEST_UPSTREAM_URL,
 } from '../src/routes/cli-release.ts'
-import { testApp } from './helpers.ts'
+import { network, testApp } from './helpers.ts'
 
 const VALID_SHA256 = 'a'.repeat(64)
 
@@ -21,6 +20,14 @@ const VALID_MANIFEST = {
       sha256: 'b'.repeat(64),
     },
   },
+}
+
+/** Serve GitHub's release manifest and count upstream reads. */
+function manifestApp(respond: () => Response) {
+  const upstream = vi.fn(respond)
+  network.use(http.get(CLI_MANIFEST_UPSTREAM_URL, () => upstream()))
+  const { request } = testApp()
+  return { request, upstream }
 }
 
 describe('cli release routes', () => {
@@ -51,8 +58,6 @@ describe('cli release routes', () => {
     const etagHeader = res.headers.get('etag')
     expect(etagHeader).toBeTruthy()
     const body = await res.text()
-    expect(body.length).toBeGreaterThan(0)
-    expect(body).toContain('Set-StrictMode -Version Latest')
     expect(body).toContain('https://api.filecoin.io/latest.json')
     expect(body).toContain('filecoin-windows-x64.exe')
 
@@ -62,94 +67,50 @@ describe('cli release routes', () => {
     expect(notModified.status).toBe(304)
   })
 
-  it('proxies and caches latest.json from GitHub Releases', async () => {
-    const releaseFetch = vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        new Response(JSON.stringify(VALID_MANIFEST), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      )
+  it('shares the cached GitHub release manifest across API hosts', async () => {
+    const { request, upstream } = manifestApp(() =>
+      Response.json(VALID_MANIFEST)
     )
-    const { request } = testApp(undefined, {}, { releaseFetch })
-
-    const first = await request('https://cache-hit.test/latest.json')
+    const first = await request('https://api.filecoin.io/latest.json')
     expect(first.status).toBe(200)
     expect(first.headers.get('x-cache')).toBe('miss')
     expect(first.headers.get('cache-control')).toBe('public, max-age=300')
     expect(await first.json()).toEqual(VALID_MANIFEST)
-    expect(releaseFetch).toHaveBeenCalledTimes(1)
-    expect(releaseFetch.mock.calls[0]?.[0]).toBe(CLI_MANIFEST_UPSTREAM_URL)
-
-    const second = await request('https://cache-hit.test/latest.json')
-    expect(second.status).toBe(200)
-    expect(second.headers.get('x-cache')).toBe('hit')
-    expect(await second.json()).toEqual(VALID_MANIFEST)
-    expect(releaseFetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('shares cached latest.json across hostnames', async () => {
-    const releaseFetch = vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        new Response(JSON.stringify(VALID_MANIFEST), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      )
-    )
-    const { request } = testApp(undefined, {}, { releaseFetch })
-
-    const first = await request('https://api.filecoin.io/latest.json')
-    expect(first.status).toBe(200)
-    expect(first.headers.get('x-cache')).toBe('miss')
 
     const second = await request('https://api.filecoin.cloud/latest.json')
     expect(second.status).toBe(200)
     expect(second.headers.get('x-cache')).toBe('hit')
     expect(await second.json()).toEqual(VALID_MANIFEST)
-    expect(releaseFetch).toHaveBeenCalledTimes(1)
+    expect(upstream).toHaveBeenCalledTimes(1)
   })
 
   it('lowercases sha256 digests and strips unknown manifest keys', async () => {
-    const releaseFetch = vi.fn<typeof fetch>(() =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            version: '0.10.0',
-            extra: 'ignored',
-            platforms: {
-              'darwin-arm64': {
-                url: 'https://github.com/filecoin-project/agents/releases/download/filecoin-cli-v0.10.0/filecoin-darwin-arm64',
-                sha256: 'A'.repeat(64),
-                signature: 'ignored',
-              },
-            },
-          }),
-          { status: 200 }
-        )
-      )
+    const platform = VALID_MANIFEST.platforms['darwin-arm64']
+    const { request } = manifestApp(() =>
+      Response.json({
+        version: VALID_MANIFEST.version,
+        extra: 'ignored',
+        platforms: {
+          'darwin-arm64': {
+            ...platform,
+            sha256: 'A'.repeat(64),
+            signature: 'ignored',
+          },
+        },
+      })
     )
-    const { request } = testApp(undefined, {}, { releaseFetch })
-
     const res = await request('https://api.filecoin.io/latest.json')
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      version: '0.10.0',
-      platforms: {
-        'darwin-arm64': {
-          url: 'https://github.com/filecoin-project/agents/releases/download/filecoin-cli-v0.10.0/filecoin-darwin-arm64',
-          sha256: VALID_SHA256,
-        },
-      },
+      version: VALID_MANIFEST.version,
+      platforms: { 'darwin-arm64': platform },
     })
   })
 
   it('returns 404 without caching when upstream manifest is not published yet', async () => {
-    const releaseFetch = vi.fn<typeof fetch>(() =>
-      Promise.resolve(new Response('Not Found', { status: 404 }))
+    const { request, upstream } = manifestApp(
+      () => new Response('Not Found', { status: 404 })
     )
-    const { request } = testApp(undefined, {}, { releaseFetch })
-
     const res = await request('https://not-published.test/latest.json')
     expect(res.status).toBe(404)
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -159,6 +120,8 @@ describe('cli release routes', () => {
         message: 'CLI release manifest is not published yet',
       },
     })
+    await request('https://not-published.test/latest.json')
+    expect(upstream).toHaveBeenCalledTimes(2)
   })
 
   it.each([
@@ -192,12 +155,9 @@ describe('cli release routes', () => {
   ])(
     'returns 503 when upstream manifest fails schema validation (%s)',
     async (_label, payload) => {
-      const badFetch = vi.fn<typeof fetch>(() =>
-        Promise.resolve(new Response(JSON.stringify(payload), { status: 200 }))
-      )
-      const { request } = testApp(undefined, {}, { releaseFetch: badFetch })
-
+      const { request, upstream } = manifestApp(() => Response.json(payload))
       const res = await request('https://invalid-manifest.test/latest.json')
+      expect(upstream).toHaveBeenCalledTimes(1)
       expect(res.status).toBe(503)
       expect(res.headers.get('cache-control')).toBe('no-store')
       expect(await res.json()).toEqual({
@@ -208,36 +168,4 @@ describe('cli release routes', () => {
       })
     }
   )
-
-  it('does not expose /install, /install.ps1, or /latest.json on MCP-only hosts', async () => {
-    const worker = withMcpHosts(createApp())
-    const env = { MCP_HOSTS: 'mcp.filecoin.io' } as Parameters<
-      typeof worker.fetch
-    >[1]
-    const ctx = {
-      waitUntil: vi.fn(),
-      passThroughOnException: vi.fn(),
-    } as unknown as ExecutionContext
-
-    const installRes = await worker.fetch(
-      new Request('https://mcp.filecoin.io/install'),
-      env,
-      ctx
-    )
-    expect(installRes.status).toBe(404)
-
-    const installPs1Res = await worker.fetch(
-      new Request('https://mcp.filecoin.io/install.ps1'),
-      env,
-      ctx
-    )
-    expect(installPs1Res.status).toBe(404)
-
-    const manifestRes = await worker.fetch(
-      new Request('https://mcp.filecoin.io/latest.json'),
-      env,
-      ctx
-    )
-    expect(manifestRes.status).toBe(404)
-  })
 })

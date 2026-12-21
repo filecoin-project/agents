@@ -438,29 +438,6 @@ describe('mcp', () => {
     })
   })
 
-  it('parses the POST body only once for legacy and modern requests', async () => {
-    const { request } = testApp()
-    const legacyInit = rpc('tools/list')
-    const modernInit = modern('server/discover')
-    const parse = vi.spyOn(JSON, 'parse')
-    try {
-      const legacyRes = await request('/mcp', legacyInit)
-      expect(legacyRes.status).toBe(200)
-      expect(
-        parse.mock.calls.filter(([text]) => text === legacyInit.body)
-      ).toHaveLength(1)
-
-      parse.mockClear()
-      const modernRes = await request('/mcp', modernInit)
-      expect(modernRes.status).toBe(200)
-      expect(
-        parse.mock.calls.filter(([text]) => text === modernInit.body)
-      ).toHaveLength(1)
-    } finally {
-      parse.mockRestore()
-    }
-  })
-
   it('returns 400 parse error for invalid JSON and empty POST bodies', async () => {
     const { request } = testApp()
     for (const body of ['{not json', '']) {

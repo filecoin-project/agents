@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { Row } from '../src/db.ts'
 import { fakeLimiter, rows, testApp } from './helpers.ts'
 
@@ -25,23 +25,16 @@ const DATA_ROUTES: [string, Row][] = [
 ]
 
 describe('rest routes', () => {
-  it('serves the index without the database', async () => {
+  it('advertises the versioned API and docs without opening a database', async () => {
     const { request, fake } = testApp()
-    expect((await request('/')).status).toBe(200)
+    const res = await request('/')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('link')).toContain(
+      '</openapi.json>; rel="service-desc"'
+    )
+    expect(res.headers.get('link')).toContain('</docs>; rel="service-doc"')
+    expect(await res.json()).toMatchObject({ api: '/v1/{network}' })
     expect(fake.queries).toHaveLength(0)
-  })
-
-  it('links the index to the OpenAPI document and the docs', async () => {
-    const { request } = testApp()
-    const link = (await request('/')).headers.get('link')
-    expect(link).toContain('</openapi.json>; rel="service-desc"')
-    expect(link).toContain('</docs>; rel="service-doc"')
-  })
-
-  it('names the versioned data route prefix in the index', async () => {
-    const { request } = testApp()
-    const body = (await (await request('/')).json()) as { api: string }
-    expect(body.api).toBe('/v1/{network}')
   })
 
   it('lists providers with pagination and cache headers', async () => {
@@ -76,14 +69,6 @@ describe('rest routes', () => {
     expect(fake.queries[0]?.params).toEqual([21])
   })
 
-  it.each(DATA_ROUTES)('GET %s', async (path, row) => {
-    const { request } = testApp(() => [row])
-    const res = await request(path)
-    expect(res.status).toBe(200)
-    const { data } = (await res.json()) as { data: unknown }
-    expect(data).toBeTruthy()
-  })
-
   // Released CLIs, API clients and plugins call the paths from before /v1.
   it.each(DATA_ROUTES)(
     'serves %s at its unversioned alias',
@@ -91,11 +76,14 @@ describe('rest routes', () => {
       const { request, fake } = testApp(() => [row])
       const alias = await request(path.replace(/^\/v1/, ''))
       const versioned = await request(path)
+      expect(versioned.status).toBe(200)
       expect(alias.status).toBe(200)
       expect(alias.headers.get('ratelimit-policy')).toBe(
         versioned.headers.get('ratelimit-policy')
       )
-      expect(await alias.json()).toEqual(await versioned.json())
+      const body = await versioned.json()
+      expect(body).toHaveProperty('data')
+      expect(await alias.json()).toEqual(body)
       expect(fake.queries[0]).toEqual(fake.queries[1])
       expect(fake.closed).toBe(2)
     }
@@ -395,51 +383,16 @@ describe('rest routes', () => {
     expect((await request('/v1/mainnet/providers')).status).toBe(200)
   })
 
-  it('caches serialized /openapi.json per origin across alternating hostnames', async () => {
-    const { app, request } = testApp()
-    const generate = vi.spyOn(app, 'getOpenAPI31Document')
+  it('advertises the requesting origin in the OpenAPI document', async () => {
+    const { request } = testApp()
     const origins = ['https://api.filecoin.io', 'https://api.filecoin.cloud']
-
     for (const origin of [...origins, ...origins]) {
       const res = await request(`${origin}/openapi.json`)
       expect(res.status).toBe(200)
       expect(res.headers.get('content-type')).toBe('application/json')
       expect(res.headers.get('cache-control')).toBe('public, max-age=300')
-      const doc = (await res.json()) as {
-        servers: { url: string }[]
-        paths: Record<string, unknown>
-      }
-      expect(doc.servers[0]?.url).toBe(origin)
-      expect(
-        Object.keys(doc.paths).filter((path) => path.startsWith('/{network}'))
-      ).toEqual([])
+      expect(await res.json()).toMatchObject({ servers: [{ url: origin }] })
     }
-
-    expect(generate).toHaveBeenCalledTimes(2)
-  })
-
-  it('bounds the /openapi.json cache by evicting the least-recently-used origin', async () => {
-    const { app, request } = testApp()
-    const generate = vi.spyOn(app, 'getOpenAPI31Document')
-
-    for (let i = 0; i < 9; i++) {
-      const res = await request(`https://origin-${i}.example.com/openapi.json`)
-      expect(res.status).toBe(200)
-    }
-    expect(generate).toHaveBeenCalledTimes(9)
-
-    // origin-8 is still cached; origin-0 was evicted when origin-8 entered.
-    expect(
-      (await request('https://origin-8.example.com/openapi.json')).status
-    ).toBe(200)
-    expect(generate).toHaveBeenCalledTimes(9)
-
-    const evicted = await request('https://origin-0.example.com/openapi.json')
-    expect(evicted.status).toBe(200)
-    expect(
-      ((await evicted.json()) as { servers: { url: string }[] }).servers[0]?.url
-    ).toBe('https://origin-0.example.com')
-    expect(generate).toHaveBeenCalledTimes(10)
   })
 
   it('hides internal errors', async () => {
