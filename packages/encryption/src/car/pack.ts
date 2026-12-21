@@ -675,104 +675,80 @@ export async function* emitInnerCar(
   }
 
   const leaves = plan.layout.leaves
-  if (source.concurrentReads === true) {
-    // Concurrent read + SHA-256 verification pipeline, yielding in exact layout order.
-    const inflight: { promise: Promise<Uint8Array>; bytes: number }[] = []
-    let inflightBytes = 0
-    const processLeaf = async (
-      leaf: (typeof leaves)[number]
-    ): Promise<Uint8Array> => {
-      const [target, ...repeats] = leaf.targets
-      if (target == null)
-        throw new InputError('bad-entries', 'A leaf has no file')
-      const { section, payload } = await readSection(
-        leaf.cid,
-        leaf.len,
-        target.path,
-        target.fileOffset
-      )
-      await Promise.all([
-        verifyDigest(leaf.cid, payload, target.path),
-        ...repeats.map(async (repeat) => {
-          const again = await readAt(repeat.path, repeat.fileOffset, leaf.len)
-          if (!equalBytes(again, payload)) throw changed(repeat.path)
-        }),
-      ])
-      return section
-    }
-    try {
-      for (const leaf of leaves) {
-        const promise = processLeaf(leaf)
-        promise.catch(() => undefined)
-        inflight.push({ promise, bytes: leaf.len })
-        inflightBytes += leaf.len
-        while (
-          inflight.length >= EMIT_READ_CONCURRENCY ||
-          (inflightBytes >= EMIT_MAX_AHEAD_BYTES && inflight.length > 0)
-        ) {
-          const head = inflight.shift() as (typeof inflight)[number]
-          inflightBytes -= head.bytes
-          const section = await head.promise
-          for (const out of pushOrFlush(section)) yield out
-        }
-      }
-      while (inflight.length > 0) {
-        const head = inflight.shift() as (typeof inflight)[number]
-        inflightBytes -= head.bytes
-        const section = await head.promise
-        for (const out of pushOrFlush(section)) yield out
-      }
-    } finally {
-      for (const item of inflight) item.promise.catch(() => undefined)
-      inflight.length = 0
-    }
-  } else {
-    // Sequential source reads (safe for sources that reuse one scratch buffer)
-    // overlapped with concurrent SHA-256 verification in exact layout order.
-    const inflight: { promise: Promise<Uint8Array>; bytes: number }[] = []
-    let inflightBytes = 0
-    try {
-      for (const leaf of leaves) {
-        const [target, ...repeats] = leaf.targets
-        if (target == null)
-          throw new InputError('bad-entries', 'A leaf has no file')
+  const concurrentReads = source.concurrentReads === true
+  const concurrencyLimit = concurrentReads
+    ? EMIT_READ_CONCURRENCY
+    : EMIT_HASH_CONCURRENCY
+  const startLeaf = async (
+    leaf: (typeof leaves)[number]
+  ): Promise<{ promise: Promise<Uint8Array> }> => {
+    const [target, ...repeats] = leaf.targets
+    if (target == null)
+      throw new InputError('bad-entries', 'A leaf has no file')
+    if (concurrentReads) {
+      const promise = (async () => {
         const { section, payload } = await readSection(
           leaf.cid,
           leaf.len,
           target.path,
           target.fileOffset
         )
-        // A leaf the input repeats is emitted once: each other place must still hold the same bytes.
-        for (const repeat of repeats) {
-          const again = await readAt(repeat.path, repeat.fileOffset, leaf.len)
-          if (!equalBytes(again, payload)) throw changed(repeat.path)
-        }
-        const promise = verifyDigest(leaf.cid, payload, target.path).then(
-          () => section
-        )
-        promise.catch(() => undefined)
-        inflight.push({ promise, bytes: leaf.len })
-        inflightBytes += leaf.len
-        while (
-          inflight.length >= EMIT_HASH_CONCURRENCY ||
-          (inflightBytes >= EMIT_MAX_AHEAD_BYTES && inflight.length > 0)
-        ) {
-          const head = inflight.shift() as (typeof inflight)[number]
-          inflightBytes -= head.bytes
-          const verified = await head.promise
-          for (const out of pushOrFlush(verified)) yield out
-        }
-      }
-      while (inflight.length > 0) {
+        await Promise.all([
+          verifyDigest(leaf.cid, payload, target.path),
+          ...repeats.map(async (repeat) => {
+            const again = await readAt(repeat.path, repeat.fileOffset, leaf.len)
+            if (!equalBytes(again, payload)) throw changed(repeat.path)
+          }),
+        ])
+        return section
+      })()
+      return { promise }
+    }
+    // Sequential source reads (safe for sources that reuse one scratch buffer)
+    // overlapped with concurrent SHA-256 verification.
+    const { section, payload } = await readSection(
+      leaf.cid,
+      leaf.len,
+      target.path,
+      target.fileOffset
+    )
+    // A leaf the input repeats is emitted once: each other place must still hold the same bytes.
+    for (const repeat of repeats) {
+      const again = await readAt(repeat.path, repeat.fileOffset, leaf.len)
+      if (!equalBytes(again, payload)) throw changed(repeat.path)
+    }
+    return {
+      promise: verifyDigest(leaf.cid, payload, target.path).then(() => section),
+    }
+  }
+
+  const inflight: { promise: Promise<Uint8Array>; bytes: number }[] = []
+  let inflightBytes = 0
+  try {
+    for (const leaf of leaves) {
+      const { promise } = await startLeaf(leaf)
+      promise.catch(() => undefined)
+      inflight.push({ promise, bytes: leaf.len })
+      inflightBytes += leaf.len
+      while (
+        inflight.length >= concurrencyLimit ||
+        (inflightBytes >= EMIT_MAX_AHEAD_BYTES && inflight.length > 0)
+      ) {
         const head = inflight.shift() as (typeof inflight)[number]
         inflightBytes -= head.bytes
-        const verified = await head.promise
-        for (const out of pushOrFlush(verified)) yield out
+        const section = await head.promise
+        for (const out of pushOrFlush(section)) yield out
       }
-    } finally {
-      for (const item of inflight) item.promise.catch(() => undefined)
-      inflight.length = 0
     }
+    while (inflight.length > 0) {
+      const head = inflight.shift() as (typeof inflight)[number]
+      inflightBytes -= head.bytes
+      const section = await head.promise
+      for (const out of pushOrFlush(section)) yield out
+    }
+  } finally {
+    for (const item of inflight) item.promise.catch(() => undefined)
+    inflight.length = 0
   }
 
   if (pendingBytes > 0) yield flush()

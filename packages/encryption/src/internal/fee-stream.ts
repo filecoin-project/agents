@@ -120,14 +120,17 @@ function asArrayBufferView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(bytes)
 }
 
+/** Async pull handle over a {@link ByteSource}. */
+interface SourceIterator {
+  next(): Promise<IteratorResult<Uint8Array>>
+  close(reason?: unknown): Promise<void>
+}
+
 /**
  * Acquire an async iterator over `source` synchronously so a locked
  * `ReadableStream` fails immediately before any stream or key work starts.
  */
-function openSourceIterator(source: ByteSource): {
-  next(): Promise<IteratorResult<Uint8Array>>
-  close(reason?: unknown): Promise<void>
-} {
+function openSourceIterator(source: ByteSource): SourceIterator {
   if (source instanceof ReadableStream) {
     const reader = source.getReader()
     let closed = false
@@ -160,58 +163,176 @@ function openSourceIterator(source: ByteSource): {
   }
 }
 
+/** Mutable cursor over an incoming byte buffer used by {@link takeBytes}. */
+interface BufferCursor {
+  buf: Uint8Array
+  pos: number
+}
+
 /**
- * Chunk framer pulling fixed-size chunks of `chunkSize` bytes from an async
- * byte source. Tracks total consumed bytes and determines `isLast` cleanly
- * without extra buffering.
+ * Assemble up to `targetLen` bytes from `cursor` (calling `refill` as needed),
+ * returning a zero-copy `subarray` when a full chunk is already buffered.
+ */
+async function takeBytes(
+  cursor: BufferCursor,
+  targetLen: number,
+  refill: () => Promise<boolean>
+): Promise<Uint8Array> {
+  const avail = cursor.buf.length - cursor.pos
+  if (avail >= targetLen) {
+    const slice = cursor.buf.subarray(cursor.pos, cursor.pos + targetLen)
+    cursor.pos += targetLen
+    return slice
+  }
+  const assembled = new Uint8Array(targetLen)
+  assembled.set(cursor.buf.subarray(cursor.pos), 0)
+  let filled = avail
+  cursor.pos = cursor.buf.length
+  while (filled < targetLen && (await refill())) {
+    const take = Math.min(targetLen - filled, cursor.buf.length - cursor.pos)
+    assembled.set(cursor.buf.subarray(cursor.pos, cursor.pos + take), filled)
+    cursor.pos += take
+    filled += take
+  }
+  return filled === targetLen ? assembled : assembled.subarray(0, filled)
+}
+
+/** One framed chunk with its final-chunk marker. */
+interface FramedChunk {
+  bytes: Uint8Array
+  isLast: boolean
+}
+
+/**
+ * Bounded ordered worker queue that prefetches framed chunks up to a caller-
+ * chosen concurrency limit and releases completed WebCrypto results in order.
+ */
+class OrderedChunkPipeline {
+  readonly #pullFrame: () => Promise<FramedChunk | undefined>
+  readonly #process: (frame: FramedChunk, index: number) => Promise<Uint8Array>
+  readonly #queue: { promise: Promise<Uint8Array>; isLast: boolean }[] = []
+  #chunkIndex = 0
+  #exhausted = false
+  #failed: { value: unknown } | undefined
+  #filling: Promise<void> | undefined
+
+  constructor(
+    pullFrame: () => Promise<FramedChunk | undefined>,
+    process: (frame: FramedChunk, index: number) => Promise<Uint8Array>
+  ) {
+    this.#pullFrame = pullFrame
+    this.#process = process
+  }
+
+  /** Start filling the queue up to `limit` items if not already running. */
+  ensureFilling(limit: number): Promise<void> {
+    if (
+      this.#filling === undefined &&
+      !this.#exhausted &&
+      this.#failed === undefined
+    ) {
+      this.#filling = this.#fill(limit).finally(() => {
+        this.#filling = undefined
+      })
+    }
+    return this.#filling ?? Promise.resolve()
+  }
+
+  async #fill(limit: number): Promise<void> {
+    while (
+      !this.#exhausted &&
+      this.#failed === undefined &&
+      this.#queue.length < limit
+    ) {
+      let frame: FramedChunk | undefined
+      try {
+        frame = await this.#pullFrame()
+      } catch (error) {
+        this.#failed = { value: error }
+        return
+      }
+      if (frame === undefined) {
+        this.#exhausted = true
+        return
+      }
+      const promise = this.#process(frame, this.#chunkIndex++)
+      promise.catch(() => undefined)
+      this.#queue.push({ promise, isLast: frame.isLast })
+      if (frame.isLast) {
+        this.#exhausted = true
+        return
+      }
+    }
+  }
+
+  /**
+   * Pull the next completed chunk in submission order. `refillLimit` controls
+   * whether filling resumes while awaiting the head (`0` waits until after).
+   */
+  async next(
+    limit: number,
+    refillLimit = limit
+  ): Promise<{ bytes: Uint8Array; isLast: boolean } | undefined> {
+    while (this.#queue.length === 0) {
+      if (this.#failed !== undefined) throw this.#failed.value
+      if (this.#exhausted) return undefined
+      await this.ensureFilling(limit)
+    }
+    const head = this.#queue.shift() as {
+      promise: Promise<Uint8Array>
+      isLast: boolean
+    }
+    if (refillLimit > 0 && !head.isLast) {
+      this.ensureFilling(refillLimit).catch(() => undefined)
+    }
+    const bytes = await head.promise
+    if (head.isLast) {
+      // Confirm no trailing error from the source before reporting EOF.
+      if (this.#filling !== undefined) await this.#filling
+      if (this.#failed !== undefined) throw this.#failed.value
+    }
+    return { bytes, isLast: head.isLast }
+  }
+
+  /** Stop prefetching and silence any queued promises on cancel. */
+  cancel(): void {
+    this.#exhausted = true
+    for (const item of this.#queue) item.promise.catch(() => undefined)
+    this.#queue.length = 0
+  }
+}
+
+/**
+ * Chunk framer pulling fixed-size plaintext chunks of `chunkSize` bytes from
+ * an async byte source while validating `expectedLength`.
  */
 class PullChunkFramer {
-  readonly #source: {
-    next(): Promise<IteratorResult<Uint8Array>>
-    close(reason?: unknown): Promise<void>
-  }
+  readonly #source: SourceIterator
   readonly #chunkSize: number
-  readonly #expectedLength: number | undefined
-  readonly #allowZeroByteChunk: boolean
-  #buf: Uint8Array | undefined
-  #pos = 0
+  readonly #expectedLength: number
+  readonly #cursor: BufferCursor = { buf: new Uint8Array(0), pos: 0 }
   #eof = false
   #consumed = 0
   #emitted = 0
 
   constructor(
-    source: {
-      next(): Promise<IteratorResult<Uint8Array>>
-      close(reason?: unknown): Promise<void>
-    },
+    source: SourceIterator,
     chunkSize: number,
-    expectedLength: number | undefined,
-    initialBytes?: Uint8Array,
-    allowZeroByteChunk = true
+    expectedLength: number
   ) {
     this.#source = source
     this.#chunkSize = chunkSize
     this.#expectedLength = expectedLength
-    this.#allowZeroByteChunk = allowZeroByteChunk
-    if (initialBytes !== undefined && initialBytes.length > 0) {
-      this.#buf = initialBytes
-      this.#pos = 0
-      this.#consumed = initialBytes.length
-    }
-  }
-
-  get consumed(): number {
-    return this.#consumed
   }
 
   async #refill(): Promise<boolean> {
-    while (this.#buf === undefined || this.#pos >= this.#buf.length) {
+    while (this.#cursor.pos >= this.#cursor.buf.length) {
       if (this.#eof) return false
       const step = await this.#source.next()
       if (step.done) {
         this.#eof = true
-        this.#buf = undefined
-        this.#pos = 0
+        this.#cursor.buf = new Uint8Array(0)
+        this.#cursor.pos = 0
         return false
       }
       const value = step.value
@@ -222,24 +343,18 @@ class PullChunkFramer {
       }
       if (value.length === 0) continue
       this.#consumed += value.length
-      this.#buf = value
-      this.#pos = 0
+      this.#cursor.buf = value
+      this.#cursor.pos = 0
       return true
     }
     return true
   }
 
-  /**
-   * Pull the next framed chunk, or `undefined` once the final chunk has been
-   * returned.
-   */
-  async next(): Promise<{ bytes: Uint8Array; isLast: boolean } | undefined> {
-    if (
-      this.#eof &&
-      (this.#buf === undefined || this.#pos >= this.#buf.length)
-    ) {
-      if (this.#emitted === 0 && this.#allowZeroByteChunk) {
-        if (this.#expectedLength !== undefined && this.#expectedLength !== 0) {
+  /** Pull the next framed plaintext chunk, or `undefined` after the final chunk. */
+  async next(): Promise<FramedChunk | undefined> {
+    if (!(await this.#refill())) {
+      if (this.#emitted === 0) {
+        if (this.#expectedLength !== 0) {
           throw new fee.errors.InvalidPlaintextLengthError(
             `Expected ${this.#expectedLength} bytes, got 0`
           )
@@ -250,61 +365,21 @@ class PullChunkFramer {
       return undefined
     }
 
-    const expected = this.#expectedLength
-    const chunkSize = this.#chunkSize
-
-    // Fill up to `chunkSize` bytes.
-    let bytes: Uint8Array
-    if (!(await this.#refill())) {
-      if (this.#emitted === 0 && this.#allowZeroByteChunk) {
-        if (expected !== undefined && expected !== 0) {
-          throw new fee.errors.InvalidPlaintextLengthError(
-            `Expected ${expected} bytes, got 0`
-          )
-        }
-        this.#emitted = 1
-        return { bytes: new Uint8Array(0), isLast: true }
-      }
-      return undefined
-    }
-
-    const firstBuf = this.#buf as Uint8Array
-    const firstAvail = firstBuf.length - this.#pos
-    if (firstAvail >= chunkSize) {
-      // Zero-copy slice directly from buffered chunk when full chunk is present.
-      bytes = firstBuf.subarray(this.#pos, this.#pos + chunkSize)
-      this.#pos += chunkSize
-    } else {
-      const assembled = new Uint8Array(chunkSize)
-      assembled.set(firstBuf.subarray(this.#pos), 0)
-      let filled = firstAvail
-      this.#pos = firstBuf.length
-      while (filled < chunkSize && (await this.#refill())) {
-        const cur = this.#buf as Uint8Array
-        const take = Math.min(chunkSize - filled, cur.length - this.#pos)
-        assembled.set(cur.subarray(this.#pos, this.#pos + take), filled)
-        this.#pos += take
-        filled += take
-      }
-      bytes = filled === chunkSize ? assembled : assembled.subarray(0, filled)
-    }
-
-    // Check if there are any more bytes after this chunk to decide `isLast`.
-    const hasMore = await this.#refill()
-    const isLast = !hasMore
+    const bytes = await takeBytes(this.#cursor, this.#chunkSize, () =>
+      this.#refill()
+    )
+    const isLast = !(await this.#refill())
     this.#emitted++
 
-    if (expected !== undefined) {
-      if (this.#consumed > expected) {
-        throw new fee.errors.InvalidPlaintextLengthError(
-          `Expected ${expected} bytes, received more`
-        )
-      }
-      if (isLast && this.#consumed !== expected) {
-        throw new fee.errors.InvalidPlaintextLengthError(
-          `Expected ${expected} bytes, got ${this.#consumed}`
-        )
-      }
+    if (this.#consumed > this.#expectedLength) {
+      throw new fee.errors.InvalidPlaintextLengthError(
+        `Expected ${this.#expectedLength} bytes, received more`
+      )
+    }
+    if (isLast && this.#consumed !== this.#expectedLength) {
+      throw new fee.errors.InvalidPlaintextLengthError(
+        `Expected ${this.#expectedLength} bytes, got ${this.#consumed}`
+      )
     }
 
     return { bytes, isLast }
@@ -339,7 +414,7 @@ export async function createConcurrentEncryptStream(
     appMetadata: options.appMetadata,
   })
   // Acquire the plaintext reader synchronously so a locked ReadableStream throws before returning.
-  let source: ReturnType<typeof openSourceIterator>
+  let source: SourceIterator
   try {
     source = openSourceIterator(plaintext)
   } catch (error) {
@@ -383,90 +458,38 @@ export async function createConcurrentEncryptStream(
     ['encrypt']
   )
 
-  const framer = new PullChunkFramer(
-    source,
-    chunkSize,
-    options.contentLength,
-    undefined,
-    true
+  const framer = new PullChunkFramer(source, chunkSize, options.contentLength)
+  let emittedBytes = headerBytes.length
+  const pipeline = new OrderedChunkPipeline(
+    async () => {
+      const frame = await framer.next()
+      if (frame === undefined) return undefined
+      emittedBytes += frame.bytes.length + FEE_TAG_SIZE
+      if (emittedBytes > FEE_MAX_ENCODED_OBJECT_SIZE) {
+        throw new fee.errors.InvalidCiphertextLengthError(
+          'Encrypted object exceeds 64 GiB limit'
+        )
+      }
+      return frame
+    },
+    async (frame, index) => {
+      const nonce = makeChunkNonce(baseNonce, index, frame.isLast)
+      const ct = await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv: nonce, additionalData, tagLength: 128 },
+        cekKey,
+        asArrayBufferView(frame.bytes)
+      )
+      return new Uint8Array(ct)
+    }
   )
+
   let ended = false
   const finish = (): void => {
     if (ended) return
     ended = true
     options.onEnd()
   }
-
   let headerSent = false
-  let chunkIndex = 0
-  let emittedBytes = headerBytes.length
-  let sourceExhausted = false
-  let fillPromise: Promise<void> | undefined
-  let failedError: { value: unknown } | undefined
-  const queue: { promise: Promise<Uint8Array>; isLast: boolean }[] = []
-
-  const encryptChunk = async (
-    bytes: Uint8Array,
-    index: number,
-    isLast: boolean
-  ): Promise<Uint8Array> => {
-    const nonce = makeChunkNonce(baseNonce, index, isLast)
-    const ct = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: nonce, additionalData, tagLength: 128 },
-      cekKey,
-      asArrayBufferView(bytes)
-    )
-    return new Uint8Array(ct)
-  }
-
-  const fillQueue = async (): Promise<void> => {
-    while (
-      !sourceExhausted &&
-      failedError === undefined &&
-      queue.length < CRYPTO_CONCURRENCY
-    ) {
-      let frame: { bytes: Uint8Array; isLast: boolean } | undefined
-      try {
-        frame = await framer.next()
-      } catch (error) {
-        failedError = { value: error }
-        return
-      }
-      if (frame === undefined) {
-        sourceExhausted = true
-        return
-      }
-      emittedBytes += frame.bytes.length + FEE_TAG_SIZE
-      if (emittedBytes > FEE_MAX_ENCODED_OBJECT_SIZE) {
-        failedError = {
-          value: new fee.errors.InvalidCiphertextLengthError(
-            'Encrypted object exceeds 64 GiB limit'
-          ),
-        }
-        return
-      }
-      const promise = encryptChunk(frame.bytes, chunkIndex++, frame.isLast)
-      promise.catch(() => undefined)
-      queue.push({ promise, isLast: frame.isLast })
-      if (frame.isLast) {
-        sourceExhausted = true
-        return
-      }
-    }
-  }
-
-  const ensureFilling = (): Promise<void> => {
-    if (
-      fillPromise === undefined &&
-      !sourceExhausted &&
-      failedError === undefined
-    ) {
-      fillPromise = fillQueue().finally(() => {
-        fillPromise = undefined
-      })
-    }
-    return fillPromise ?? Promise.resolve()
-  }
 
   return new ReadableStream<Uint8Array>(
     {
@@ -474,36 +497,21 @@ export async function createConcurrentEncryptStream(
         if (!headerSent) {
           headerSent = true
           // Kick off reading + encrypting the first batch while caller writes the header.
-          ensureFilling().catch(() => undefined)
+          pipeline.ensureFilling(CRYPTO_CONCURRENCY).catch(() => undefined)
           controller.enqueue(headerBytes)
           return
         }
         try {
-          while (queue.length === 0) {
-            if (failedError !== undefined) throw failedError.value
-            if (sourceExhausted) {
-              finish()
-              controller.close()
-              return
-            }
-            await ensureFilling()
-          }
-          const head = queue.shift() as {
-            promise: Promise<Uint8Array>
-            isLast: boolean
-          }
-          // Keep the pipeline topped up while awaiting the head chunk.
-          ensureFilling().catch(() => undefined)
-          const ciphertext = await head.promise
-          if (head.isLast) {
-            // Confirm no trailing error from the source before closing.
-            if (fillPromise !== undefined) await fillPromise
-            if (failedError !== undefined) throw failedError.value
+          const item = await pipeline.next(CRYPTO_CONCURRENCY)
+          if (item === undefined) {
             finish()
-            controller.enqueue(ciphertext)
             controller.close()
-          } else {
-            controller.enqueue(ciphertext)
+            return
+          }
+          controller.enqueue(item.bytes)
+          if (item.isLast) {
+            finish()
+            controller.close()
           }
         } catch (error) {
           finish()
@@ -512,10 +520,8 @@ export async function createConcurrentEncryptStream(
         }
       },
       async cancel(reason) {
-        sourceExhausted = true
+        pipeline.cancel()
         finish()
-        for (const item of queue) item.promise.catch(() => undefined)
-        queue.length = 0
         await source.close(reason).catch(() => undefined)
       },
     },
@@ -642,7 +648,7 @@ export function createConcurrentDecryptStream(
   resolveKey: fee.KeyResolver,
   signal?: AbortSignal
 ): ReadableStream<Uint8Array> {
-  let source: ReturnType<typeof openSourceIterator>
+  let source: SourceIterator
   try {
     source = openSourceIterator(envelope)
   } catch (error) {
@@ -693,30 +699,10 @@ export function createConcurrentDecryptStream(
         )
       : toDecryptError(error)
 
-  interface DecryptState {
-    cekKey: CryptoKey
-    additionalData: Uint8Array<ArrayBuffer>
-    baseNonce: Uint8Array
-    chunkSize: number
-    encryptedChunkSize: number
-    expectedCiphertext: number | undefined
-    headerLength: number
-    // Remaining bytes from the first chunk after the COSE header.
-    buf: Uint8Array
-    pos: number
-    eof: boolean
-    receivedCiphertext: number
-    chunkIndex: number
-    chunk0Done: boolean
-    sourceExhausted: boolean
-    failedError: { value: unknown } | undefined
-    fillPromise: Promise<void> | undefined
-    queue: { promise: Promise<Uint8Array>; isLast: boolean }[]
-  }
+  let pipeline: OrderedChunkPipeline | undefined
+  let chunk0Done = false
 
-  let state: DecryptState | undefined
-
-  const init = async (): Promise<DecryptState> => {
+  const init = async (): Promise<OrderedChunkPipeline> => {
     if (signal?.aborted) throw signal.reason
     const maxEnv = fee.constants.MAX_ENVELOPE_SIZE
     let headerBuf = new Uint8Array(1024)
@@ -762,8 +748,7 @@ export function createConcurrentDecryptStream(
         continue
       }
       headerLen = end
-      const consumed = end - filledBefore
-      rest = chunk.subarray(consumed)
+      rest = chunk.subarray(end - filledBefore)
     }
 
     const headerBytes = headerBuf.subarray(0, headerLen)
@@ -838,238 +823,150 @@ export function createConcurrentDecryptStream(
       })
     }
 
-    return {
-      cekKey,
-      additionalData: encodeEncStructure(
-        decoded.tag,
-        decoded.protectedHeader.bytes
-      ),
-      baseNonce: new Uint8Array(decoded.protectedHeader.iv),
-      chunkSize,
-      encryptedChunkSize: chunkSize + FEE_TAG_SIZE,
-      expectedCiphertext,
-      headerLength: headerLen,
-      buf: rest,
-      pos: 0,
-      eof: false,
-      receivedCiphertext: rest.length,
-      chunkIndex: 0,
-      chunk0Done: false,
-      sourceExhausted: false,
-      failedError: undefined,
-      fillPromise: undefined,
-      queue: [],
-    }
-  }
+    const additionalData = encodeEncStructure(
+      decoded.tag,
+      decoded.protectedHeader.bytes
+    )
+    const baseNonce = new Uint8Array(decoded.protectedHeader.iv)
+    const encryptedChunkSize = chunkSize + FEE_TAG_SIZE
+    const cursor: BufferCursor = { buf: rest, pos: 0 }
+    let eof = false
+    let receivedCiphertext = rest.length
+    let framedCount = 0
+    let done = false
 
-  const refillCiphertext = async (st: DecryptState): Promise<boolean> => {
-    while (st.pos >= st.buf.length) {
-      if (st.eof) return false
-      if (signal?.aborted) throw signal.reason
-      const step = await source.next()
-      if (step.done) {
-        st.eof = true
-        st.buf = new Uint8Array(0)
-        st.pos = 0
-        return false
-      }
-      const val = step.value
-      if (!(val instanceof Uint8Array)) {
-        throw new fee.errors.MalformedEnvelopeError('Expected Uint8Array chunk')
-      }
-      if (val.length === 0) continue
-      st.receivedCiphertext += val.length
-      if (
-        st.expectedCiphertext !== undefined &&
-        st.receivedCiphertext > st.expectedCiphertext
-      ) {
-        throw new fee.errors.ExcessCiphertextError(
-          'Ciphertext exceeds declared length'
-        )
-      }
-      if (
-        st.headerLength + st.receivedCiphertext >
-        FEE_MAX_ENCODED_OBJECT_SIZE
-      ) {
-        throw new fee.errors.InvalidCiphertextLengthError(
-          'Ciphertext exceeds 64 GiB limit'
-        )
-      }
-      st.buf = val
-      st.pos = 0
-      return true
-    }
-    return true
-  }
-
-  const pullCiphertextChunk = async (
-    st: DecryptState
-  ): Promise<{ bytes: Uint8Array; isLast: boolean } | undefined> => {
-    if (st.sourceExhausted) return undefined
-    const targetLen = st.encryptedChunkSize
-
-    if (!(await refillCiphertext(st))) {
-      // No bytes arrived for this chunk.
-      if (st.chunkIndex === 0) {
-        throw new fee.errors.TruncatedCiphertextError(
-          'Envelope has no ciphertext'
-        )
-      }
-      st.sourceExhausted = true
-      return undefined
-    }
-
-    let bytes: Uint8Array
-    const avail = st.buf.length - st.pos
-    if (avail >= targetLen) {
-      bytes = st.buf.subarray(st.pos, st.pos + targetLen)
-      st.pos += targetLen
-    } else {
-      const assembled = new Uint8Array(targetLen)
-      assembled.set(st.buf.subarray(st.pos), 0)
-      let filled = avail
-      st.pos = st.buf.length
-      while (filled < targetLen && (await refillCiphertext(st))) {
-        const take = Math.min(targetLen - filled, st.buf.length - st.pos)
-        assembled.set(st.buf.subarray(st.pos, st.pos + take), filled)
-        st.pos += take
-        filled += take
-      }
-      bytes = filled === targetLen ? assembled : assembled.subarray(0, filled)
-    }
-
-    // Check if this is the final chunk.
-    let isLast = false
-    if (bytes.length < targetLen) {
-      isLast = true
-    } else if (st.expectedCiphertext === undefined) {
-      // No declared plaintext_length: peek whether any more bytes exist.
-      const hasMore = await refillCiphertext(st)
-      isLast = !hasMore
-    } else {
-      const totalUsed = st.chunkIndex * targetLen + bytes.length
-      if (totalUsed === st.expectedCiphertext) {
-        // Confirm no surplus bytes follow the declared ciphertext end.
-        if (await refillCiphertext(st)) {
+    const refillCiphertext = async (): Promise<boolean> => {
+      while (cursor.pos >= cursor.buf.length) {
+        if (eof) return false
+        if (signal?.aborted) throw signal.reason
+        const step = await source.next()
+        if (step.done) {
+          eof = true
+          cursor.buf = new Uint8Array(0)
+          cursor.pos = 0
+          return false
+        }
+        const val = step.value
+        if (!(val instanceof Uint8Array)) {
+          throw new fee.errors.MalformedEnvelopeError(
+            'Expected Uint8Array chunk'
+          )
+        }
+        if (val.length === 0) continue
+        receivedCiphertext += val.length
+        if (
+          expectedCiphertext !== undefined &&
+          receivedCiphertext > expectedCiphertext
+        ) {
           throw new fee.errors.ExcessCiphertextError(
             'Ciphertext exceeds declared length'
           )
         }
+        if (headerLen + receivedCiphertext > FEE_MAX_ENCODED_OBJECT_SIZE) {
+          throw new fee.errors.InvalidCiphertextLengthError(
+            'Ciphertext exceeds 64 GiB limit'
+          )
+        }
+        cursor.buf = val
+        cursor.pos = 0
+        return true
+      }
+      return true
+    }
+
+    const pullCiphertextChunk = async (): Promise<FramedChunk | undefined> => {
+      if (done) return undefined
+      if (!(await refillCiphertext())) {
+        if (framedCount === 0) {
+          throw new fee.errors.TruncatedCiphertextError(
+            'Envelope has no ciphertext'
+          )
+        }
+        done = true
+        return undefined
+      }
+
+      const bytes = await takeBytes(
+        cursor,
+        encryptedChunkSize,
+        refillCiphertext
+      )
+      let isLast = false
+      if (bytes.length < encryptedChunkSize) {
         isLast = true
-      } else if (totalUsed > st.expectedCiphertext) {
-        throw new fee.errors.ExcessCiphertextError(
-          'Ciphertext exceeds declared length'
-        )
+      } else if (expectedCiphertext === undefined) {
+        isLast = !(await refillCiphertext())
+      } else {
+        const totalUsed = framedCount * encryptedChunkSize + bytes.length
+        if (totalUsed === expectedCiphertext) {
+          if (await refillCiphertext()) {
+            throw new fee.errors.ExcessCiphertextError(
+              'Ciphertext exceeds declared length'
+            )
+          }
+          isLast = true
+        } else if (totalUsed > expectedCiphertext) {
+          throw new fee.errors.ExcessCiphertextError(
+            'Ciphertext exceeds declared length'
+          )
+        }
       }
+
+      if (isLast) {
+        if (
+          expectedCiphertext !== undefined &&
+          receivedCiphertext < expectedCiphertext
+        ) {
+          throw new fee.errors.TruncatedCiphertextError(
+            'Ciphertext is shorter than declared'
+          )
+        }
+        if (bytes.length < FEE_TAG_SIZE) {
+          throw new fee.errors.InvalidCiphertextLengthError(
+            'Final chunk is shorter than authentication tag'
+          )
+        }
+        done = true
+      }
+      framedCount++
+      return { bytes, isLast }
     }
 
-    if (isLast) {
-      if (
-        st.expectedCiphertext !== undefined &&
-        st.receivedCiphertext < st.expectedCiphertext
-      ) {
-        throw new fee.errors.TruncatedCiphertextError(
-          'Ciphertext is shorter than declared'
-        )
+    return new OrderedChunkPipeline(
+      pullCiphertextChunk,
+      async (frame, index) => {
+        const nonce = makeChunkNonce(baseNonce, index, frame.isLast)
+        try {
+          const pt = await crypto.subtle.decrypt(
+            {
+              name: 'AES-GCM',
+              iv: nonce,
+              additionalData,
+              tagLength: 128,
+            },
+            cekKey,
+            asArrayBufferView(frame.bytes)
+          )
+          return new Uint8Array(pt)
+        } catch (cause) {
+          if (
+            cause !== null &&
+            typeof cause === 'object' &&
+            'name' in cause &&
+            cause.name === 'OperationError'
+          ) {
+            throw new fee.errors.AuthenticationError(
+              'AES-256-GCM authentication failed',
+              { cause }
+            )
+          }
+          throw new fee.errors.CryptoOperationError(
+            'AES-256-GCM decryption failed',
+            { cause }
+          )
+        }
       }
-      if (bytes.length < FEE_TAG_SIZE) {
-        throw new fee.errors.InvalidCiphertextLengthError(
-          'Final chunk is shorter than authentication tag'
-        )
-      }
-      st.sourceExhausted = true
-    }
-
-    return { bytes, isLast }
-  }
-
-  const decryptChunk = async (
-    st: DecryptState,
-    bytes: Uint8Array,
-    index: number,
-    isLast: boolean
-  ): Promise<Uint8Array> => {
-    const nonce = makeChunkNonce(st.baseNonce, index, isLast)
-    try {
-      const pt = await crypto.subtle.decrypt(
-        {
-          name: 'AES-GCM',
-          iv: nonce,
-          additionalData: st.additionalData,
-          tagLength: 128,
-        },
-        st.cekKey,
-        asArrayBufferView(bytes)
-      )
-      return new Uint8Array(pt)
-    } catch (cause) {
-      if (
-        cause !== null &&
-        typeof cause === 'object' &&
-        'name' in cause &&
-        cause.name === 'OperationError'
-      ) {
-        throw new fee.errors.AuthenticationError(
-          'AES-256-GCM authentication failed',
-          { cause }
-        )
-      }
-      throw new fee.errors.CryptoOperationError(
-        'AES-256-GCM decryption failed',
-        { cause }
-      )
-    }
-  }
-
-  const fillDecryptQueue = async (
-    st: DecryptState,
-    limit: number
-  ): Promise<void> => {
-    while (
-      !st.sourceExhausted &&
-      st.failedError === undefined &&
-      st.queue.length < limit
-    ) {
-      let frame: { bytes: Uint8Array; isLast: boolean } | undefined
-      try {
-        frame = await pullCiphertextChunk(st)
-      } catch (error) {
-        st.failedError = { value: error }
-        return
-      }
-      if (frame === undefined) {
-        st.sourceExhausted = true
-        return
-      }
-      const promise = decryptChunk(
-        st,
-        frame.bytes,
-        st.chunkIndex++,
-        frame.isLast
-      )
-      promise.catch(() => undefined)
-      st.queue.push({ promise, isLast: frame.isLast })
-      if (frame.isLast) {
-        st.sourceExhausted = true
-        return
-      }
-    }
-  }
-
-  const ensureDecryptFilling = (
-    st: DecryptState,
-    limit: number
-  ): Promise<void> => {
-    if (
-      st.fillPromise === undefined &&
-      !st.sourceExhausted &&
-      st.failedError === undefined
-    ) {
-      st.fillPromise = fillDecryptQueue(st, limit).finally(() => {
-        st.fillPromise = undefined
-      })
-    }
-    return st.fillPromise ?? Promise.resolve()
+    )
   }
 
   return new ReadableStream<Uint8Array>(
@@ -1077,48 +974,31 @@ export function createConcurrentDecryptStream(
       async pull(controller) {
         try {
           if (signal?.aborted) throw signal.reason
-          if (state === undefined) {
-            state = await init()
+          if (pipeline === undefined) {
+            pipeline = await init()
           }
-          const st = state
           for (;;) {
             // Authenticate chunk 0 alone before prefetching chunks 1+.
-            const limit = st.chunk0Done ? CRYPTO_CONCURRENCY : 1
-            while (st.queue.length === 0) {
-              if (st.failedError !== undefined) throw st.failedError.value
-              if (st.sourceExhausted) {
-                finish()
-                cleanupAbort()
-                controller.close()
-                return
-              }
-              await ensureDecryptFilling(st, limit)
-            }
-            const head = st.queue.shift() as {
-              promise: Promise<Uint8Array>
-              isLast: boolean
-            }
-            if (st.chunk0Done && !head.isLast) {
-              ensureDecryptFilling(st, CRYPTO_CONCURRENCY).catch(
-                () => undefined
-              )
-            }
-            const plaintext = await head.promise
+            const limit = chunk0Done ? CRYPTO_CONCURRENCY : 1
+            const refillLimit = chunk0Done ? CRYPTO_CONCURRENCY : 0
+            const item = await pipeline.next(limit, refillLimit)
             if (signal?.aborted) throw signal.reason
-            if (!st.chunk0Done) {
-              st.chunk0Done = true
-            }
-            if (head.isLast) {
-              if (st.fillPromise !== undefined) await st.fillPromise
-              if (st.failedError !== undefined) throw st.failedError.value
+            if (item === undefined) {
               finish()
               cleanupAbort()
-              if (plaintext.length > 0) controller.enqueue(plaintext)
               controller.close()
               return
             }
-            if (plaintext.length > 0) {
-              controller.enqueue(plaintext)
+            if (!chunk0Done) chunk0Done = true
+            if (item.isLast) {
+              finish()
+              cleanupAbort()
+              if (item.bytes.length > 0) controller.enqueue(item.bytes)
+              controller.close()
+              return
+            }
+            if (item.bytes.length > 0) {
+              controller.enqueue(item.bytes)
               return
             }
           }
@@ -1132,11 +1012,7 @@ export function createConcurrentDecryptStream(
       async cancel(reason) {
         finish()
         cleanupAbort()
-        if (state !== undefined) {
-          state.sourceExhausted = true
-          for (const item of state.queue) item.promise.catch(() => undefined)
-          state.queue.length = 0
-        }
+        pipeline?.cancel()
         await source.close(reason).catch(() => undefined)
       },
     },
