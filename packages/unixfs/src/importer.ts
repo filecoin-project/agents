@@ -487,6 +487,11 @@ async function* chunkBytes(
   }
 
   const isWebStream = source instanceof ReadableStream
+  const isStandaloneBuffer = (raw: Uint8Array, pos: number): boolean =>
+    isWebStream &&
+    pos === 0 &&
+    raw.byteOffset === 0 &&
+    raw.byteLength === raw.buffer.byteLength
   let single: Uint8Array | undefined
   let buffer: Uint8Array | undefined
   let filled = 0
@@ -506,34 +511,19 @@ async function* chunkBytes(
       signal.throwIfAborted()
       const remaining = raw.length - pos
       if (single === undefined && filled === 0 && remaining >= chunkSize) {
-        if (
-          isWebStream &&
-          pos === 0 &&
-          raw.length === chunkSize &&
-          raw.byteOffset === 0 &&
-          raw.byteLength === raw.buffer.byteLength
-        ) {
-          // ReadableStream producers enqueue immutable snapshots; a standalone exact-size buffer needs no copy.
-          yield raw
-        } else {
-          yield new Uint8Array(raw.subarray(pos, pos + chunkSize))
-        }
+        // ReadableStream producers enqueue immutable snapshots; a standalone exact-size buffer needs no copy.
+        yield raw.length === chunkSize && isStandaloneBuffer(raw, pos)
+          ? raw
+          : new Uint8Array(raw.subarray(pos, pos + chunkSize))
         emitted = true
         pos += chunkSize
         continue
       }
       if (single === undefined && filled === 0) {
         // Hold a single short chunk without allocating a full `chunkSize` slab.
-        if (
-          isWebStream &&
-          pos === 0 &&
-          raw.byteOffset === 0 &&
-          raw.byteLength === raw.buffer.byteLength
-        ) {
-          single = raw
-        } else {
-          single = new Uint8Array(raw.subarray(pos))
-        }
+        single = isStandaloneBuffer(raw, pos)
+          ? raw
+          : new Uint8Array(raw.subarray(pos))
         break
       }
       if (buffer === undefined) {
