@@ -164,10 +164,10 @@ stateDiagram-v2
   copying --> done: save confirmed copies
 ```
 
-1. **Identify the upload.** [CAR packing](#car-packing) gives the root CID and exact stored size. For a raw file, `Piece.calculate` gives the PieceCID before upload.
+1. **Identify the upload.** [CAR packing](#car-packing) gives the root CID and exact stored size. For a raw file, `calculatePieceCid` in `storage/commp.ts` computes the PieceCID before upload.
 2. **Choose providers.** By default, `selectReachableProviders` requires an endorsed primary and prefers a matching data set. With `--provider`, the CLI looks up that provider and checks for Warm Storage approval and an active proof of data possession (PDP) product. It skips the ping and endorsement requirement. The CLI also selects a [second provider](#second-copy) when available.
 3. **Check funding.** The CLI [prices the copies together](#what-a-put-costs). On success, it saves the placements, including provider ID, service URL, payee, and any existing data set IDs. On `insufficient_funds` it returns a console funding link and leaves placement open for the next attempt.
-4. **Store the bytes.** For raw files, `SP.hasPiece` skips an upload if the provider already has the piece. Only a 404 means it is missing. For CARs, the PieceCID becomes known as `SP.uploadPieceStreaming` hashes the stream. Both paths wait for the provider to park the piece before recording `stored` and the PieceCID.
+4. **Store the bytes.** For raw files, `SP.hasPiece` skips an upload if the provider already has the piece. Only a 404 means it is missing. For CARs, `uploadPieceStreaming` in `storage/upload-streaming.ts` computes the PieceCID as it streams the bytes to the provider. Both paths wait for the provider to park the piece before recording `stored` and the PieceCID.
 5. **Sign and send.** The session key signs an add-pieces or create-and-add commit. The payer is the owner's wallet and the payee is the registry's `provider.payee`. The CLI saves the signed commit, including its nonce, before `SP.submitCommit` sends it to Curio. It then saves and reports the transaction hash.
 6. **Confirm.** synapse-core reads the data set and piece IDs from the receipt. If the receipt wait times out, it checks the payer's nonce on the Filecoin Warm Storage Service (FWSS) contract.
 7. **Replicate and finish.** After the first confirmation, the CLI tries the second copy. One SQLite transaction saves the resource and its confirmed copies and marks the operation complete.
