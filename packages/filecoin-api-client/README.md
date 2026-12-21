@@ -37,7 +37,7 @@ const { data: providers, nextCursor } = unwrap(
 
 So a pull request that changes the API also updates the client types, and nothing reads the deployed API at build time.
 
-openapi-typescript needs the TypeScript 5 compiler API, which the repository's TypeScript 7 lacks, so the generator runs it through `pnpm dlx` with TypeScript 5. `pnpm gen` and `pnpm test` need network access the first time pnpm downloads it ([#26](https://github.com/filecoin-project/agents/issues/26)).
+Bun 1.5.0 runs the generator. It invokes `openapi-typescript` through `pnpm dlx` with TypeScript 5.9.3 because TypeScript 7 lacks the compiler API the generator needs. `pnpm gen` and `pnpm test` need network access the first time pnpm downloads it ([#26](https://github.com/filecoin-project/agents/issues/26)).
 
 ## Development
 
