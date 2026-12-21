@@ -4,6 +4,7 @@ import {
   parseCid,
   RAW_CODEC,
 } from '@filecoin-project/unixfs/cid'
+import { http } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { RetrievalError } from '../src/ipfs/errors.ts'
 import { Gateway, type OpenFile } from '../src/ipfs/gateway.ts'
@@ -34,6 +35,7 @@ import {
   pieceUrl,
 } from '../src/shared/piece.ts'
 import { buildDag, collect, pattern } from './helpers/fixture.ts'
+import { msw } from './helpers/msw.ts'
 import {
   API,
   carOf,
@@ -74,12 +76,12 @@ function loaderFor(
   options: Partial<LoaderOptions> = {}
 ) {
   const fake = fakePieceWeb([car, file], web)
+  msw.use(...fake.handlers)
   const store = options.store ?? memoryPieceStore()
   const loader = new PieceLoader(info(piece), {
     store,
     api: API,
     routers: [ROUTER],
-    fetch: fake.fetch,
     chunkBytes: 16 * 1024,
     stallMs: 200,
     ...options,
@@ -87,7 +89,7 @@ function loaderFor(
   return {
     loader,
     store: store as ReturnType<typeof memoryPieceStore>,
-    ...fake,
+    log: fake.log,
   }
 }
 
@@ -276,14 +278,13 @@ describe('piece lookup', () => {
     web: PieceWebOptions,
     options: { networks?: ('mainnet' | 'calibration')[]; hint?: string } = {}
   ): Promise<PieceSource[]> => {
-    const { fetch } = fakePieceWeb([car], web)
+    msw.use(...fakePieceWeb([car], web).handlers)
     const found: PieceSource[] = []
     for await (const source of pieceSources(car.cid, {
       api: API,
       networks: options.networks ?? ['mainnet', 'calibration'],
       routers: [ROUTER],
       hint: options.hint,
-      fetch,
     }))
       found.push(source)
     return found
@@ -319,13 +320,13 @@ describe('piece lookup', () => {
 
   it('passes a provider number to the API', async () => {
     const key = car.cid.toString()
+    msw.use(...fakePieceWeb([car], { providers }).handlers)
     const found: PieceSource[] = []
     for await (const source of pieceSources(car.cid, {
       api: API,
       networks: ['calibration'],
       routers: [],
       providerId: '12',
-      fetch: fakePieceWeb([car], { providers }).fetch,
     }))
       found.push(source)
     expect(found[0]?.urls).toStrictEqual([
@@ -410,15 +411,14 @@ describe('piece loader', () => {
       `${SP1}/public/${car.cid}`,
     ])
     const requests: string[] = []
-    const gateway = new Gateway(
-      new Network({
-        routers: [],
-        store: loaded.blocks,
-        fetch: (async (input: string) => {
-          requests.push(input)
-          throw new TypeError('no network')
-        }) as typeof fetch,
+    msw.use(
+      http.all('*', ({ request }) => {
+        requests.push(request.url)
+        return Response.error()
       })
+    )
+    const gateway = new Gateway(
+      new Network({ routers: [], store: loaded.blocks })
     )
     const root = loaded.root as Cid
     expect(await gateway.stat(root, [])).toMatchObject({

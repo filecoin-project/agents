@@ -2,6 +2,9 @@
   "$schema": "https://turbo.build/schema.json",
   "extends": ["//"],
   "tasks": {
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/msw-server.ts"]
+    },
     "build": {
       "env": ["VITE_*"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
@@ -14,6 +17,7 @@
     // into the same `.cloudflare/output`, and remove it when they end. They run after
     // `build`, so the two never write `.cloudflare/output` at the same time.
     "test:e2e": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/msw-server.ts"],
       "dependsOn": ["^build", "build"],
       "passThroughEnv": ["E2E_SHOTS", "PLAYWRIGHT_BROWSERS_PATH"]
     },

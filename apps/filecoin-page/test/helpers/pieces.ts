@@ -1,8 +1,8 @@
 /**
  * Test fixtures for pieces: CARs and files as pieces with their PieceCID
  * v2, and a fake Filecoin API, storage providers, and router that serve
- * them. It runs in process as a `fetch` function for the unit tests, and
- * the end-to-end setup serves the same answers over HTTP.
+ * them. Vitest and the HTTP server for end-to-end tests share the
+ * same MSW handlers.
  *
  * @module
  */
@@ -15,6 +15,7 @@ import {
   parseCid,
 } from '@filecoin-project/unixfs/cid'
 import { digest } from '@hugomrdias/commp-wasm'
+import { http, type RequestHandler } from 'msw'
 import type { PieceStore } from '../../src/piece/piece.ts'
 import { type Dag, multiaddr } from './fixture.ts'
 
@@ -107,12 +108,6 @@ export interface PieceWebOptions {
   api?: string
   /** Base URL of the fake IPNI router. Defaults to {@link ROUTER}. */
   router?: string
-  /**
-   * How `/get/` and `/piece/` redirects are handled. `'follow'` (default)
-   * resolves them in process for unit tests; `'manual'` returns HTTP 302/301
-   * responses for serving over a real HTTP server.
-   */
-  redirects?: 'follow' | 'manual'
 }
 
 /** The fake API's base URL. */
@@ -122,8 +117,7 @@ export const ROUTER = 'https://router.test'
 
 /**
  * A fake web for pieces: the API at {@link API}, a router at {@link ROUTER},
- * and one storage provider for each entry of `providers`. A redirect is
- * followed inside the fake, and the answer's `url` names where it ended.
+ * and one storage provider for each entry of `providers`.
  *
  * @param pieces - The pieces every provider holds.
  * @param options - The providers, the API's index, and what the router lists.
@@ -131,121 +125,49 @@ export const ROUTER = 'https://router.test'
 export function fakePieceWeb(
   pieces: StoredPiece[],
   options: PieceWebOptions
-): { fetch: typeof fetch; log: string[] } {
+): { handlers: RequestHandler[]; log: string[] } {
   const log: string[] = []
   const byCid = new Map(pieces.map((piece) => [piece.cid.toString(), piece]))
   const ids = Object.keys(options.providers)
   const api = options.api ?? API
   const router = options.router ?? ROUTER
-  const manual = options.redirects === 'manual'
   const tampered = new Set(options.tampered ?? [])
-  const at = (response: Response, url: string): Response => {
-    Object.defineProperty(response, 'url', { value: url })
-    return response
+  /** Record requests including each hop through the API and provider redirects. */
+  const record = (request: Request) => {
+    log.push(`${request.method === 'HEAD' ? 'HEAD ' : ''}${request.url}`)
+    return new URL(request.url)
   }
-  const json = (body: unknown, status = 200): Response =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json' },
-    })
 
-  const handle = async (
-    url: URL,
-    init: RequestInit | undefined
-  ): Promise<Response> => {
-    const head = init?.method === 'HEAD'
-    log.push(`${head ? 'HEAD ' : ''}${url.href}`)
-    if (url.origin === router && url.pathname.startsWith('/routing/')) {
-      const cid = url.pathname.split('/').at(-1) ?? ''
-      const origins = options.ipni?.[cid] ?? []
-      const Providers = origins.map((origin) => ({
-        Schema: 'peer',
-        ID: `12D3Koo${new URL(origin).hostname}`,
-        Addrs: [multiaddr(origin)],
-        Protocols: ['transport-filecoin-piece-http'],
-      }))
-      if (Providers.length === 0) return json({ Providers: null }, 404)
-      return json({ Providers })
-    }
-    if (
-      url.origin === api &&
-      (url.pathname.startsWith('/get/') || url.pathname.startsWith('/v1/'))
-    ) {
-      const get = /^\/get\/([^/]+)$/.exec(url.pathname)
-      const network = get
-        ? (url.searchParams.get('network') ?? 'mainnet')
-        : (url.pathname.split('/')[2] ?? '')
-      const index = options.index?.[network] ?? {}
-      if (get != null) {
-        const [best] = index[get[1] ?? ''] ?? []
-        if (best == null) return json({ error: { code: 'not_found' } }, 404)
-        const target = `${best}/piece/${get[1]}`
-        if (manual)
-          return new Response(null, {
-            status: 302,
-            headers: { location: target },
-          })
-        return await handle(new URL(target), init)
-      }
-      if (url.pathname.endsWith('/pieces')) {
-        const pieceCid = url.searchParams.get('pieceCid') ?? ''
-        return json({
-          data: (index[pieceCid] ?? []).map((origin) => ({
-            pieceCid,
-            removed: false,
-            providerId: String(ids.indexOf(origin) + 1),
-          })),
-        })
-      }
-      if (url.pathname.endsWith('/data-sets')) {
-        const payer = url.searchParams.get('payer') ?? ''
-        const metadata =
-          network === 'mainnet' ? options.dataSets?.[payer] : undefined
-        return json({
-          data:
-            metadata == null
-              ? []
-              : [{ dataSetId: '7', metadata, deleted: false }],
-          nextCursor: null,
-        })
-      }
-      const provider = /\/providers\/(\d+)$/.exec(url.pathname)
-      const origin = ids[Number(provider?.[1]) - 1]
-      if (origin == null) return json({ error: { code: 'not_found' } }, 404)
-      return json({ data: { serviceUrl: origin, active: true } })
-    }
+  /** Redirect to the provider the API has indexed for this network. */
+  const lookup = ({ request }: { request: Request }) => {
+    const url = record(request)
+    const cid = url.pathname.split('/').at(-1) ?? ''
+    const network = url.searchParams.get('network') ?? 'mainnet'
+    const [best] = options.index?.[network]?.[cid] ?? []
+    if (!best)
+      return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+    return Response.redirect(`${best}/piece/${cid}`, 302)
+  }
+
+  /** Serve a piece from a provider, including partial and stalled transfers. */
+  const serve = ({ request }: { request: Request }) => {
+    const url = record(request)
     const behavior = options.providers[url.origin]
-    if (behavior == null || behavior.down === true)
-      throw new TypeError('fetch failed')
+    if (behavior == null || behavior.down) return Response.error()
     const [, route, cid = ''] = url.pathname.split('/')
-    // Curio answers the old route with a redirect to the new one.
-    if (route === 'piece' && behavior.old !== true) {
-      if (manual)
-        return new Response(null, {
-          status: 301,
-          headers: { location: `/public/${cid}` },
-        })
-      return await handle(new URL(`${url.origin}/public/${cid}`), init)
-    }
+    if (route === 'piece' && !behavior.old)
+      return Response.redirect(new URL(`/public/${cid}`, url), 301)
     const piece = byCid.get(cid)
-    if (
-      (route !== 'public' && route !== 'piece') ||
-      (route === 'public' && behavior.old === true) ||
-      piece == null
-    )
-      return at(new Response('not found', { status: 404 }), url.href)
-    if (head)
-      return at(
-        new Response(null, {
-          status: 200,
-          headers: {
-            'content-type': 'application/octet-stream',
-            'content-length': String(piece.bytes.length),
-            etag: `"${cid}"`,
-          },
-        }),
-        url.href
-      )
+    if ((route === 'public' && behavior.old) || !piece)
+      return new Response('not found', { status: 404 })
+    if (request.method === 'HEAD')
+      return new Response(null, {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-length': String(piece.bytes.length),
+          etag: `"${cid}"`,
+        },
+      })
     let bytes = piece.bytes
     if (behavior.corrupt === true || tampered.has(cid)) {
       bytes = bytes.slice()
@@ -259,57 +181,98 @@ export function fakePieceWeb(
       longer.set(bytes)
       bytes = longer
     }
-    const { signal } = init ?? {}
+    const { signal } = request
     const half = bytes.length >> 1
     let sent = 0
-    return at(
-      new Response(
-        new ReadableStream<Uint8Array>({
-          pull(controller) {
-            if (sent >= bytes.length) {
-              controller.close()
-              return
-            }
-            if (behavior.stall === true && sent >= half)
-              // Nothing more arrives until the request is aborted.
-              return new Promise<void>((resolve) => {
-                signal?.addEventListener('abort', () => {
-                  controller.error(new DOMException('aborted', 'AbortError'))
-                  resolve()
-                })
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= bytes.length) {
+            controller.close()
+            return
+          }
+          if (behavior.stall === true && sent >= half)
+            // Nothing more arrives until the request is aborted.
+            return new Promise<void>((resolve) => {
+              signal.addEventListener('abort', () => {
+                controller.error(new DOMException('aborted', 'AbortError'))
+                resolve()
               })
-            // Uneven steps, so a chunk boundary falls anywhere.
-            const end = Math.min(
-              behavior.stall === true ? half : bytes.length,
-              sent + 60_000 + (sent % 7)
-            )
-            controller.enqueue(bytes.slice(sent, end))
-            sent = end
-          },
-        }),
-        {
-          headers: {
-            'content-type': 'application/octet-stream',
-            ...(behavior.stall !== true && {
-              'content-length': String(bytes.length),
-            }),
-            etag: `"${cid}"`,
-          },
-        }
-      ),
-      url.href
+            })
+          // Uneven steps, so a chunk boundary falls anywhere.
+          const end = Math.min(
+            behavior.stall === true ? half : bytes.length,
+            sent + 60_000 + (sent % 7)
+          )
+          controller.enqueue(bytes.slice(sent, end))
+          sent = end
+        },
+      }),
+      {
+        headers: {
+          'content-type': 'application/octet-stream',
+          ...(behavior.stall !== true && {
+            'content-length': String(bytes.length),
+          }),
+          etag: `"${cid}"`,
+        },
+      }
     )
   }
-  return {
-    log,
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-      init?.signal?.throwIfAborted()
-      return await handle(
-        new URL(
-          typeof input === 'string' || input instanceof URL ? input : input.url
-        ),
-        init
-      )
-    }) as typeof fetch,
-  }
+
+  const providers = ids.flatMap((origin) =>
+    ['piece', 'public'].flatMap((route) => {
+      const path = `${origin}/${route}/:cid`
+      return [http.get(path, serve), http.head(path, serve)]
+    })
+  )
+  const handlers: RequestHandler[] = [
+    http.get(`${router}/routing/v1/providers/:cid`, ({ request, params }) => {
+      record(request)
+      const origins = options.ipni?.[String(params.cid)] ?? []
+      const Providers = origins.map((origin) => ({
+        Schema: 'peer',
+        ID: `12D3Koo${new URL(origin).hostname}`,
+        Addrs: [multiaddr(origin)],
+        Protocols: ['transport-filecoin-piece-http'],
+      }))
+      if (!Providers.length)
+        return Response.json({ Providers: null }, { status: 404 })
+      return Response.json({ Providers })
+    }),
+    http.get(`${api}/get/:cid`, lookup),
+    http.head(`${api}/get/:cid`, lookup),
+    http.get(`${api}/v1/:network/pieces`, ({ request, params }) => {
+      const pieceCid = record(request).searchParams.get('pieceCid') ?? ''
+      const index = options.index?.[String(params.network)] ?? {}
+      return Response.json({
+        data: (index[pieceCid] ?? []).map((origin) => ({
+          pieceCid,
+          removed: false,
+          providerId: String(ids.indexOf(origin) + 1),
+        })),
+      })
+    }),
+    http.get(`${api}/v1/:network/data-sets`, ({ request, params }) => {
+      const payer = record(request).searchParams.get('payer') ?? ''
+      const metadata =
+        params.network === 'mainnet' ? options.dataSets?.[payer] : undefined
+      return Response.json({
+        data:
+          metadata == null
+            ? []
+            : [{ dataSetId: '7', metadata, deleted: false }],
+        nextCursor: null,
+      })
+    }),
+    http.get(`${api}/v1/:network/providers/:id`, ({ request, params }) => {
+      record(request)
+      const origin = ids[Number(params.id) - 1]
+      if (!origin)
+        return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+      return Response.json({ data: { serviceUrl: origin, active: true } })
+    }),
+    ...providers,
+  ]
+  return { log, handlers }
 }

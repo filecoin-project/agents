@@ -4,6 +4,7 @@
     "declaration": false,
     "declarationMap": false,
     "noEmit": true,
+    "rootDir": "../..",
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,

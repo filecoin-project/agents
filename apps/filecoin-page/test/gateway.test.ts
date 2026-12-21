@@ -7,6 +7,7 @@ import {
   hashBlock,
   RAW_CODEC,
 } from '@filecoin-project/unixfs'
+import { http } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { readCar } from '../src/ipfs/car.ts'
 import { RetrievalError } from '../src/ipfs/errors.ts'
@@ -35,6 +36,7 @@ import {
   type ProviderBehavior,
   pattern,
 } from './helpers/fixture.ts'
+import { msw } from './helpers/msw.ts'
 
 const big = pattern(50_000, 7)
 const files = {
@@ -56,15 +58,21 @@ const memoryStore = (): ByteStore & { map: Map<string, Uint8Array> } => {
   }
 }
 
+/** Register the router and provider handlers for this test. */
+function mockWeb(dags: Dag[], providers?: Record<string, ProviderBehavior>) {
+  const web = fakeWeb(dags, providers)
+  msw.use(...web.handlers)
+  return web
+}
+
 function setup(
   dag: Dag,
   providers?: Record<string, ProviderBehavior>,
   store?: ByteStore
 ): { gateway: Gateway; web: FakeWeb } {
-  const web = fakeWeb([dag], providers)
+  const web = mockWeb([dag], providers)
   const network = new Network({
     routers: [web.router],
-    fetch: web.fetch,
     ...(store != null && { store }),
   })
   return { gateway: new Gateway(network), web }
@@ -257,43 +265,41 @@ describe('gateway', async () => {
   })
 
   it('asks two providers for the first request, and then stays with the one that answered', async () => {
-    const web = fakeWeb([dag], {
+    const web = mockWeb([dag], {
       'https://slow.test': {},
       'https://fast.test': {},
     })
-    let slowAborted = false
-    const fetch: typeof web.fetch = (input, init) => {
-      if (!String(input).startsWith('https://slow.test'))
-        return web.fetch(input, init)
-      return new Promise<Response>((_, reject) => {
-        init?.signal?.addEventListener(
-          'abort',
-          () => {
-            slowAborted = true
-            reject(init.signal?.reason)
-          },
-          { once: true }
-        )
-      })
+    const pending = Promise.withResolvers<Response>()
+    msw.use(http.get('https://slow.test/ipfs/*', () => pending.promise))
+    const network = new Network({ routers: [web.router] })
+    // The browser service worker receives its own copy of the request signal.
+    const requests = vi.spyOn(network, 'fetch')
+    const gateway = new Gateway(network)
+    try {
+      opened(await gateway.open(dag.root, ['index.html']))
+    } finally {
+      pending.resolve(Response.error())
     }
-    const gateway = new Gateway(new Network({ routers: [web.router], fetch }))
-    opened(await gateway.open(dag.root, ['index.html']))
-    expect(slowAborted).toBe(true)
-    const first = web.log.length
+    const slow = requests.mock.calls.find(([url]) =>
+      url.startsWith('https://slow.test/')
+    )
+    expect(slow?.[1].signal?.aborted).toBe(true)
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
     expect(await collect(file.body)).toStrictEqual(big)
-    expect(web.log.slice(first).map((entry) => entry.origin)).not.toContain(
-      'https://slow.test'
-    )
+    expect(
+      requests.mock.calls.filter(([url]) =>
+        url.startsWith('https://slow.test/')
+      )
+    ).toHaveLength(1)
   })
 
   it('uses a late provider from the second router while the first request is pending', async () => {
     const slow = 'https://slow.test'
     const fast = 'https://fast.test'
-    const web = fakeWeb([dag], { [slow]: { delay: 300 }, [fast]: {} })
-    const network = new Network({ routers: [], fetch: web.fetch, hedgeMs: 20 })
+    const web = mockWeb([dag], { [slow]: { delay: 300 }, [fast]: {} })
+    const network = new Network({ routers: [], hedgeMs: 20 })
     network.seed(dag.root, [slow])
     const pending = new Gateway(network).stat(dag.root, [])
     // The page sends the remaining providers after the worker has tried its whole list.
@@ -304,11 +310,11 @@ describe('gateway', async () => {
   })
 
   it('gives up when the only provider fails after the hedge timer fired', async () => {
-    const web = fakeWeb([dag], {
+    const web = mockWeb([dag], {
       'https://slow.test': { down: true, delay: 40 },
     })
     const gateway = new Gateway(
-      new Network({ routers: [web.router], fetch: web.fetch, hedgeMs: 20 })
+      new Network({ routers: [web.router], hedgeMs: 20 })
     )
     expect(await code(gateway.stat(dag.root, []))).toBe('unavailable')
   })
@@ -346,7 +352,7 @@ describe('gateway', async () => {
   })
 
   it('moves on from a provider whose CAR holds a block with a hash it cannot check', async () => {
-    const web = fakeWeb([dag], { 'https://sp1.test': { delay: 30 } })
+    const web = mockWeb([dag], { 'https://sp1.test': { delay: 30 } })
     const blake = createCidV1(RAW_CODEC, new Uint8Array(32).fill(7), 0x1e)
     // A CARv1 with no roots, and one section: the blake3 CID and one byte.
     const car = new Uint8Array([
@@ -362,16 +368,17 @@ describe('gateway', async () => {
       ...blake.bytes,
       0,
     ])
-    const fetch: typeof web.fetch = async (input, init) => {
-      const url = new URL(String(input))
-      if (url.origin !== 'https://rogue.test') return web.fetch(input, init)
-      if (url.searchParams.get('format') !== 'car')
-        return new Response('no', { status: 500 })
-      return new Response(car, {
-        headers: { 'content-type': 'application/vnd.ipld.car; version=1' },
+    msw.use(
+      http.get('https://rogue.test/ipfs/*', ({ request }) => {
+        const url = new URL(request.url)
+        if (url.searchParams.get('format') !== 'car')
+          return new Response('no', { status: 500 })
+        return new Response(car, {
+          headers: { 'content-type': 'application/vnd.ipld.car; version=1' },
+        })
       })
-    }
-    const network = new Network({ routers: [web.router], fetch })
+    )
+    const network = new Network({ routers: [web.router] })
     network.seed(dag.root, ['https://rogue.test', 'https://sp1.test'])
     const stat = await new Gateway(network).stat(dag.root, [
       'docs',
@@ -406,14 +413,13 @@ describe('gateway', async () => {
   })
 
   it('stops asking a provider for blocks once it has failed one and another serves them', async () => {
-    const web = fakeWeb([dag], {
+    const web = mockWeb([dag], {
       'https://dead.test': { down: true },
       'https://gateway.test': { noCar: true },
     })
     // A fallback that serves a block does not move ahead of the listed provider, which stays first.
     const network = new Network({
       routers: [],
-      fetch: web.fetch,
       fallbacks: ['https://gateway.test'],
     })
     network.seed(dag.root, ['https://dead.test'])
@@ -431,21 +437,23 @@ describe('gateway', async () => {
   })
 
   it('falls back to single blocks and keeps reading ahead on a provider without CAR', async () => {
-    const web = fakeWeb([dag], {
+    const web = mockWeb([dag], {
       'https://sp1.test': { noCar: true, delay: 5 },
     })
     let flying = 0
     const seen: number[] = []
-    const fetch: typeof web.fetch = async (input, init) => {
-      if (!String(input).includes('format=raw')) return web.fetch(input, init)
-      seen.push(++flying)
-      try {
-        return await web.fetch(input, init)
-      } finally {
-        flying--
-      }
-    }
-    const gateway = new Gateway(new Network({ routers: [web.router], fetch }))
+    msw.use(
+      http.get('https://sp1.test/ipfs/*', async ({ request }) => {
+        if (new URL(request.url).searchParams.get('format') !== 'raw') return
+        seen.push(++flying)
+        try {
+          return await web.serve({ request })
+        } finally {
+          flying--
+        }
+      })
+    )
+    const gateway = new Gateway(new Network({ routers: [web.router] }))
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
@@ -465,61 +473,59 @@ describe('gateway', async () => {
 
   it('stores no block of a CAR that the walk did not ask for', async () => {
     const other = await buildDag({ 'other.txt': 'elsewhere' })
-    const web = fakeWeb([dag, other])
+    const web = mockWeb([dag, other])
     const extra = other.blocks.get(other.root.toString()) as Uint8Array
-    const fetch: typeof web.fetch = async (input, init) => {
-      const response = await web.fetch(input, init)
-      if (!String(input).includes('format=car') || !response.ok) return response
-      // The provider puts a valid block of another DAG first, right after the header.
-      const car = new Uint8Array(await response.arrayBuffer())
-      const header = 1 + (car[0] as number)
-      const section = [
-        other.root.bytes.length + extra.length,
-        ...other.root.bytes,
-        ...extra,
-      ]
-      return new Response(
-        new Uint8Array([
-          ...car.subarray(0, header),
-          ...section,
-          ...car.subarray(header),
-        ]),
-        { headers: response.headers }
-      )
-    }
-    const store = memoryStore()
-    const gateway = new Gateway(
-      new Network({ routers: [web.router], fetch, store })
+    msw.use(
+      http.get('https://sp1.test/ipfs/*', async ({ request }) => {
+        if (new URL(request.url).searchParams.get('format') !== 'car') return
+        const response = await web.serve({ request })
+        if (!response.ok) return response
+        // The provider puts a valid block of another DAG first, right after the header.
+        const car = new Uint8Array(await response.arrayBuffer())
+        const header = 1 + (car[0] as number)
+        const section = [
+          other.root.bytes.length + extra.length,
+          ...other.root.bytes,
+          ...extra,
+        ]
+        return new Response(
+          new Uint8Array([
+            ...car.subarray(0, header),
+            ...section,
+            ...car.subarray(header),
+          ]),
+          { headers: response.headers }
+        )
+      })
     )
+    const store = memoryStore()
+    const gateway = new Gateway(new Network({ routers: [web.router], store }))
     expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(store.map.has(`blocks/${blockKey(other.root)}`)).toBe(false)
   })
 
   it('keeps the other CAR request alive when the first stalls after headers', async () => {
-    const web = fakeWeb([dag], {
+    const web = mockWeb([dag], {
       'https://stall.test': { stall: true },
       'https://sp1.test': { delay: 30 },
     })
-    let attempts = 0
-    const fetch: typeof web.fetch = (input, init) => {
-      if (String(input).startsWith('https://sp1.test')) attempts++
-      return web.fetch(input, init)
-    }
     const gateway = new Gateway(
-      new Network({ routers: [web.router], fetch, carIdleMs: 300 })
+      new Network({ routers: [web.router], carIdleMs: 300 })
     )
     const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
     expect(new TextDecoder().decode(await collect(file.body))).toBe(
       files['docs/readme.md']
     )
-    expect(attempts).toBe(1)
+    expect(
+      web.log.filter((entry) => entry.origin === 'https://sp1.test')
+    ).toHaveLength(1)
   })
 
   it('falls back to raw blocks when the only CAR stalls after headers', async () => {
-    const web = fakeWeb([dag], { 'https://stall.test': { stall: true } })
+    const web = mockWeb([dag], { 'https://stall.test': { stall: true } })
     const gateway = new Gateway(
-      new Network({ routers: [web.router], fetch: web.fetch, carIdleMs: 20 })
+      new Network({ routers: [web.router], carIdleMs: 20 })
     )
     expect((await gateway.stat(dag.root, [])).kind).toBe('directory')
     expect(web.log.map((entry) => entry.kind)).toStrictEqual([
@@ -530,20 +536,33 @@ describe('gateway', async () => {
   })
 
   it('keeps a shared block request alive when one of its readers cancels', async () => {
-    const web = fakeWeb([dag], {
-      'https://sp1.test': { noCar: true, delay: 40 },
-    })
-    const network = new Network({ routers: [web.router], fetch: web.fetch })
+    const web = mockWeb([dag], { 'https://sp1.test': { noCar: true } })
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let requests = 0
+    msw.use(
+      http.get('https://sp1.test/ipfs/*', async ({ request }) => {
+        if (new URL(request.url).searchParams.get('format') !== 'raw') return
+        requests++
+        started.resolve()
+        await release.promise
+      })
+    )
+    const network = new Network({ routers: [web.router] })
+    const sent = vi.spyOn(network, 'fetch')
     const first = new AbortController()
-    const a = new Retrieval(network, dag.root, first.signal)
-    const b = new Retrieval(network, dag.root)
-    const fromA = a.get(dag.root)
-    const fromB = b.get(dag.root)
-    fromA.catch(() => undefined)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    const fromA = new Retrieval(network, dag.root, first.signal).get(dag.root)
+    const fromB = new Retrieval(network, dag.root).get(dag.root)
+    await started.promise
+    const signal = sent.mock.calls.find(([url]) =>
+      url.includes('format=raw')
+    )?.[1].signal
     first.abort()
-    await expect(fromA).rejects.toBeDefined()
-    expect((await fromB).length > 0).toBeTruthy()
+    release.resolve()
+    await expect(fromA).rejects.toMatchObject({ name: 'AbortError' })
+    expect(signal?.aborted).toBe(false)
+    expect(await fromB).toStrictEqual(dag.blocks.get(dag.root.toString()))
+    expect(requests).toBe(1)
   })
 
   it('does not read a block response past the largest block', async () => {
@@ -555,10 +574,9 @@ describe('gateway', async () => {
 
   it('keeps the stored provider list whole when a page adds a provider', async () => {
     const store = memoryStore()
-    const web = fakeWeb([dag])
+    const web = mockWeb([dag])
     const network = new Network({
       routers: [web.router],
-      fetch: web.fetch,
       store,
     })
     const providers = network.providers(dag.root)
@@ -578,7 +596,7 @@ describe('gateway', async () => {
   })
 
   it('keeps a block cut from a larger buffer as a copy of its own', () => {
-    const network = new Network({ routers: [], fetch: globalThis.fetch })
+    const network = new Network({ routers: [] })
     const chunk = pattern(4096, 3)
     network.memory.set('view', chunk.subarray(100, 200))
     const kept = network.memory.get('view') as Uint8Array
@@ -588,10 +606,9 @@ describe('gateway', async () => {
 
   it('keeps fallbacks separate from listed origins across refresh and seeding', async () => {
     const fallback = 'https://fallback.test'
-    const web = fakeWeb([dag])
+    const web = mockWeb([dag])
     const network = new Network({
       routers: [web.router],
-      fetch: web.fetch,
       fallbacks: [fallback],
     })
     const before = network.providers(dag.root)
@@ -618,30 +635,30 @@ describe('gateway', async () => {
     const other = await buildDag({ 'other.txt': 'elsewhere' })
     // The first provider holds another DAG only, so it answers 404 for this root.
     const lost = fakeWeb([other], { 'https://lost.test': {} })
-    const held = fakeWeb([dag], { 'https://sp1.test': { delay: 20 } })
-    const web = fakeWeb([dag], {
+    const web = mockWeb([dag], {
       'https://lost.test': {},
-      'https://sp1.test': {},
+      'https://sp1.test': { delay: 20 },
     })
-    const fetch: typeof web.fetch = (input, init) => {
-      const url = String(input)
-      if (url.startsWith('https://lost.test')) return lost.fetch(input, init)
-      if (url.startsWith('https://sp1.test')) return held.fetch(input, init)
-      return web.fetch(input, init)
-    }
-    const gateway = new Gateway(new Network({ routers: [web.router], fetch }))
+    msw.use(http.get('https://lost.test/ipfs/*', lost.serve))
+    const gateway = new Gateway(new Network({ routers: [web.router] }))
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
     expect(await collect(file.body)).toStrictEqual(big)
-    expect(held.log.every((entry) => entry.kind === 'car')).toBeTruthy()
+    expect(lost.log).toContainEqual(
+      expect.objectContaining({ kind: 'car', status: 404 })
+    )
+    expect(
+      web.log
+        .filter((entry) => entry.origin === 'https://sp1.test')
+        .map((entry) => entry.kind)
+    ).toEqual(['car'])
   })
 
   it('asks the routers again soon after a page reported no gateway', async () => {
-    const web = fakeWeb([dag], { 'https://sp1.test': {} })
+    const web = mockWeb([dag], { 'https://sp1.test': {} })
     const network = new Network({
       routers: [web.router],
-      fetch: web.fetch,
       fallbacks: ['https://gone.test'],
     })
     const gateway = new Gateway(network)
@@ -702,20 +719,12 @@ describe('gateway', async () => {
   it('uses a fallback gateway after the listed providers, and never ahead of them', async () => {
     const fallback = 'https://fallback.test'
     const run = async (listed: Record<string, ProviderBehavior>) => {
-      const web = fakeWeb([dag], { ...listed, [fallback]: {} })
-      // The router lists every origin of the fake web, so the fallback is taken out of its answer.
-      const fetch: typeof web.fetch = async (input, init) => {
-        const response = await web.fetch(input, init)
-        if (!String(input).startsWith(web.router)) return response
-        const lines = (await response.text())
-          .split('\n')
-          .filter((line) => !line.includes('fallback.test'))
-        return new Response(lines.join('\n'), {
-          headers: { 'content-type': 'application/x-ndjson' },
-        })
-      }
+      const web = mockWeb([dag], { ...listed, [fallback]: { unlisted: true } })
       const gateway = new Gateway(
-        new Network({ routers: [web.router], fetch, fallbacks: [fallback] })
+        new Network({
+          routers: [web.router],
+          fallbacks: [fallback],
+        })
       )
       const file = opened(await gateway.open(dag.root, ['docs', 'readme.md']))
       await collect(file.body)
@@ -802,19 +811,18 @@ describe('gateway', async () => {
   })
 
   it('stops the download when the body is cancelled', async () => {
-    const web = fakeWeb([dag])
-    let carSignal: AbortSignal | undefined
-    const fetch: typeof web.fetch = (input, init) => {
-      if (String(input).includes('format=car'))
-        carSignal = init?.signal ?? undefined
-      return web.fetch(input, init)
-    }
-    const gateway = new Gateway(new Network({ routers: [web.router], fetch }))
+    const web = mockWeb([dag])
+    const network = new Network({ routers: [web.router] })
+    const requests = vi.spyOn(network, 'fetch')
+    const gateway = new Gateway(network)
     const file = opened(
       await gateway.open(dag.root, ['docs', 'deep', 'data.bin'])
     )
     const reader = file.body.getReader()
     await reader.read()
+    const carSignal = requests.mock.calls.find(([url]) =>
+      url.includes('format=car')
+    )?.[1].signal
     expect(carSignal?.aborted).toBe(false)
     await reader.cancel()
     expect(carSignal?.aborted).toBe(true)

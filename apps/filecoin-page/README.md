@@ -33,7 +33,7 @@ Built with:
 | `worker`            | The Cloudflare Worker: redirects, 404s for missing assets, and the shell                                                                                           |
 | `vite.config.ts`    | The page and the Worker                                                                                                                                            |
 | `vite.sw.config.ts` | The service worker, built as one file at `/_fp/sw.js`                                                                                                              |
-| `test`              | Vitest tests, with a fake router and gateway in `helpers/fixture.ts`. They run in Node.js and again in Chromium. `browser` holds component tests                   |
+| `test`              | Vitest suites for Node.js, Chromium, and workerd. The router and gateway fixtures are in `test/helpers/fixture.ts`.                                                |
 | `test/e2e`          | End-to-end tests of the built app: Vitest runs them, and Playwright drives Chromium                                                                                |
 
 ## Development
@@ -68,16 +68,23 @@ The CLI writes the component to `src/components/ui`. Run `pnpm check:fix` from t
 Install Chromium once with `pnpm exec playwright install chromium` from the repository root.
 
 ```bash
-pnpm --filter filecoin-page check        # types, Node.js and Chromium tests, lint
-pnpm --filter filecoin-page test         # Node.js and Chromium
+pnpm --filter filecoin-page check        # type checks, tests, and lint
+pnpm --filter filecoin-page test         # Node.js, Chromium, and workerd
 pnpm --filter filecoin-page test:node    # Node.js only
 pnpm --filter filecoin-page test:browser # Chromium only
+pnpm --filter filecoin-page test:worker  # Cloudflare Worker in workerd
 pnpm --filter filecoin-page test:e2e     # the built app, end to end
 ```
 
-[Vitest](https://vitest.dev/) runs three projects from `vitest.config.ts`. The `test` script runs `node` and `browser`. CI also runs `e2e` as a separate [Turborepo](https://turborepo.dev/) task. The app's `turbo.json` makes that task wait for `build` because both write to the same directory.
+The `test` script runs three [Vitest](https://vitest.dev/) projects from `vitest.config.ts`.
 
-The `node` project tests the retrieval engine, shared code, and Worker. The `browser` project uses [Vitest Browser Mode](https://vitest.dev/guide/browser/) to repeat the retrieval and shared tests in Chromium and render the components in `test/browser`.
+- `node` tests the retrieval engine and shared code in Node.js.
+- `browser` repeats those tests in Chromium and renders components in [Vitest Browser Mode](https://vitest.dev/guide/browser/).
+- `worker` runs `test/worker.test.ts` in workerd with `@cloudflare/vitest-plugin`. The tests use `@msw/cloudflare` to mock the app shell returned by `ASSETS.fetch`.
+
+The `node` and `browser` projects use [`msw/vite`](https://mswjs.io/guides/integrations/vite) to intercept HTTP requests. Import `msw` from `test/helpers/msw.ts` and register handlers with `msw.use(...handlers)`. The helper resets them after each test.
+
+CI runs the `e2e` project as a separate [Turborepo](https://turborepo.dev/) task. The app's `turbo.json` makes that task wait for `build` because both write to the same directory.
 
 `test:e2e` writes its own build into `.cloudflare/output` and removes it when it ends, so a build made for the tests is never deployed. It builds the app against a local router, gateway, and DNS resolver, serves it with `vite preview`, and drives Chromium with Playwright through a stored website, a file tree, every viewer, DNSLink names, and open and restricted share links. Set `E2E_SHOTS` to a directory to save screenshots of each view: as it is, in the dark scheme, and at a phone's width.
 
@@ -100,4 +107,4 @@ To deploy by hand, sign in with `cf auth login` and run:
 CLOUDFLARE_ACCOUNT_ID=<account id> pnpm turbo run deploy --filter=filecoin-page
 ```
 
-Turborepo builds the app, runs the type check, Node.js and Chromium tests, and the linter, and then runs the `deploy` script, which is `cf deploy --prebuilt`. The script on its own deploys whatever is in `.cloudflare/output`.
+Turborepo runs `build`, `typecheck`, `test`, and `lint` before it runs `deploy`. The `deploy` script runs `cf deploy --prebuilt`, which deploys the contents of `.cloudflare/output`.

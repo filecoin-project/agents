@@ -5,8 +5,9 @@ import {
   shareKeyResolver,
 } from '@filecoin-project/encryption'
 import { type Cid, equalCidBytes } from '@filecoin-project/unixfs/cid'
+import { http } from 'msw'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   findCommitment,
   findUpload,
@@ -30,6 +31,7 @@ import {
   fakeWeb,
   sealFiles,
 } from './helpers/fixture.ts'
+import { msw } from './helpers/msw.ts'
 
 const VIEWER = 'https://root.example/_fp/share'
 
@@ -81,14 +83,10 @@ async function fixtures() {
   )
   const forged = await buildDag({ 'encrypted.fee': forgedBytes }, options)
   const dags: Dag[] = [bare, mixed, plain, forged]
-  const gateway = new Gateway(
-    new Network({
-      routers: ['https://router.test'],
-      fetch: fakeWeb(dags).fetch,
-    })
-  )
+  const web = fakeWeb(dags)
   return {
-    gateway,
+    handlers: web.handlers,
+    gateway: new Gateway(new Network({ routers: [web.router] })),
     file: await childOf(bare, 'encrypted.fee'),
     folder: bare.root,
     mixed: mixed.root,
@@ -143,6 +141,7 @@ async function opened(link: string, cid: Cid, gateway: Gateway) {
 
 describe('opening an upload with the owner wallet', async () => {
   const content = await fixtures()
+  beforeEach(() => msw.use(...content.handlers))
 
   it('writes a share link for an envelope stored as the root', async () => {
     const wallet = counting(owner)
@@ -385,62 +384,61 @@ describe('finding the recorded commitment', () => {
   /** A fake Filecoin API: data sets by network, in pages of one. */
   const api = (byNetwork: Record<string, ReturnType<typeof dataSet>[]>) => {
     const asked: string[] = []
-    const fetcher = (async (input: URL) => {
-      const url = new URL(input)
-      asked.push(`${url.pathname}?${url.searchParams}`)
-      const network = url.pathname.split('/')[2] ?? ''
-      const sets = byNetwork[network]
-      if (sets == null) return new Response('down', { status: 503 })
-      const at = Number(url.searchParams.get('cursor') ?? 0)
-      return Response.json({
-        data: sets.slice(at, at + 1),
-        nextCursor: at + 1 < sets.length ? String(at + 1) : null,
-      })
-    }) as unknown as typeof fetch
-    return { fetcher, asked }
+    msw.use(
+      http.get(
+        'https://api.test/v1/:network/data-sets',
+        ({ request, params }) => {
+          const url = new URL(request.url)
+          url.searchParams.sort()
+          asked.push(`${url.pathname}?${url.searchParams}`)
+          const sets = byNetwork[String(params.network)]
+          if (sets == null) return new Response('down', { status: 503 })
+          const at = Number(url.searchParams.get('cursor') ?? 0)
+          return Response.json({
+            data: sets.slice(at, at + 1),
+            nextCursor: at + 1 < sets.length ? String(at + 1) : null,
+          })
+        }
+      )
+    )
+    return asked
   }
 
   it('reads every page of both networks', async () => {
-    const { fetcher, asked } = api({
+    const asked = api({
       mainnet: [dataSet(1, {}), dataSet(2, encrypted())],
       calibration: [],
     })
-    expect(
-      await findCommitment('https://api.test', '0xABC', GKID, {
-        fetch: fetcher,
-      })
-    ).toBe(COMMITMENT)
-    expect(asked).toContain(
-      '/v1/mainnet/data-sets?payer=0xabc&limit=200&cursor=1'
+    expect(await findCommitment('https://api.test', '0xABC', GKID)).toBe(
+      COMMITMENT
     )
+    expect(asked.sort()).toStrictEqual([
+      '/v1/calibration/data-sets?limit=200&payer=0xabc',
+      '/v1/mainnet/data-sets?cursor=1&limit=200&payer=0xabc',
+      '/v1/mainnet/data-sets?limit=200&payer=0xabc',
+    ])
   })
 
   it('finds none for another group key, or when networks disagree', async () => {
-    const other = api({
+    api({
       mainnet: [dataSet(1, encrypted(COMMITMENT, `0x${'ef'.repeat(16)}`))],
     })
     expect(
-      await findCommitment('https://api.test', '0xabc', GKID, {
-        fetch: other.fetcher,
-      })
+      await findCommitment('https://api.test', '0xabc', GKID)
     ).toBeUndefined()
-    const split = api({
+    api({
       mainnet: [dataSet(1, encrypted())],
       calibration: [dataSet(2, encrypted(`v2.${'01'.repeat(16)}`))],
     })
     expect(
-      await findCommitment('https://api.test', '0xabc', GKID, {
-        fetch: split.fetcher,
-      })
+      await findCommitment('https://api.test', '0xabc', GKID)
     ).toBeUndefined()
   })
 
   it('uses the network that answers when the other is down', async () => {
-    const { fetcher } = api({ calibration: [dataSet(1, encrypted())] })
-    expect(
-      await findCommitment('https://api.test', '0xabc', GKID, {
-        fetch: fetcher,
-      })
-    ).toBe(COMMITMENT)
+    api({ calibration: [dataSet(1, encrypted())] })
+    expect(await findCommitment('https://api.test', '0xabc', GKID)).toBe(
+      COMMITMENT
+    )
   })
 })

@@ -1,14 +1,14 @@
 /**
  * Test fixtures: UnixFS DAGs built with `@filecoin-project/unixfs`, and a
- * trustless gateway and delegated router that serve them. The gateway runs
- * in process as a `fetch` function for the unit tests, and over HTTP for the
- * browser tests.
+ * trustless gateway and delegated router that serve them. Vitest and the
+ * end-to-end HTTP server share the same MSW handlers.
  *
  * @see https://specs.ipfs.tech/http-gateways/trustless-gateway/
  * @module
  */
 
 import { writeCar } from '@filecoin-project/car'
+import { encodeCarHeader } from '@filecoin-project/car/header'
 import {
   encryptPlan,
   type OwnerSigner,
@@ -27,6 +27,7 @@ import {
   toCidV0,
   toCidV1,
 } from '@filecoin-project/unixfs'
+import { http, type RequestHandler } from 'msw'
 import type { Retrieval } from '../../src/ipfs/network.ts'
 import {
   type DirectoryNode,
@@ -254,6 +255,8 @@ export interface Served {
 
 /** How one fake provider behaves. */
 export interface ProviderBehavior {
+  /** Serve requests without appearing in the router's provider list. */
+  unlisted?: boolean
   /** Answer CAR requests with 501, like a gateway that serves only blocks. */
   noCar?: boolean
   /** Fail CAR requests with a network error, like a gateway that answers them without CORS headers. */
@@ -266,7 +269,7 @@ export interface ProviderBehavior {
   cutAfter?: number
   /** Milliseconds to wait before answering. */
   delay?: number
-  /** Answer a CAR request with headers and then send nothing. */
+  /** Send the CAR header and then stall before the first block. */
   stall?: boolean
   /** Answer a block request with this many bytes of zeros. */
   flood?: number
@@ -274,8 +277,12 @@ export interface ProviderBehavior {
 
 /** A fake delegated router and trustless gateways over one or more DAGs. */
 export interface FakeWeb {
-  /** The `fetch` to inject. */
-  fetch: typeof fetch
+  /** Answer a routing request on the shared end-to-end server. */
+  route: (url: URL) => Response
+  /** Resolve a provider request inside an MSW override. */
+  serve: (args: { request: Request }) => Promise<Response>
+  /** Routes to combine with per-test overrides. */
+  handlers: RequestHandler[]
   /** Every request served, in order. */
   log: Served[]
   /** The router's base URL. */
@@ -384,12 +391,11 @@ export function fakeWeb(
       copy[copy.length - 1] = (copy[copy.length - 1] as number) ^ 1
     return copy
   }
-  const handle = async (
-    url: URL,
-    signal: AbortSignal | undefined
-  ): Promise<Response> => {
-    if (url.origin === router) {
-      const lines = Object.keys(providers).map((origin) =>
+  /** List the gateways advertised by this router. */
+  const route = (url: URL) => {
+    const lines = Object.keys(providers)
+      .filter((origin) => !providers[origin]?.unlisted)
+      .map((origin) =>
         JSON.stringify({
           Schema: 'peer',
           ID: `12D3Koo${new URL(origin).hostname}`,
@@ -397,14 +403,21 @@ export function fakeWeb(
           Protocols: ['transport-ipfs-gateway-http'],
         })
       )
-      log.push({ origin: router, kind: 'routing', url: url.href, status: 200 })
-      return new Response(`${lines.join('\n')}\n`, {
-        headers: { 'content-type': 'application/x-ndjson' },
-      })
-    }
+    log.push({ origin: router, kind: 'routing', url: url.href, status: 200 })
+    return new Response(`${lines.join('\n')}\n`, {
+      headers: { 'content-type': 'application/x-ndjson' },
+    })
+  }
+  const routing = http.get(
+    `${router}/routing/v1/providers/:cid`,
+    ({ request }) => route(new URL(request.url))
+  )
+  /** Serve raw blocks and CARs using the requested provider's behavior. */
+  const serve = async ({ request }: { request: Request }) => {
+    const url = new URL(request.url)
     const behavior = providers[url.origin]
-    if (behavior == null)
-      throw new TypeError(`fetch failed: ${url.origin} does not exist`)
+    if (!behavior) return Response.error()
+    const { signal } = request
     const format = url.searchParams.get('format')
     const kind = format === 'car' ? 'car' : 'raw'
     const served = (status: number): void => {
@@ -412,10 +425,10 @@ export function fakeWeb(
     }
     if (behavior.delay != null)
       await new Promise((resolve) => setTimeout(resolve, behavior.delay))
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
     if (behavior.down === true) {
       served(0)
-      throw new TypeError('fetch failed')
+      return Response.error()
     }
     const [, , cidText, ...rest] = url.pathname.split('/')
     const cid = parseCid(cidText ?? '')
@@ -432,9 +445,17 @@ export function fakeWeb(
     }
     if (kind === 'car' && behavior.stall === true) {
       served(200)
-      return new Response(new ReadableStream<Uint8Array>({}), {
-        headers: { 'content-type': 'application/vnd.ipld.car; version=1' },
-      })
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          /** Flush the headers so the client starts its idle timer. */
+          start(controller) {
+            controller.enqueue(encodeCarHeader([cid]))
+          },
+        }),
+        {
+          headers: { 'content-type': 'application/vnd.ipld.car; version=1' },
+        }
+      )
     }
     if (kind === 'raw') {
       const bytes = (blocks.get(cid.toString()) ??
@@ -449,7 +470,7 @@ export function fakeWeb(
     }
     if (behavior.carBlocked === true) {
       served(0)
-      throw new TypeError('Failed to fetch')
+      return Response.error()
     }
     if (behavior.noCar === true) {
       served(501)
@@ -505,17 +526,11 @@ export function fakeWeb(
       }
     )
   }
-  return {
-    log,
-    router,
-    fetch: (async (input: RequestInfo | URL, init?: RequestInit) =>
-      await handle(
-        new URL(
-          typeof input === 'string' || input instanceof URL ? input : input.url
-        ),
-        init?.signal ?? undefined
-      )) as typeof fetch,
-  }
+  const gateways = Object.keys(providers).map((origin) =>
+    http.get(`${origin}/ipfs/*`, serve)
+  )
+  const handlers = [routing, ...gateways]
+  return { log, router, handlers, route, serve }
 }
 
 /** Read a stream to the end. */
