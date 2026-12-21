@@ -4,9 +4,8 @@
  * Output stays under `dist-bin/` (gitignored and excluded from npm `files`) so
  * the npm package continues shipping only the JS bundle.
  *
- * Set `BUN` to point at a specific Bun binary (for example Bun 1.5 canary while
- * 1.5 is unreleased). Pass `--outfile <path>` or a positional path to override
- * the default `dist-bin/filecoin-<os>-<arch>[.exe]` path.
+ * Set `BUN` to the path of a specific Bun binary. Pass `--outfile <path>` or
+ * a positional path to override the default `dist-bin/filecoin-<os>-<arch>[.exe]` path.
  *
  * @see https://github.com/filecoin-project/agents/issues/259
  */
@@ -51,7 +50,7 @@ function run(command: string, args: string[]): Promise<void> {
       if (error.code === 'ENOENT') {
         reject(
           new Error(
-            `Could not find "${command}". Install Bun 1.5 (or canary) or set BUN to its path.`
+            `Could not find "${command}". Install Bun 1.5.0 or set BUN to its path.`
           )
         )
         return

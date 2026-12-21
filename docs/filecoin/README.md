@@ -131,7 +131,7 @@ The API's [OpenAPI document](../../apps/filecoin-api/openapi.json) defines the [
 - Add a second copy to dashboard uploads. Once providers replicate pieces themselves, remove the [CLI's second-copy logic](architecture.md#second-copy).
 - Speed up [`status` account reads](https://github.com/filecoin-project/agents/issues/66) through filecoin-api with a chain fallback. Align [funding readiness](https://github.com/filecoin-project/agents/issues/244) with the default two-copy put.
 - Store CLI session keys in the OS keychain. Track removals until the provider deletes the piece. Extend `inspect --check` beyond the piece URL to each file in a folder.
-- [Distribute the CLI through Homebrew, sign macOS binaries, and pin a stable Bun release](https://github.com/filecoin-project/agents/issues/259).
+- [Distribute the CLI through Homebrew and sign macOS binaries](https://github.com/filecoin-project/agents/issues/259).
 
 ### Web app and infrastructure
 

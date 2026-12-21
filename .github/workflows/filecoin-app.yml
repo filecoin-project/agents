@@ -51,12 +51,12 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up pnpm and Node.js
-        uses: pnpm/setup@v3
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           require-lockfile: true
           cache: true
@@ -69,7 +69,7 @@ jobs:
       # Restore the newest Turborepo cache from main without writing back a
       # partial deploy cache.
       - name: Restore Turborepo cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
           key: turbo-${{ runner.os }}-CI-${{ github.sha }}
@@ -100,8 +100,8 @@ jobs:
           for attempt in $(seq 1 12); do
             # The Worker renders pages on the server, so the heading is
             # in the HTML.
-            if curl --fail --show-error --silent "$PRODUCTION_URL/mainnet/rails" \
-              | grep -q 'Rails</h1>'; then
+            if html="$(curl --fail --show-error --silent "$PRODUCTION_URL/mainnet/rails")" &&
+              grep -q 'Rails</h1>' <<< "$html"; then
               exit 0
             fi
             echo "attempt $attempt failed, retrying in 15s"
@@ -129,12 +129,12 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up pnpm and Node.js
-        uses: pnpm/setup@v3
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           require-lockfile: true
           cache: true
@@ -176,8 +176,8 @@ jobs:
           for attempt in $(seq 1 12); do
             # The Worker renders pages on the server, so the heading is
             # in the HTML.
-            if curl --fail --show-error --silent "$PREVIEW_URL/mainnet/rails" \
-              | grep -q 'Rails</h1>'; then
+            if html="$(curl --fail --show-error --silent "$PREVIEW_URL/mainnet/rails")" &&
+              grep -q 'Rails</h1>' <<< "$html"; then
               exit 0
             fi
             echo "attempt $attempt failed, retrying in 5s"
@@ -189,6 +189,7 @@ jobs:
 
       - name: Comment preview URL
         if: steps.preview.outputs.preview_url != ''
+        shell: bash
         # Update the comment carrying the marker instead of the bot's last
         # comment, so other github-actions comments are never overwritten.
         run: |
@@ -230,12 +231,12 @@ jobs:
       cancel-in-progress: true
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up pnpm and Node.js
-        uses: pnpm/setup@v3
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           require-lockfile: true
           cache: true
