@@ -1,43 +1,44 @@
 import assert from 'node:assert/strict'
 import { ApiError, createApiClient, unwrap } from '@filecoin-project/api-client'
-import { describe, it } from 'vitest'
+import { HttpResponse, http } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, describe, it } from 'vitest'
 
-/** Client whose `fetch` answers every request with `response`. */
-function clientReturning(response: Response) {
-  const requests: Request[] = []
-  const api = createApiClient({
-    fetch: (request: Request) => {
-      requests.push(request)
-      return Promise.resolve(response)
-    },
-  })
-  return { api, requests }
-}
+const server = setupServer()
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
+afterEach(() => server.resetHandlers())
+afterAll(() => server.close())
+
+const STATUS = 'https://api.filecoin.io/v1/mainnet/status'
 
 describe('createApiClient', () => {
   it('calls the production API by default', async () => {
-    const { api, requests } = clientReturning(Response.json({ chainId: 314 }))
+    server.use(http.get(STATUS, () => HttpResponse.json({ chainId: 314 })))
     const status = unwrap(
-      await api.GET('/v1/{network}/status', {
+      await createApiClient().GET('/v1/{network}/status', {
         params: { path: { network: 'mainnet' } },
       })
     )
-    assert.equal(requests[0]?.url, 'https://api.filecoin.io/v1/mainnet/status')
     assert.deepEqual(status, { chainId: 314 })
   })
 })
 
 describe('unwrap', () => {
   it('throws the API error code and message', async () => {
-    const { api } = clientReturning(
-      Response.json(
-        { error: { code: 'not_found', message: 'Provider not found' } },
-        { status: 404 }
+    server.use(
+      http.get('https://api.filecoin.io/v1/mainnet/providers/1', () =>
+        HttpResponse.json(
+          { error: { code: 'not_found', message: 'Provider not found' } },
+          { status: 404 }
+        )
       )
     )
-    const result = await api.GET('/v1/{network}/providers/{providerId}', {
-      params: { path: { network: 'mainnet', providerId: '1' } },
-    })
+    const result = await createApiClient().GET(
+      '/v1/{network}/providers/{providerId}',
+      {
+        params: { path: { network: 'mainnet', providerId: '1' } },
+      }
+    )
     assert.throws(
       () => unwrap(result),
       (error) =>
@@ -48,10 +49,15 @@ describe('unwrap', () => {
   })
 
   it('falls back to the HTTP status text', async () => {
-    const { api } = clientReturning(
-      new Response('bad gateway', { status: 502, statusText: 'Bad Gateway' })
+    server.use(
+      http.get(STATUS, () =>
+        HttpResponse.text('bad gateway', {
+          status: 502,
+          statusText: 'Bad Gateway',
+        })
+      )
     )
-    const result = await api.GET('/v1/{network}/status', {
+    const result = await createApiClient().GET('/v1/{network}/status', {
       params: { path: { network: 'mainnet' } },
     })
     assert.throws(
