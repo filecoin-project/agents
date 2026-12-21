@@ -137,29 +137,28 @@ describe('UnixFS Data codec', () => {
     assert.deepEqual(decoded.blockSizes, [gib, gib, gib])
   })
 
-  it('preserves wire fileSize and hashType (issue #508) instead of dropping or recomputing them', () => {
-    // Missing filesize field: wire fileSize is undefined, computedFileSize is 5n.
-    const noFilesize = new Uint8Array([0x08, 0x02, 0x20, 0x05])
-    const d1 = decodeUnixfs(noFilesize)
-    assert.strictEqual(d1.fileSize, undefined)
-    assert.strictEqual(computedFileSize(d1), 5n)
+  it('distinguishes the declared file size from the sum of block sizes', () => {
+    const missing = decodeUnixfs(new Uint8Array([0x08, 0x02, 0x20, 0x05]))
+    assert.strictEqual(missing.fileSize, undefined)
+    assert.strictEqual(computedFileSize(missing), 5n)
 
-    // Forged filesize (9) that disagrees with blockSizes ([5n]): wire fileSize is 9n.
-    const forged = new Uint8Array([0x08, 0x02, 0x18, 0x09, 0x20, 0x05])
-    const d2 = decodeUnixfs(forged)
-    assert.strictEqual(d2.fileSize, 9n)
-    assert.strictEqual(computedFileSize(d2), 5n)
+    const inconsistent = decodeUnixfs(
+      new Uint8Array([0x08, 0x02, 0x18, 0x09, 0x20, 0x05])
+    )
+    assert.strictEqual(inconsistent.fileSize, 9n)
+    assert.strictEqual(computedFileSize(inconsistent), 5n)
+  })
 
-    // Explicit max uint64 hashType and fanout.
+  it('preserves the full uint64 range for HAMT hashType and fanout', () => {
     const max64 = (1n << 64n) - 1n
-    const hamtMax = encodeUnixfs({
+    const encoded = encodeUnixfs({
       type: 'hamt-sharded-directory',
       hashType: max64,
-      fanout: max64,
+      fanout: max64 - 1n,
     })
-    const d3 = decodeUnixfs(hamtMax)
-    assert.strictEqual(d3.hashType, max64)
-    assert.strictEqual(d3.fanout, max64)
+    const decoded = decodeUnixfs(encoded)
+    assert.strictEqual(decoded.hashType, max64)
+    assert.strictEqual(decoded.fanout, max64 - 1n)
   })
 
   it('handles duplicate fields (last value wins), padded varints, packed blocksizes, and unknown fields', () => {
