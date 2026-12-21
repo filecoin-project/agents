@@ -219,7 +219,7 @@ try {
 
 ## Development
 
-Before the first run, install Chromium with `pnpm exec playwright install chromium` from the repository root.
+Install Bun 1.5.0 for the Node.js tests that check bundle dependencies. Install Chromium with `pnpm exec playwright install chromium` from the repository root.
 
 - `pnpm test` runs Vitest in Node.js and Chromium over `test/**/*.test.ts`.
 - `pnpm test:node` runs only the Node.js suite.

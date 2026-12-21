@@ -123,37 +123,22 @@ test('isValidPrivateKey enforces secp256k1 scalar bounds [1, n - 1]', () => {
   assert.strictEqual(isValidPrivateKey(`0x${'g'.repeat(64)}`), false)
 })
 
-/**
- * Bundle a module and report its inputs and emitted imports relative to the package.
- * @see https://esbuild.github.io/api/#metafile
- */
-async function bundle(entry: string, names = '*') {
-  const { build } = await import('esbuild')
-  const { fileURLToPath } = await import('node:url')
-  const root = fileURLToPath(new URL('..', import.meta.url))
-  const { metafile } = await build({
-    absWorkingDir: root,
-    stdin: {
-      contents: `export ${names} from '${entry}'`,
-      resolveDir: root,
-    },
-    bundle: true,
-    format: 'esm',
-    packages: 'external',
-    metafile: true,
-    write: false,
+/** Run the [Bun bundle check](./bundle.ts) from the package root. */
+async function bundle(entry: string, names?: string) {
+  const { execFileSync } = await import('node:child_process')
+  const args = ['test/bundle.ts', entry]
+  if (names) args.push(names)
+  const result = execFileSync('bun', args, {
+    cwd: new URL('..', import.meta.url),
+    encoding: 'utf8',
   })
-  return metafile
+  return JSON.parse(result) as { inputs: string[]; imports: string[] }
 }
 
 /** Return the external imports left in a consumer's {@link bundle} after tree shaking. */
 async function dependencies(entry: keyof typeof pkg.exports, names = '*') {
-  const metafile = await bundle(pkg.exports[entry], names)
-  return new Set(
-    Object.values(metafile.outputs).flatMap((output) =>
-      output.imports.map((item) => item.path)
-    )
-  )
+  const { imports } = await bundle(pkg.exports[entry], names)
+  return new Set(imports)
 }
 
 /** Check the paths in a {@link bundle} for excluded modules and their subpaths. */
@@ -205,9 +190,9 @@ nodeTest.each([
   ],
 ] as const)('%s has no runtime dependency on %j', async (entry, excluded) => {
   const { inputs } = await bundle(`./src/${entry}`)
-  assert.ok(`src/${entry}` in inputs)
+  assert.include(inputs, `src/${entry}`)
   assertExcludes(
-    Object.keys(inputs),
+    inputs,
     excluded.map((dep) => `src/${dep}`)
   )
 })

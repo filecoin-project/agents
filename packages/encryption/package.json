@@ -43,7 +43,7 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc --ignoreConfig --noEmit --skipLibCheck --types bun test/bundle.ts",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
@@ -60,8 +60,8 @@
     "viem": "^2.58.8"
   },
   "devDependencies": {
+    "@types/bun": "catalog:",
     "@types/node": "catalog:",
-    "esbuild": "0.28.2",
     "typescript": "catalog:",
     "viem": "catalog:",
     "vitest": "catalog:"

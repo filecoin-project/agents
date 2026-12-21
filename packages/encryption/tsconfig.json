@@ -8,5 +8,6 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["src", "test", "package.json"]
+  "include": ["src", "test", "package.json"],
+  "exclude": ["test/bundle.ts"]
 }
