@@ -161,24 +161,46 @@ function sourceOf(
     if (size === undefined) return UNIXFS_V1_2025_CHUNK_SIZE
     return Math.min(Math.max(size, 1), UNIXFS_V1_2025_CHUNK_SIZE)
   }
-  const readRange = async (
+  const readRangeInto = async (
     handle: Awaited<ReturnType<typeof open>>,
     offset: number,
+    target: Uint8Array,
+    targetOffset: number,
     length: number
-  ): Promise<Uint8Array> => {
-    const buffer = new Uint8Array(length)
+  ): Promise<number> => {
     let filled = 0
     while (filled < length) {
       const { bytesRead } = await handle.read(
-        buffer,
-        filled,
+        target,
+        targetOffset + filled,
         length - filled,
         offset + filled
       )
       if (bytesRead === 0) break
       filled += bytesRead
     }
-    return filled === length ? buffer : buffer.subarray(0, filled)
+    return filled
+  }
+  const readInto = async (
+    path: string,
+    offset: number,
+    target: Uint8Array,
+    targetOffset: number,
+    length: number
+  ): Promise<number> => {
+    stop?.throwIfAborted()
+    const filePath = at(path)
+    if (pool) {
+      return await pool.withHandle(filePath, (handle) =>
+        readRangeInto(handle, offset, target, targetOffset, length)
+      )
+    }
+    const handle = await open(filePath, 'r')
+    try {
+      return await readRangeInto(handle, offset, target, targetOffset, length)
+    } finally {
+      await handle.close()
+    }
   }
   return {
     concurrentReads: true,
@@ -191,20 +213,11 @@ function sourceOf(
         stop ? AbortSignal.any([signal, stop]) : signal
       ),
     async read(path, offset, length) {
-      stop?.throwIfAborted()
-      const filePath = at(path)
-      if (pool) {
-        return await pool.withHandle(filePath, (handle) =>
-          readRange(handle, offset, length)
-        )
-      }
-      const handle = await open(filePath, 'r')
-      try {
-        return await readRange(handle, offset, length)
-      } finally {
-        await handle.close()
-      }
+      const buffer = new Uint8Array(length)
+      const filled = await readInto(path, offset, buffer, 0, length)
+      return filled === length ? buffer : buffer.subarray(0, filled)
     },
+    readInto,
   }
 }
 
@@ -291,6 +304,9 @@ export type PlanEncryptedOptions = {
   signal?: AbortSignal | undefined
 }
 
+/** How many files `planEncrypted` hashes concurrently in pass 1. */
+const PLAN_FILE_CONCURRENCY = 16
+
 /**
  * Pass 1: plan the inner CAR. Input whose encrypted upload could pass
  * {@link MAX_ENCRYPTED_BYTES} is refused before any hashing when the files
@@ -307,6 +323,7 @@ export async function planEncrypted(
     return await planInnerCar(source.input, sourceOf(source, signal), {
       maxBytes: MAX_ENCRYPTED_BYTES,
       overhead: (carBytes) => wrapOverhead(carBytes, group),
+      fileConcurrency: PLAN_FILE_CONCURRENCY,
     })
   } catch (error) {
     // The package reports a read the signal stopped as unreadable input.
