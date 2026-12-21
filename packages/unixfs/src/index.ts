@@ -17,6 +17,7 @@ export {
   createCidV0,
   createCidV1,
   DAG_PB_CODEC,
+  type DecodeCidPrefixOptions,
   decodeCid,
   decodeCidPrefix,
   equalBytes,

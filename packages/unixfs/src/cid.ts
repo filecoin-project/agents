@@ -157,6 +157,16 @@ function makeCid(
   return new CidValue(version, code, multihash, bytes, initialString)
 }
 
+/** Options for {@link decodeCidPrefix}. */
+export interface DecodeCidPrefixOptions {
+  /**
+   * Copy decoded CID bytes into a standalone `ArrayBuffer` so retaining the
+   * returned {@link Cid} (or its `multihash`) never pins a larger caller
+   * buffer. Defaults to `false`.
+   */
+  readonly copy?: boolean | undefined
+}
+
 /**
  * Decode a binary CIDv0 or CIDv1 starting at `offset` in `bytes`, returning
  * the decoded {@link Cid} and the byte offset immediately after it.
@@ -166,16 +176,19 @@ function makeCid(
  *
  * @param bytes - Buffer containing a binary CID at `offset`.
  * @param offset - Starting byte offset (defaults to `0`).
+ * @param options - Optional decoding behavior (such as copying CID bytes into an owned buffer).
  * @throws {UnixFSError} `invalid-cid` if the CID is empty, truncated, uses non-minimal varints, or has an unsupported version.
  */
 export function decodeCidPrefix(
   bytes: Uint8Array,
-  offset = 0
+  offset = 0,
+  options?: DecodeCidPrefixOptions
 ): { cid: Cid; nextOffset: number } {
   const len = bytes.length
   if (!Number.isInteger(offset) || offset < 0 || offset >= len) {
     throw new UnixFSError('invalid-cid', 'CID bytes cannot be empty')
   }
+  const copy = options?.copy === true
   const remaining = len - offset
   // Fast path: standard 36-byte CIDv1 with 1-byte codec and sha2-256.
   if (
@@ -186,13 +199,16 @@ export function decodeCidPrefix(
     bytes[offset + 3] === 0x20
   ) {
     const end = offset + 36
-    const cidBytes =
-      offset === 0 && end === len ? bytes : bytes.subarray(offset, end)
+    const cidBytes = copy
+      ? bytes.slice(offset, end)
+      : offset === 0 && end === len
+        ? bytes
+        : bytes.subarray(offset, end)
     const multihash: MultihashDigest = {
       code: SHA256_CODE,
       size: 32,
-      digest: bytes.subarray(offset + 4, end),
-      bytes: bytes.subarray(offset + 2, end),
+      digest: cidBytes.subarray(4),
+      bytes: cidBytes.subarray(2),
     }
     return {
       cid: makeCid(1, bytes[offset + 1] as number, multihash, cidBytes),
@@ -206,12 +222,15 @@ export function decodeCidPrefix(
     bytes[offset + 1] === 0x20
   ) {
     const end = offset + 34
-    const cidBytes =
-      offset === 0 && end === len ? bytes : bytes.subarray(offset, end)
+    const cidBytes = copy
+      ? bytes.slice(offset, end)
+      : offset === 0 && end === len
+        ? bytes
+        : bytes.subarray(offset, end)
     const multihash: MultihashDigest = {
       code: SHA256_CODE,
       size: 32,
-      digest: bytes.subarray(offset + 2, end),
+      digest: cidBytes.subarray(2),
       bytes: cidBytes,
     }
     return {
@@ -260,13 +279,16 @@ export function decodeCidPrefix(
         'CID multihash digest length exceeds buffer length'
       )
     }
-    const cidBytes =
-      offset === 0 && end === len ? bytes : bytes.subarray(offset, end)
+    const cidBytes = copy
+      ? bytes.slice(offset, end)
+      : offset === 0 && end === len
+        ? bytes
+        : bytes.subarray(offset, end)
     const multihash: MultihashDigest = {
       code: Number(hashCodeBig),
       size: digestLen,
-      digest: bytes.subarray(reader.pos, end),
-      bytes: bytes.subarray(mhStart, end),
+      digest: cidBytes.subarray(reader.pos - offset),
+      bytes: cidBytes.subarray(mhStart - offset),
     }
     return {
       cid: makeCid(1, Number(codecBig), multihash, cidBytes),
