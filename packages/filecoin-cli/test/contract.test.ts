@@ -6,14 +6,12 @@
  * exit 143.
  */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { join } from 'node:path'
+import { json } from 'node:stream/consumers'
 import { fileURLToPath } from 'node:url'
 import { assertContract, exec } from 'clipact/testing'
-import { http } from 'msw'
 import { afterAll, beforeAll, test } from 'vitest'
-import { serveHttp } from '../../../scripts/msw-server.ts'
-import { tempDir } from './helpers.ts'
+import { serveLocal, tempDir } from './helpers.ts'
 
 const BIN = fileURLToPath(new URL('../bin/filecoin.js', import.meta.url))
 const SESSION_KEY = `0x${'42'.repeat(32)}`
@@ -23,22 +21,20 @@ const ROOT = '0x1111111111111111111111111111111111111111'
  * An RPC endpoint that answers `eth_blockNumber` so `login --wait` reaches its
  * waiting phase, then hangs on every other request until the client goes away.
  */
-let rpc: Awaited<ReturnType<typeof serveHttp>>
+let rpc: Awaited<ReturnType<typeof serveLocal>>
 let env: Record<string, string>
 
 beforeAll(async () => {
-  rpc = await serveHttp((origin) => [
-    http.post(`${origin}/`, async ({ request }) => {
-      const { id, method } = (await request.json()) as {
-        id: number
-        method: string
-      }
-      if (method === 'eth_blockNumber')
-        return Response.json({ jsonrpc: '2.0', id, result: '0x1' })
-      await once(request.signal, 'abort')
-      return Response.error()
-    }),
-  ])
+  rpc = await serveLocal(async (req, res) => {
+    try {
+      const { id, method } = (await json(req)) as { id: number; method: string }
+      if (method !== 'eth_blockNumber') return
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', id, result: '0x1' }))
+    } catch (error) {
+      res.writeHead(400).end(String(error))
+    }
+  })
   const dir = await tempDir()
   env = {
     FILECOIN_CONFIG_DIR: join(dir, 'filecoin'),

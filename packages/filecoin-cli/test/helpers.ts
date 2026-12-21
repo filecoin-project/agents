@@ -1,5 +1,8 @@
+import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer, type RequestListener } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -36,6 +39,24 @@ export async function tempDir(prefix = 'filecoin-test-'): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix))
   tempDirs.push(dir)
   return dir
+}
+
+/**
+ * Listen on a free loopback port for tests that spawn the CLI or an installer.
+ * @see https://nodejs.org/api/http.html#httpcreateserveroptions-requestlistener
+ */
+export async function serveLocal(handler: RequestListener) {
+  const server = createServer(handler)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    /** Close pending RPC requests along with the listener. */
+    close() {
+      server.close()
+      server.closeAllConnections()
+    },
+  }
 }
 
 /**

@@ -9,15 +9,13 @@ import { createHash } from 'node:crypto'
 import { chmod, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { http } from 'msw'
 import { test } from 'vitest'
-import { serveHttp } from '../../../scripts/msw-server.ts'
 import {
   RELEASE_TARGETS,
   writeReleaseManifest,
 } from '../scripts/release-manifest.ts'
 import { cli } from '../src/cli.ts'
-import { POSIX_ONLY, tempDir } from './helpers.ts'
+import { POSIX_ONLY, serveLocal, tempDir } from './helpers.ts'
 
 const INSTALL_SH = fileURLToPath(
   new URL('../../../apps/filecoin-api/src/install.sh', import.meta.url)
@@ -137,28 +135,30 @@ async function releaseServer(
   const sha256 = createHash('sha256').update(binary).digest('hex')
   const release = '/filecoin-cli-v0.10.0'
   let tamper = false
-  const server = await serveHttp((origin) => [
-    http.get(`${origin}/latest.json`, () =>
-      Response.json({
-        version: '0.10.0',
-        platforms: {
-          [target]: { url: `${origin}${release}/${binaryName}`, sha256 },
-        },
-      })
-    ),
-    http.get(
-      `${origin}${release}/checksums.txt`,
-      () => new Response(`${sha256}  ${binaryName}\n`)
-    ),
-    http.get(
-      `${origin}${release}/${binaryName}`,
-      () =>
-        new Response(
-          tamper ? Buffer.from('corrupted') : new Uint8Array(binary),
-          { headers: { 'content-type': 'application/octet-stream' } }
-        )
-    ),
-  ])
+  const server = await serveLocal((req, res) => {
+    if (req.url === '/latest.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          version: '0.10.0',
+          platforms: {
+            [target]: {
+              url: `${server.origin}${release}/${binaryName}`,
+              sha256,
+            },
+          },
+        })
+      )
+    } else if (req.url === `${release}/checksums.txt`) {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end(`${sha256}  ${binaryName}\n`)
+    } else if (req.url === `${release}/${binaryName}`) {
+      res.writeHead(200, { 'content-type': 'application/octet-stream' })
+      res.end(tamper ? 'corrupted' : binary)
+    } else {
+      res.writeHead(404).end()
+    }
+  })
   return {
     ...server,
     /** Toggle corruption without changing the advertised checksum. */
