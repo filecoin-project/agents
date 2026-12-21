@@ -40,7 +40,8 @@ const LOCALHOST_NAME = /^(?:[a-z0-9-]+\.)*localhost$/
  * `127.0.0.1`, or `[::1]`).
  */
 export function isLoopbackHost(hostname: string): boolean {
-  return LOOPBACK_HOSTS.has(hostname) || LOCALHOST_NAME.test(hostname)
+  const normalized = hostname.toLowerCase().replace(/\.$/, '')
+  return LOOPBACK_HOSTS.has(normalized) || LOCALHOST_NAME.test(normalized)
 }
 
 /**
