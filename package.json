@@ -26,7 +26,6 @@
     "@hugomrdias/vite-plugin-agent-skills": "catalog:",
     "@tanstack/intent": "0.5.7",
     "@vitest/browser-playwright": "catalog:",
-    "msw": "catalog:",
     "playwright": "catalog:",
     "turbo": "2.11.17",
     "typescript": "catalog:",
