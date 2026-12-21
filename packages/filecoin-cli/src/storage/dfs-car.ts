@@ -139,24 +139,12 @@ export async function planFile(
   options: PackOptions = {}
 ): Promise<DfsCar> {
   options.signal?.throwIfAborted()
-  const path = resolve(file)
-  const name = basename(path)
-  const { signal } = options
-  function* candidates(): Generator<FileCandidate> {
-    signal?.throwIfAborted()
-    yield {
-      path: name,
-      content: openFileStream(path, UNIXFS_V1_2025_CHUNK_SIZE, signal),
-    }
-  }
-  return await plan(
-    file,
-    name,
-    candidates(),
-    new Map([[name, path]]),
-    1,
-    options
+  const content = openFileStream(
+    resolve(file),
+    UNIXFS_V1_2025_CHUNK_SIZE,
+    options.signal
   )
+  return await planFileFromStream(file, content, options)
 }
 
 /**

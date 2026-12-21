@@ -169,6 +169,7 @@ export function openFileStream(
   const size = Math.max(chunkSize, 1)
   let handle: FileHandle | undefined
   let closed = false
+  let eof = false
 
   const closeHandle = async (): Promise<void> => {
     if (closed) return
@@ -195,6 +196,11 @@ export function openFileStream(
             controller.error(signal.reason)
             return
           }
+          if (eof) {
+            await closeHandle()
+            controller.close()
+            return
+          }
           if (!handle) {
             handle = await open(path, 'r')
             if (closed || signal?.aborted) {
@@ -212,7 +218,10 @@ export function openFileStream(
               size - filled,
               null
             )
-            if (bytesRead === 0) break
+            if (bytesRead === 0) {
+              eof = true
+              break
+            }
             filled += bytesRead
           }
           if (filled === 0) {
@@ -220,9 +229,10 @@ export function openFileStream(
             controller.close()
             return
           }
-          controller.enqueue(
-            filled === size ? buf : new Uint8Array(buf.subarray(0, filled))
-          )
+          if (eof) {
+            await closeHandle()
+          }
+          controller.enqueue(filled === size ? buf : buf.slice(0, filled))
         } catch (error) {
           await closeHandle()
           controller.error(signal?.aborted ? signal.reason : error)
