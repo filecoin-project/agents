@@ -10,11 +10,11 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { createShare } from '@filecoin-project/encryption'
+import { http } from 'msw'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import type { TestProject } from 'vitest/node'
+import { serveHttp } from '../../../../scripts/msw-server.ts'
 import { pieceLabel } from '../../src/shared/piece.ts'
 import {
   buildDag,
@@ -132,99 +132,63 @@ async function startFixture(
   names: Record<string, string>,
   pieces: PieceFixture
 ) {
-  let web: ReturnType<typeof fakeWeb> | undefined
-  let pieceWeb: ReturnType<typeof fakePieceWeb> | undefined
-  const server = createServer((request, response) => {
-    void (async () => {
-      const url = new URL(request.url ?? '/', `http://${request.headers.host}`)
-      const headers: Record<string, string> = {
-        'access-control-allow-origin': '*',
-        'access-control-allow-headers': '*',
+  return serveHttp(
+    (origin) => {
+      const index: Record<string, Record<string, string[]>> = {}
+      for (const [cid, network] of pieces.network) {
+        index[network] ??= {}
+        index[network][cid] = [origin]
       }
-      if (request.method === 'OPTIONS') {
-        response.writeHead(204, headers).end()
-        return
-      }
-      if (url.pathname === '/dns-query') {
-        const name = (url.searchParams.get('name') ?? '').replace(
-          /^_dnslink\./,
-          ''
-        )
-        const value = names[name]
-        const body =
-          value == null
-            ? { Status: 3 }
-            : {
-                Status: 0,
-                Answer: [{ type: 16, TTL: 60, data: `"dnslink=${value}"` }],
-              }
-        response.writeHead(200, {
-          ...headers,
-          'content-type': 'application/dns-json',
-        })
-        response.end(JSON.stringify(body))
-        return
-      }
-      const isRouting = url.pathname.startsWith('/routing/')
-      const isPieceRoute =
-        /^\/(get|v1|piece|public)\//.test(url.pathname) ||
-        (isRouting &&
-          url.searchParams.get('filter-protocols')?.includes('piece-http') ===
-            true)
-      if (
-        isRouting &&
-        !isPieceRoute &&
-        pieces.unlisted.has(url.pathname.split('/').at(-1) ?? '')
-      ) {
-        response.writeHead(404, {
-          ...headers,
-          'content-type': 'application/json',
-        })
-        response.end(JSON.stringify({ Providers: null }))
-        return
-      }
-      try {
-        const answer = isPieceRoute
-          ? await (pieceWeb as ReturnType<typeof fakePieceWeb>).fetch(url, {
-              method: request.method,
-            })
-          : await (web as ReturnType<typeof fakeWeb>).fetch(
-              isRouting
-                ? `${web?.router}${url.pathname}${url.search}`
-                : url.href
+      const web = fakeWeb(dags, { [origin]: {} })
+      const pieceWeb = fakePieceWeb(pieces.held, {
+        providers: { [origin]: {} },
+        index,
+        tampered: pieces.tampered,
+        dataSets: pieces.dataSets,
+        api: origin,
+        router: origin,
+      })
+      return [
+        http.options('*', () => new Response(null, { status: 204 })),
+        http.get(`${origin}/dns-query`, ({ request }) => {
+          const name =
+            new URL(request.url).searchParams
+              .get('name')
+              ?.replace(/^_dnslink\./, '') ?? ''
+          const value = names[name]
+          const body =
+            value == null
+              ? { Status: 3 }
+              : {
+                  Status: 0,
+                  Answer: [{ type: 16, TTL: 60, data: `"dnslink=${value}"` }],
+                }
+          return Response.json(body, {
+            headers: { 'content-type': 'application/dns-json' },
+          })
+        }),
+        http.get(
+          `${origin}/routing/v1/providers/:cid`,
+          ({ request, params }) => {
+            const url = new URL(request.url)
+            if (
+              url.searchParams.get('filter-protocols')?.includes('piece-http')
             )
-        answer.headers.forEach((value, key) => {
-          headers[key] = value
-        })
-        response.writeHead(answer.status, headers)
-        response.end(
-          request.method === 'HEAD'
-            ? undefined
-            : Buffer.from(await answer.arrayBuffer())
-        )
-      } catch {
-        response.writeHead(500, headers).end('fixture error')
-      }
-    })()
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const index: Record<string, Record<string, string[]>> = {}
-  for (const [cid, network] of pieces.network) {
-    index[network] ??= {}
-    index[network][cid] = [origin]
-  }
-  web = fakeWeb(dags, { [origin]: {} })
-  pieceWeb = fakePieceWeb(pieces.held, {
-    providers: { [origin]: {} },
-    index,
-    tampered: pieces.tampered,
-    dataSets: pieces.dataSets,
-    api: origin,
-    router: origin,
-    redirects: 'manual',
-  })
-  return { origin, web, close: () => server.close() }
+              return
+            if (pieces.unlisted.has(String(params.cid)))
+              return Response.json({ Providers: null }, { status: 404 })
+            return web.route(url)
+          }
+        ),
+        ...pieceWeb.handlers,
+        ...web.handlers,
+      ]
+    },
+    {
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': '*',
+    }
+  )
 }
 
 /**

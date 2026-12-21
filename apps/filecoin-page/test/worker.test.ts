@@ -1,4 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { env } from 'cloudflare:workers'
+import { setupNetwork } from '@msw/cloudflare'
+import { http } from 'msw'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 import worker from '../worker/index.ts'
 
 const V1 = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
@@ -7,21 +18,50 @@ const LEGACY_PIECE =
 
 const SHELL = '<!doctype html><title>filecoin.page</title>'
 
-/** Call the Worker with a stub static-assets binding returning the app shell. */
-function request(url: string, init?: RequestInit): Promise<Response> {
-  const env = {
-    ASSETS: {
-      fetch: async () =>
+const network = setupNetwork()
+network.configure({
+  onUnhandledFrame: 'error',
+  handlers: [
+    http.get(
+      /^https:\/\/(?:[a-z0-9]+\.)?filecoin\.page\/$/,
+      () =>
         new Response(SHELL, {
-          status: 200,
           headers: { 'content-type': 'text/html; charset=utf-8' },
-        }),
-    },
-  }
-  return worker.fetch(new Request(url, init) as never, env as never)
+        })
+    ),
+  ],
+})
+beforeAll(() => network.enable())
+afterEach(() => {
+  network.resetHandlers()
+  vi.unstubAllEnvs()
+})
+afterAll(() => network.disable())
+
+/** Route the static assets binding through the fetch intercepted by MSW. */
+function request(
+  url: string,
+  init?: RequestInit<IncomingRequestCfProperties>
+): Promise<Response> {
+  return worker.fetch(new Request(url, init), {
+    ...env,
+    ASSETS: { fetch } as Env['ASSETS'],
+  })
 }
 
 describe('worker', () => {
+  it('reports a deployment error when the app shell is missing', async () => {
+    network.use(
+      http.get(
+        'https://filecoin.page/',
+        () => new Response(null, { status: 404 })
+      )
+    )
+    const response = await request('https://filecoin.page/_fp/browse/')
+    expect(response.status).toBe(500)
+    expect(await response.text()).toContain('The app shell is missing')
+  })
+
   it('refuses service worker script registration on any path', async () => {
     const response = await request(`https://${V1}.filecoin.page/sw.js`, {
       headers: { 'service-worker': 'script' },
@@ -64,29 +104,24 @@ describe('worker', () => {
   })
 
   it('sets apex COOP and frame-ancestors CSP, and content-origin Link preloads', async () => {
-    const env = import.meta.env as Record<string, unknown>
-    const wasDev = env.DEV
-    env.DEV = false
-    try {
-      const apex = await request('https://filecoin.page/')
-      expect(apex.status).toBe(200)
-      expect(apex.headers.get('cross-origin-opener-policy')).toBe('same-origin')
-      expect(apex.headers.get('content-security-policy')).toContain(
-        "frame-ancestors 'none'"
-      )
+    vi.stubEnv('DEV', false)
+    const apex = await request('https://filecoin.page/')
+    expect(apex.status).toBe(200)
+    expect(await apex.text()).toBe(SHELL)
+    expect(apex.headers.get('cross-origin-opener-policy')).toBe('same-origin')
+    expect(apex.headers.get('content-security-policy')).toContain(
+      "frame-ancestors 'none'"
+    )
 
-      const content = await request(`https://${V1}.filecoin.page/`, {
-        headers: { 'sec-fetch-dest': 'document' },
-      })
-      expect(content.status).toBe(200)
-      expect(content.headers.get('cross-origin-opener-policy')).toBeNull()
-      expect(content.headers.get('content-security-policy')).not.toContain(
-        'frame-ancestors'
-      )
-      expect(content.headers.get('link')).toContain(`rel=preload`)
-    } finally {
-      env.DEV = wasDev
-    }
+    const content = await request(`https://${V1}.filecoin.page/`, {
+      headers: { 'sec-fetch-dest': 'document' },
+    })
+    expect(content.status).toBe(200)
+    expect(content.headers.get('cross-origin-opener-policy')).toBeNull()
+    expect(content.headers.get('content-security-policy')).not.toContain(
+      'frame-ancestors'
+    )
+    expect(content.headers.get('link')).toContain(`rel=preload`)
   })
 
   it('negotiates HTML vs plain text on malformed /piece/ and /ipfs/ addresses', async () => {

@@ -1,29 +1,47 @@
+import { delay, http } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { isDomain, resolveDnsLink, txtValue } from '../src/ipfs/dnslink.ts'
+import { msw } from './helpers/msw.ts'
 
 const CID_TEXT = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
 
-/** A resolver over a table of name to TXT values. `null` fails the request. */
-function resolver(
-  table: Record<string, string[] | null>,
-  asked: string[] = []
-) {
-  const fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input))
-    const name = (url.searchParams.get('name') ?? '').replace(/^_dnslink\./, '')
-    asked.push(`${url.origin} ${name}`)
-    const values = table[name]
-    if (values === null) return new Response('down', { status: 502 })
-    if (values === undefined) return Response.json({ Status: 3 })
-    return Response.json({
-      Status: 0,
-      Answer: [
-        { type: 5, TTL: 30, data: 'alias.example.' },
-        ...values.map((value) => ({ type: 16, TTL: 120, data: `"${value}"` })),
-      ],
-    })
-  }) as typeof globalThis.fetch
-  return { fetch, resolvers: ['https://dns.test/query'], asked }
+const DNS = 'https://dns.test/query'
+const BACKUP = 'https://backup.test/query'
+
+/** Answer DNS-over-HTTPS TXT queries from a table of records. */
+function resolver(table: Record<string, string[] | null>, first?: Response) {
+  const handlers = [
+    http.get(DNS, async ({ request }) => {
+      // Let the other resolver answer first.
+      if (first) await delay(0)
+      const { searchParams } = new URL(request.url)
+      const name = searchParams.get('name')
+      if (
+        !name?.startsWith('_dnslink.') ||
+        searchParams.get('type') !== 'TXT' ||
+        request.headers.get('accept') !== 'application/dns-json'
+      ) {
+        return new Response(null, { status: 400 })
+      }
+      const values = table[name.slice('_dnslink.'.length)]
+      if (values === null) return new Response('down', { status: 502 })
+      if (values === undefined) return Response.json({ Status: 3 })
+      return Response.json({
+        Status: 0,
+        Answer: [
+          { type: 5, TTL: 30, data: 'alias.example.' },
+          ...values.map((value) => ({
+            type: 16,
+            TTL: 120,
+            data: `"${value}"`,
+          })),
+        ],
+      })
+    }),
+  ]
+  if (first) handlers.unshift(http.get(BACKUP, () => first))
+  msw.use(...handlers)
+  return { resolvers: first ? [BACKUP, DNS] : [DNS] }
 }
 
 describe('resolveDnsLink', () => {
@@ -76,37 +94,23 @@ describe('resolveDnsLink', () => {
     ).rejects.toMatchObject({ code: 'no-dnslink' })
   })
 
-  it('uses the first resolver that answers, and fails when none does', async () => {
-    const good = resolver({ 'site.example': [`dnslink=/ipfs/${CID_TEXT}`] })
-    const fetch = (async (input: RequestInfo | URL) =>
-      String(input).startsWith('https://down.test')
-        ? new Response('down', { status: 500 })
-        : good.fetch(input)) as typeof globalThis.fetch
-    const link = await resolveDnsLink('site.example', {
-      fetch,
-      resolvers: ['https://down.test/query', 'https://dns.test/query'],
-    })
+  it.each([
+    ['a failed lookup', new Response(null, { status: 500 })],
+    ['a negative DNS answer', Response.json({ Status: 3 })],
+  ] as const)('uses a later record after %s', async (_, first) => {
+    const link = await resolveDnsLink(
+      'site.example',
+      resolver({ 'site.example': [`dnslink=/ipfs/${CID_TEXT}`] }, first)
+    )
     expect(link.cid.toString()).toBe(CID_TEXT)
+  })
+
+  it('reports an unavailable name when every resolver fails', async () => {
     await expect(
       resolveDnsLink('site.example', resolver({ 'site.example': null }))
     ).rejects.toMatchObject({
       code: 'unavailable',
     })
-  })
-
-  it('takes a record over another resolver that says the name does not exist', async () => {
-    const good = resolver({ 'site.example': [`dnslink=/ipfs/${CID_TEXT}`] })
-    const fetch = (async (input: RequestInfo | URL) => {
-      if (String(input).startsWith('https://stale.test'))
-        return Response.json({ Status: 3 })
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      return good.fetch(input)
-    }) as typeof globalThis.fetch
-    const link = await resolveDnsLink('site.example', {
-      fetch,
-      resolvers: ['https://stale.test/query', 'https://dns.test/query'],
-    })
-    expect(link.cid.toString()).toBe(CID_TEXT)
   })
 
   it('passes over a record that names no CID when a second one does', async () => {
