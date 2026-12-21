@@ -9,12 +9,15 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { pipeline } from 'node:stream/promises'
 import { createShare } from '@filecoin-project/encryption'
-import { http } from 'msw'
+import { getResponse, http } from 'msw'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import type { TestProject } from 'vitest/node'
-import { serveHttp } from '../../../../scripts/msw-server.ts'
 import { pieceLabel } from '../../src/shared/piece.ts'
 import {
   buildDag,
@@ -132,63 +135,88 @@ async function startFixture(
   names: Record<string, string>,
   pieces: PieceFixture
 ) {
-  return serveHttp(
-    (origin) => {
-      const index: Record<string, Record<string, string[]>> = {}
-      for (const [cid, network] of pieces.network) {
-        index[network] ??= {}
-        index[network][cid] = [origin]
-      }
-      const web = fakeWeb(dags, { [origin]: {} })
-      const pieceWeb = fakePieceWeb(pieces.held, {
-        providers: { [origin]: {} },
-        index,
-        tampered: pieces.tampered,
-        dataSets: pieces.dataSets,
-        api: origin,
-        router: origin,
+  const server = createServer()
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const index: Record<string, Record<string, string[]>> = {}
+  for (const [cid, network] of pieces.network) {
+    index[network] ??= {}
+    index[network][cid] = [origin]
+  }
+  const web = fakeWeb(dags, { [origin]: {} })
+  const pieceWeb = fakePieceWeb(pieces.held, {
+    providers: { [origin]: {} },
+    index,
+    tampered: pieces.tampered,
+    dataSets: pieces.dataSets,
+    api: origin,
+    router: origin,
+  })
+  const handlers = [
+    http.options('*', () => new Response(null, { status: 204 })),
+    http.get(`${origin}/dns-query`, ({ request }) => {
+      const name =
+        new URL(request.url).searchParams
+          .get('name')
+          ?.replace(/^_dnslink\./, '') ?? ''
+      const value = names[name]
+      const body =
+        value == null
+          ? { Status: 3 }
+          : {
+              Status: 0,
+              Answer: [{ type: 16, TTL: 60, data: `"dnslink=${value}"` }],
+            }
+      return Response.json(body, {
+        headers: { 'content-type': 'application/dns-json' },
       })
-      return [
-        http.options('*', () => new Response(null, { status: 204 })),
-        http.get(`${origin}/dns-query`, ({ request }) => {
-          const name =
-            new URL(request.url).searchParams
-              .get('name')
-              ?.replace(/^_dnslink\./, '') ?? ''
-          const value = names[name]
-          const body =
-            value == null
-              ? { Status: 3 }
-              : {
-                  Status: 0,
-                  Answer: [{ type: 16, TTL: 60, data: `"dnslink=${value}"` }],
-                }
-          return Response.json(body, {
-            headers: { 'content-type': 'application/dns-json' },
-          })
-        }),
-        http.get(
-          `${origin}/routing/v1/providers/:cid`,
-          ({ request, params }) => {
-            const url = new URL(request.url)
-            if (
-              url.searchParams.get('filter-protocols')?.includes('piece-http')
-            )
-              return
-            if (pieces.unlisted.has(String(params.cid)))
-              return Response.json({ Providers: null }, { status: 404 })
-            return web.route(url)
-          }
-        ),
-        ...pieceWeb.handlers,
-        ...web.handlers,
-      ]
-    },
-    {
-      'access-control-allow-origin': '*',
-      'access-control-allow-headers': '*',
+    }),
+    http.get(`${origin}/routing/v1/providers/:cid`, ({ request, params }) => {
+      const url = new URL(request.url)
+      if (url.searchParams.get('filter-protocols')?.includes('piece-http'))
+        return
+      if (pieces.unlisted.has(String(params.cid)))
+        return Response.json({ Providers: null }, { status: 404 })
+      return web.route(url)
+    }),
+    ...pieceWeb.handlers,
+    ...web.handlers,
+  ]
+
+  server.on('request', async (req, res) => {
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('access-control-allow-headers', '*')
+    try {
+      const request = new Request(new URL(req.url ?? '/', origin), {
+        method: req.method,
+        headers: req.headers as Record<string, string>,
+      })
+      const response = await getResponse(handlers, request)
+      if (!response)
+        throw new Error(`Unhandled ${request.method} ${request.url}`)
+      if (response.type === 'error') {
+        res.destroy()
+        return
+      }
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      if (req.method === 'HEAD' || !response.body) res.end()
+      else await pipeline(response.body, res)
+    } catch (error) {
+      if (res.destroyed) return
+      process.stderr.write(`Fixture request failed for ${req.url}: ${error}\n`)
+      if (res.headersSent) res.destroy()
+      else res.writeHead(500).end('fixture error')
     }
-  )
+  })
+  return {
+    origin,
+    /** Close the fixture and any outstanding browser connections. */
+    close() {
+      server.close()
+      server.closeAllConnections()
+    },
+  }
 }
 
 /**
