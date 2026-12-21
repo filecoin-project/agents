@@ -3,8 +3,9 @@ name: Label and add issues and PRs to FOC
 on:
   issues:
     types: [opened, labeled]
-  # Run trusted base-branch code so fork PRs can use the project credential.
-  # Never check out or execute PR code in this workflow.
+  # Labeling fork PRs and adding them to FOC requires a write token and the
+  # project secret. Use only item IDs from the event. Never check out PR code.
+  # arbitre ignore=dangerous-triggers
   pull_request_target:
     types: [opened, labeled]
 
@@ -15,6 +16,9 @@ jobs:
     if: github.event.action == 'opened' || github.event.label.name == 'team/fs-wg'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:
+      group: foc-project-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
       issues: write
       pull-requests: write
