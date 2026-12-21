@@ -11,7 +11,9 @@
 
 import {
   type Block,
+  type Cid,
   type CidInput,
+  decodeCidPrefix,
   toCidBytes,
   tryReadSafeVarint,
   UnixFSError,
@@ -55,6 +57,27 @@ export function assertSectionLength(
       'section-too-large',
       `CAR section of length ${length} exceeds maxAllowedSectionSize of ${maxSectionBytes}`
     )
+  }
+}
+
+/**
+ * Decode a CARv1 section's leading CID into a standalone owned buffer so
+ * retaining the returned {@link Cid} never pins the section or stream buffer.
+ *
+ * @param bytes - Section bytes starting at the CID.
+ * @throws {CarError} `invalid-cid` if the CID prefix is malformed or truncated.
+ * @internal
+ */
+export function decodeSectionCid(bytes: Uint8Array): {
+  cid: Cid
+  nextOffset: number
+} {
+  try {
+    return decodeCidPrefix(bytes, 0, { copy: true })
+  } catch (error) {
+    throw new CarError('invalid-cid', 'Invalid CID in CAR section', {
+      cause: error,
+    })
   }
 }
 

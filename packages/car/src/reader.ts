@@ -7,12 +7,7 @@
  * @module
  */
 
-import {
-  type Cid,
-  decodeCid,
-  decodeCidPrefix,
-  SHA256_CODE,
-} from '@filecoin-project/unixfs'
+import type { Cid } from '@filecoin-project/unixfs'
 import { CarError } from './errors.ts'
 import {
   assertHeaderLength,
@@ -25,6 +20,7 @@ import {
   assertSectionLength,
   type CarBlock,
   DEFAULT_MAX_SECTION_BYTES,
+  decodeSectionCid,
   readCarVarint,
 } from './section.ts'
 
@@ -263,28 +259,7 @@ class StreamCursor {
  * when `section` aliases a reusable chunk buffer.
  */
 function decodeSection(section: Uint8Array, copyPayload = false): CarBlock {
-  let cid: Cid
-  let nextOffset: number
-  // Fast path: standard 36-byte CIDv1 (1-byte codec + sha2-256) decoded once into an owned copy.
-  if (
-    section.length >= 36 &&
-    section[0] === 0x01 &&
-    (section[1] as number) < 0x80 &&
-    section[2] === SHA256_CODE &&
-    section[3] === 0x20
-  ) {
-    nextOffset = 36
-    cid = decodeCid(new Uint8Array(section.subarray(0, 36)))
-  } else {
-    try {
-      ;({ nextOffset } = decodeCidPrefix(section, 0))
-    } catch (error) {
-      throw new CarError('invalid-cid', 'Invalid CID in CAR section', {
-        cause: error,
-      })
-    }
-    cid = decodeCid(new Uint8Array(section.subarray(0, nextOffset)))
-  }
+  const { cid, nextOffset } = decodeSectionCid(section)
   const payload = section.subarray(nextOffset)
   return {
     cid,
