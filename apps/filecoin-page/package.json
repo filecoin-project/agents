@@ -54,6 +54,7 @@
     "@vitejs/plugin-react": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "cf": "catalog:",
+    "iso-web": "5.1.0",
     "msw": "catalog:",
     "playwright": "catalog:",
     "shadcn": "catalog:",

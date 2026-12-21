@@ -410,6 +410,9 @@ importers:
       cf:
         specifier: 'catalog:'
         version: 1.1.0(@types/node@26.6.12)
+      iso-web:
+        specifier: 5.1.0
+        version: 5.1.0(@msw/cloudflare@0.2.0(msw@3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(supports-color@10.2.2))(msw@3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
       msw:
         specifier: 'catalog:'
         version: 3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -3292,6 +3295,17 @@ packages:
 
   iso-web@4.0.0:
     resolution: {integrity: sha512-VHaDNWgJNi2tzq1bi88azwQHeE6CtoHsANYwLvmAV3E2+gNq4JYTfZZqfeOPEtmS4ckdfmNObsToNw7c6F9vYw==}
+
+  iso-web@5.1.0:
+    resolution: {integrity: sha512-C8se3glA06QoymefcbC7uEQmEFxU3vqieexQMagEey0mSe3XFu4KMOhdt3QsbQw/eXA1L8ryUtCFW2uOz1nQLQ==}
+    peerDependencies:
+      '@msw/cloudflare': ^0.2.0
+      msw: ^3.0.0
+    peerDependenciesMeta:
+      '@msw/cloudflare':
+        optional: true
+      msw:
+        optional: true
 
   isows@1.0.7:
     resolution: {integrity: sha512-I1fSfDCZL5P0v33sVqeTDSpcstAg/N+wF5HS033mogOVIp4B+oHC7oOCsA3axAbBSGTJ8QubbNmnIRN/h8U7hg==}
@@ -7236,6 +7250,16 @@ snapshots:
       delay: 7.0.0
       is-network-error: 1.3.2
       p-retry: 8.0.1
+
+  iso-web@5.1.0(@msw/cloudflare@0.2.0(msw@3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(supports-color@10.2.2))(msw@3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))):
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      delay: 7.0.0
+      is-network-error: 1.3.2
+      p-retry: 8.0.1
+    optionalDependencies:
+      '@msw/cloudflare': 0.2.0(msw@3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(supports-color@10.2.2)
+      msw: 3.0.11(@types/node@26.6.12)(supports-color@10.2.2)(typescript@7.1.2)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
   isows@1.0.7(ws@8.23.1):
     dependencies:

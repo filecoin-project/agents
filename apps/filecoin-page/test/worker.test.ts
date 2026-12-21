@@ -1,16 +1,8 @@
 import { env } from 'cloudflare:workers'
-import { setupNetwork } from '@msw/cloudflare'
 import { http } from 'msw'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import worker from '../worker/index.ts'
+import { msw } from './helpers/msw.ts'
 
 const V1 = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'
 const LEGACY_PIECE =
@@ -18,25 +10,18 @@ const LEGACY_PIECE =
 
 const SHELL = '<!doctype html><title>filecoin.page</title>'
 
-const network = setupNetwork()
-network.configure({
-  onUnhandledFrame: 'error',
-  handlers: [
+beforeEach(() => {
+  msw.use(
     http.get(
       /^https:\/\/(?:[a-z0-9]+\.)?filecoin\.page\/$/,
       () =>
         new Response(SHELL, {
           headers: { 'content-type': 'text/html; charset=utf-8' },
         })
-    ),
-  ],
+    )
+  )
 })
-beforeAll(() => network.enable())
-afterEach(() => {
-  network.resetHandlers()
-  vi.unstubAllEnvs()
-})
-afterAll(() => network.disable())
+afterEach(() => vi.unstubAllEnvs())
 
 /** Route the static assets binding through the fetch intercepted by MSW. */
 function request(
@@ -51,7 +36,7 @@ function request(
 
 describe('worker', () => {
   it('reports a deployment error when the app shell is missing', async () => {
-    network.use(
+    msw.use(
       http.get(
         'https://filecoin.page/',
         () => new Response(null, { status: 404 })

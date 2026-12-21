@@ -1,11 +1,16 @@
-import { network } from 'virtual:msw'
+import { setup } from 'iso-web/msw'
 import { afterAll, afterEach, beforeAll } from 'vitest'
 
-// Vite selects the Node interceptor or the browser service worker.
-// https://mswjs.io/guides/integrations/vite
-network.configure({ onUnhandledFrame: 'error', context: { quiet: true } })
-beforeAll(() => network.enable())
-afterEach(() => network.resetHandlers())
-afterAll(() => network.disable())
+/** One MSW interceptor per test file in Node, Chromium, and workerd. */
+export const msw = setup()
+const strict = { onUnhandledFrame: 'error' } as const
 
-export { network as msw }
+beforeAll(async () => {
+  await msw.start({
+    node: strict,
+    browser: { ...strict, quiet: true },
+    cloudflare: strict,
+  })
+})
+afterEach(() => msw.resetHandlers())
+afterAll(() => msw.stop())
