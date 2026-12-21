@@ -5,7 +5,7 @@ import { createApp } from '../src/app.ts'
 import { type DbStats, isConnectionLost, openNetworkDb } from '../src/db.ts'
 import type { Bindings } from '../src/networks.ts'
 import { sql } from '../src/sql.ts'
-import { fakeDb, ipniNotFound, rows } from './helpers.ts'
+import { fakeDb, rows } from './helpers.ts'
 
 describe('openNetworkDb', () => {
   it('returns undefined when the network binding is missing', () => {
@@ -272,7 +272,7 @@ describe('networkMiddleware', () => {
   it('skips dbFactory and waitUntil when route validation returns 400', async () => {
     const fake = fakeDb()
     const dbFactory = vi.fn(() => fake.db)
-    const app = createApp({ dbFactory, ipniFetch: ipniNotFound })
+    const app = createApp({ dbFactory })
     const ctx = createExecutionContext()
     const waitUntil = vi.spyOn(ctx, 'waitUntil')
 
@@ -293,7 +293,7 @@ describe('networkMiddleware', () => {
   it('opens and closes the client via waitUntil when a route queries the db', async () => {
     const fake = fakeDb(() => [rows.provider])
     const dbFactory = vi.fn(() => fake.db)
-    const app = createApp({ dbFactory, ipniFetch: ipniNotFound })
+    const app = createApp({ dbFactory })
     const ctx = createExecutionContext()
     const waitUntil = vi.spyOn(ctx, 'waitUntil')
 

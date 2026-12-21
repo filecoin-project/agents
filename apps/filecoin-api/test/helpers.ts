@@ -1,6 +1,9 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
-import { type AppOptions, createApp } from '../src/app.ts'
+import { setupNetwork } from '@msw/cloudflare'
+import { http } from 'msw'
+import { afterAll, afterEach, beforeAll } from 'vitest'
+import { createApp } from '../src/app.ts'
 import type { Db, Row } from '../src/db.ts'
 import type { Bindings } from '../src/networks.ts'
 import { render, type Sql } from '../src/sql.ts'
@@ -44,13 +47,10 @@ export function fakeDb(handler: FakeDbHandler = () => []) {
 /** Create an app wired to a fake database and send it a request. */
 export function testApp(
   handler?: FakeDbHandler,
-  bindings: Partial<Bindings> = {},
-  options: Omit<AppOptions, 'dbFactory'> = {}
+  bindings: Partial<Bindings> = {}
 ) {
   const fake = fakeDb(handler)
   const app = createApp({
-    ipniFetch: ipniNotFound,
-    ...options,
     dbFactory: () => fake.db,
   })
   const testEnv = { ...env, ...bindings } as Bindings
@@ -63,9 +63,23 @@ export function testApp(
   return { app, fake, request }
 }
 
-/** IPNI fetch that knows no provider, so tests never reach cid.contact. */
-export const ipniNotFound: typeof fetch = () =>
-  Promise.resolve(new Response('', { status: 404 }))
+/**
+ * Intercept Worker fetches. By default IPNI has no providers.
+ * @see https://mswjs.io/guides/integrations/cloudflare
+ */
+export const network = setupNetwork()
+network.configure({
+  onUnhandledFrame: 'error',
+  handlers: [
+    http.get(
+      'https://cid.contact/routing/v1/providers/:cid',
+      () => new Response(null, { status: 404 })
+    ),
+  ],
+})
+beforeAll(() => network.enable())
+afterEach(() => network.resetHandlers())
+afterAll(() => network.disable())
 
 /** Rate limiter that always allows or always rejects. */
 export function fakeLimiter(success: boolean): RateLimit {

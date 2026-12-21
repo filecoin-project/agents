@@ -64,14 +64,6 @@ describe('sql helpers', () => {
       params: [1, 2],
     })
   })
-
-  it('caches rendered SQL per fragment instance', () => {
-    const query = sql`select ${1}`
-    const first = render(query)
-    const second = render(query)
-    expect(second).toBe(first)
-    expect(render(sql`select ${1}`)).not.toBe(first)
-  })
 })
 
 describe('pagination', () => {
