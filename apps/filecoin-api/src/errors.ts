@@ -1,5 +1,6 @@
 import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { isDatabaseUnavailable } from './db.ts'
 
 /** JSON error response body; matches `ErrorSchema` in the OpenAPI document. */
 export interface ErrorBody {
@@ -40,9 +41,10 @@ export interface ErrorResponse {
 }
 
 /**
- * Map any thrown error to a response. {@link ApiError} and Hono's
- * `HTTPException` keep their status; anything else becomes a 500 whose
- * details stay out of the body.
+ * Map any thrown error to a response. {@link ApiError} and 4xx `HTTPException`
+ * errors keep their status. Exhausted database availability failures become a
+ * 503, and anything else becomes a 500; both keep `unexpected: true` so logs
+ * and traces record them while details stay out of the body.
  */
 export function toErrorResponse(error: unknown): ErrorResponse {
   if (error instanceof ApiError) {
@@ -57,6 +59,16 @@ export function toErrorResponse(error: unknown): ErrorResponse {
       status: error.status,
       body: errorBody('invalid_request', error.message || 'Invalid request'),
       unexpected: false,
+    }
+  }
+  if (isDatabaseUnavailable(error)) {
+    return {
+      status: 503,
+      body: errorBody(
+        'service_unavailable',
+        'Database temporarily unavailable'
+      ),
+      unexpected: true,
     }
   }
   return {

@@ -2,7 +2,12 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
-import { type DbStats, isConnectionLost, openNetworkDb } from '../src/db.ts'
+import {
+  type DbStats,
+  isConnectionLost,
+  isDatabaseUnavailable,
+  openNetworkDb,
+} from '../src/db.ts'
 import type { Bindings } from '../src/networks.ts'
 import { sql } from '../src/sql.ts'
 import { fakeDb, ipniNotFound, rows } from './helpers.ts'
@@ -265,6 +270,48 @@ describe('isConnectionLost', () => {
       false
     )
     expect(isConnectionLost(null)).toBe(false)
+  })
+})
+
+describe('isDatabaseUnavailable', () => {
+  it('matches dropped connections, connect timeouts, connection limits, and Hyperdrive origin errors', () => {
+    expect(isDatabaseUnavailable({ code: 'CONNECTION_CLOSED' })).toBe(true)
+    expect(isDatabaseUnavailable({ code: 'CONNECT_TIMEOUT' })).toBe(true)
+    expect(isDatabaseUnavailable({ code: '08001' })).toBe(true)
+    expect(isDatabaseUnavailable({ code: '53300' })).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        new Error('Connection to the origin database was lost.')
+      )
+    ).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        Object.assign(
+          new Error('Failed to acquire a connection from the pool.'),
+          {
+            code: '58000',
+          }
+        )
+      )
+    ).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        Object.assign(
+          new Error('Server connection attempt failed: connection_refused'),
+          { code: '58000' }
+        )
+      )
+    ).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        Object.assign(new Error('some other wire error'), { code: '58000' })
+      )
+    ).toBe(false)
+    expect(isDatabaseUnavailable({ code: 'QUERY_TIMEOUT' })).toBe(false)
+    expect(
+      isDatabaseUnavailable({ code: '42601', message: 'syntax error' })
+    ).toBe(false)
+    expect(isDatabaseUnavailable(null)).toBe(false)
   })
 })
 

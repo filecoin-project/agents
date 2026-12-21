@@ -66,6 +66,7 @@ The route returns these errors:
 - `400` for a legacy v1 PieceCID, which starts with `baga`, or for a string that isn't a CID.
 - `404` when no source has the CID.
 - `502` when the indexer has no copy and the IPNI lookup fails.
+- `503` when the indexer database is temporarily unavailable.
 
 When several providers store the content, the route prefers endorsed providers, then approved providers, then the oldest copy.
 
