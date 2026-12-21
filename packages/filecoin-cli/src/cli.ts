@@ -6,9 +6,9 @@ import { errors } from './errors.ts'
 import { globals } from './globals.ts'
 
 /**
- * The `filecoin` CLI. This module and the definitions it imports load only zod and
- * clipact, so `--help`, `--version`, and `schema` never load an SDK; each
- * handler is imported when its command runs.
+ * The `filecoin` CLI. Command definitions use viem's unit helpers for USDFC
+ * amounts. Each handler loads on demand, so `--help`, `--version`, and
+ * `schema` run without loading synapse-core.
  *
  * @see https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/framework-design.md
  */

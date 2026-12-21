@@ -25,10 +25,10 @@
   ],
   "scripts": {
     "clean": "rm -rf dist dist-bin skills",
-    "build": "node scripts/build.ts",
+    "build": "bun scripts/build.ts",
     "compile": "node scripts/compile.ts",
     "smoke": "node scripts/smoke.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc --ignoreConfig --noEmit --skipLibCheck --types bun scripts/build.ts",
     "test": "vitest run",
     "lint": "biome check .",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
@@ -42,9 +42,9 @@
     "@filecoin-project/encryption": "workspace:*",
     "@filecoin-project/unixfs": "workspace:*",
     "@filoz/synapse-core": "catalog:",
+    "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "clipact": "0.10.0",
-    "esbuild": "0.28.2",
     "iso-conf": "1.0.0",
     "msw": "catalog:",
     "typescript": "catalog:",

@@ -27,7 +27,7 @@ npm install --global filecoin
 filecoin --help
 ```
 
-To build `filecoin` from source and put it on your path, run these commands from the repository root:
+To build `filecoin` from source, install Bun 1.5.0 and follow the [workspace setup instructions](../../README.md#build-and-check). Run these commands from the repository root.
 
 ```sh
 pnpm turbo run build --filter=filecoin
@@ -288,9 +288,9 @@ The prototype saves the session private key in `config.json` with mode 0600, so 
 
 ## Development
 
-Each command has a definition in `src/commands/` and a handler in `src/handlers/`. Definitions import only zod and clipact. clipact loads a handler only when its command runs, so `--help`, `--version`, and `schema` never import synapse-core.
+Each command has a definition in `src/commands/` and a handler in `src/handlers/`. The `put` definition uses viem's unit helpers to format USDFC amounts. clipact loads a handler only when its command runs, so `--help`, `--version`, and `schema` never import synapse-core.
 
-`pnpm build` bundles the CLI with esbuild into `dist/`, with one chunk per handler. `bin/filecoin.js` turns on Node's compile cache, then loads the bundle.
+`pnpm build` uses Bun to bundle the CLI into `dist/` for Node.js. The build checks that handlers and synapse-core stay out of the startup chunks. `bin/filecoin.js` turns on Node's compile cache, then loads the bundle.
 
 The CI and release workflows use Bun 1.5.0 to compile the standalone CLI ahead of time. To select a local Bun binary, set `BUN` to its path.
 

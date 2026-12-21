@@ -1,50 +1,61 @@
 /**
- * Bundles the CLI with esbuild: one ESM entry with clipact, zod, and all
- * command definitions, plus one lazily loaded chunk per handler, so
- * `--help`, `--version`, and `schema` never load synapse-core or viem.
- * Also copies the agent skills from the filecoin plugin into `skills/`, which
- * `filecoin skills install` reads.
+ * Bundle the npm CLI for Node.js. Split dynamic imports so handlers load on
+ * demand and copy the plugin skills for `filecoin skills install`.
  *
- * @see https://github.com/hugomrdias/agents/blob/main/docs/agent-cli/guidelines.md#startup-performance
+ * @see https://bun.com/docs/bundler
  */
 import { cp, rm } from 'node:fs/promises'
-import { build } from 'esbuild'
+import { build } from 'bun'
 
-// esbuild never deletes old hashed chunks, so start from an empty outdir.
+// Remove hashed chunks left over from previous builds.
 await rm('dist', { recursive: true, force: true })
 
 // The plugin's `skills/` directory is the only source; this copy is gitignored.
 await rm('skills', { recursive: true, force: true })
 await cp('../../plugins/filecoin/skills', 'skills', { recursive: true })
 
-const result = await build({
-  entryPoints: ['src/main.ts'],
-  outdir: 'dist',
-  bundle: true,
-  splitting: true,
-  format: 'esm',
-  platform: 'node',
-  target: 'node24',
-  // Keep the native N-API CommP addon external so npm resolves the platform
-  // binary at install time; `bun compile` embeds it directly from node_modules.
-  external: ['@hugomrdias/commp-native'],
-  chunkNames: 'chunks/[name]-[hash]',
-  minify: true,
-  sourcemap: true,
+const { metafile } = await build({
   metafile: true,
-  logLevel: 'warning',
-  // Some dependencies still call require() for Node built-ins.
-  banner: {
-    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
-  },
+  entrypoints: ['src/main.ts'],
+  outdir: 'dist',
+  target: 'node',
+  format: 'esm',
+  splitting: true,
+  naming: { chunk: 'chunks/[name]-[hash].[ext]' },
+  minify: true,
+  sourcemap: 'linked',
+  // npm installs the platform binary. Only the standalone build embeds it.
+  external: ['@hugomrdias/commp-native'],
 })
 
-const outputs = Object.entries(result.metafile.outputs)
+if (!metafile) throw new Error('Bun did not return a build metafile')
+
+// Follow static imports only. The put definition imports viem's unit helpers
+// for USDFC formatting. Handlers and the storage SDK must stay lazy.
+const startup = new Set(['./main.js'])
+for (const path of startup) {
+  const { imports, inputs } = metafile.outputs[path]
+  for (const item of imports) {
+    if (item.kind === 'import-statement') startup.add(item.path)
+  }
+  for (const [source, { bytesInOutput }] of Object.entries(inputs)) {
+    if (!bytesInOutput) continue
+    if (
+      source.startsWith('src/handlers/') ||
+      source.includes('/@filoz/synapse-core/') ||
+      (source.includes('/viem/') && !source.includes('/utils/unit/'))
+    ) {
+      throw new Error(`Unexpected CLI startup dependency: ${source}`)
+    }
+  }
+}
+
+const largest = Object.entries(metafile.outputs)
   .filter(([file]) => file.endsWith('.js'))
   .sort(([, a], [, b]) => b.bytes - a.bytes)
   .slice(0, 8)
   .map(
-    ([file, output]) =>
-      `${(output.bytes / 1024).toFixed(1).padStart(8)} KB  ${file}`
+    ([file, { bytes }]) =>
+      `${(bytes / 1024).toFixed(1).padStart(8)} KiB  ${file}`
   )
-process.stdout.write(`${outputs.join('\n')}\n`)
+process.stdout.write(`${largest.join('\n')}\n`)

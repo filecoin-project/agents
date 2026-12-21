@@ -41,7 +41,7 @@ Paths below start in [`packages/filecoin-cli/src`](../../packages/filecoin-cli/s
 | `api.ts`, `storage/urls.ts`                                     | Call filecoin-api through `@filecoin-project/api-client` and build retrieval URLs.                                                                                                     |
 | `state/`                                                        | Migrate SQLite tables, page through records, and lock operations.                                                                                                                      |
 
-Command definitions import small helpers, including the share viewer URL validator. The handlers load on demand, so `--help`, `--version`, and `schema` avoid loading viem and synapse-core. `appFor` builds one `App` per invocation. Its `db()` opens SQLite on first use, so `status` and `logout` need no database.
+Command definitions import small helpers, including the share viewer URL validator and viem's unit helpers for USDFC amounts. The [npm build](../../packages/filecoin-cli/scripts/build.ts) checks that the startup chunks exclude handlers, synapse-core, and the rest of viem. `--help`, `--version`, and `schema` run without loading a handler. `appFor` builds one `App` per invocation. Its `db()` opens SQLite on first use, so `status` and `logout` need no database.
 
 ## Configuration
 

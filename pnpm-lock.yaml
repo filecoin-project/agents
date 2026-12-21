@@ -531,15 +531,15 @@ importers:
       '@filoz/synapse-core':
         specifier: 'catalog:'
         version: 0.13.4(typescript@7.1.2)(viem@2.58.14(typescript@7.1.2)(zod@4.6.7))
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.5.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
       clipact:
         specifier: 0.10.0
         version: 0.10.0
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
       iso-conf:
         specifier: 1.0.0
         version: 1.0.0
