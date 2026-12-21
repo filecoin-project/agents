@@ -47,8 +47,6 @@ export interface McpContext {
   requestId?: string
   /** Structured logger for MCP SDK diagnostics; defaults to {@link mcpLogger}. */
   logger?: SdkLogger
-  /** Fetch for the docs search's calls to GitBook. */
-  docsFetch: typeof fetch
   /** Keep the invocation alive for work after the response. */
   waitUntil: (promise: Promise<unknown>) => void
 }
@@ -302,7 +300,6 @@ export function buildMcpServer(ctx: McpContext): McpHandle {
     async ({ query }): Promise<CallToolResult> => {
       try {
         const { content, status } = await searchDocs(query, {
-          fetch: ctx.docsFetch,
           cache: caches.default,
           waitUntil: ctx.waitUntil,
         })

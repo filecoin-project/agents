@@ -27,8 +27,6 @@ export type DocsContent = CallToolResult['content']
 
 /** Dependencies for {@link searchDocs}. */
 export interface DocsSearchOptions {
-  /** Fetch used to call GitBook; tests inject a fake. */
-  fetch: typeof fetch
   /** Cache to store results in, usually `caches.default`. */
   cache: Cache
   /** Keep the invocation alive for work after the response. */
@@ -63,7 +61,7 @@ export async function searchDocs(
     key,
     freshMs: DOCS_FRESH_MS,
     maxAgeSeconds: DOCS_MAX_AGE_S,
-    load: () => callGitBook(normalized, options.fetch),
+    load: () => callGitBook(normalized),
     waitUntil: options.waitUntil,
   })
   return { content: value ?? [], status }
@@ -78,13 +76,10 @@ export function normalizeQuery(query: string): string {
  * Call GitBook's MCP server statelessly with one `tools/call` request and
  * return the result's content blocks.
  */
-async function callGitBook(
-  query: string,
-  fetchFn: typeof fetch
-): Promise<DocsContent> {
+async function callGitBook(query: string): Promise<DocsContent> {
   let res: Response
   try {
-    res = await fetchFn(DOCS_MCP_URL, {
+    res = await fetch(DOCS_MCP_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

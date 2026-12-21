@@ -389,10 +389,7 @@ async function withBackgroundLookup<T>(
  * @see https://github.com/filecoin-project/curio/blob/main/documentation/en/curio-market/retrievals.md
  * @see ../../../../docs/filecoin/retrieval.md
  */
-export function retrievalRoutes(
-  dbFactory: DbFactory,
-  ipniFetch: typeof fetch = (input, init) => fetch(input, init)
-) {
+export function retrievalRoutes(dbFactory: DbFactory) {
   const api = new OpenAPIHono<AppEnv>({ defaultHook: validationHook })
   api.use('/get/*', rateLimit('RATE_LIMIT_API'))
 
@@ -418,7 +415,7 @@ export function retrievalRoutes(
       network,
       dbFactory,
       stats: c.var.dbStats,
-      ipni: { url: c.env.IPNI_URL || DEFAULT_IPNI_URL, fetch: ipniFetch },
+      ipni: { url: c.env.IPNI_URL || DEFAULT_IPNI_URL },
       waitUntil: (p) => c.executionCtx.waitUntil(p),
     }
 

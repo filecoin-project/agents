@@ -151,12 +151,6 @@ export function openApiConfig(origin: string) {
 export interface AppOptions {
   /** Database client factory; tests inject fakes. */
   dbFactory?: DbFactory
-  /** Fetch for the MCP docs search's calls to GitBook; tests inject fakes. */
-  docsFetch?: typeof fetch
-  /** Fetch for `/get/{cid}`'s IPNI lookups; tests inject fakes. */
-  ipniFetch?: typeof fetch
-  /** Fetch for `/latest.json`'s upstream manifest lookup; tests inject fakes. */
-  releaseFetch?: typeof fetch
 }
 
 /**
@@ -168,7 +162,6 @@ export interface AppOptions {
  */
 export function createApp(options: AppOptions = {}) {
   const dbFactory = options.dbFactory ?? hyperdriveDb
-  const docsFetch = options.docsFetch ?? ((input, init) => fetch(input, init))
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook })
 
   app.use(requestId)
@@ -291,7 +284,6 @@ export function createApp(options: AppOptions = {}) {
         version: VERSION,
         requestId: c.var.requestId,
         logger,
-        docsFetch,
         waitUntil: (p) => c.executionCtx.waitUntil(p),
       })
       handles.push(handle)
@@ -314,8 +306,8 @@ export function createApp(options: AppOptions = {}) {
   // CLIs, API clients and plugins call them. Mounting them through a plain
   // Hono app keeps them out of the OpenAPI document.
   app.route('/', new Hono<AppEnv>().route('/', network))
-  app.route('/', retrievalRoutes(dbFactory, options.ipniFetch))
-  app.route('/', cliReleaseRoutes(options.releaseFetch))
+  app.route('/', retrievalRoutes(dbFactory))
+  app.route('/', cliReleaseRoutes())
 
   app.notFound((c) => c.json(errorBody('not_found', 'Route not found'), 404))
 
