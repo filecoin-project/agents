@@ -151,47 +151,51 @@ export async function uploadPieceStreaming(
     options.serviceURL
   )
 
-  let uploadResponse: Response
   try {
-    uploadResponse = await fetchImpl(uploadURL, {
-      method: 'PUT',
-      body: bodyStream,
-      headers: { 'Content-Type': 'application/octet-stream' },
-      redirect: 'error',
-      ...(options.signal ? { signal: options.signal } : {}),
-      // Required by Node.js/undici when sending a ReadableStream request body.
-      duplex: 'half',
-    } as RequestInit)
+    let uploadResponse: Response
+    try {
+      uploadResponse = await fetchImpl(uploadURL, {
+        method: 'PUT',
+        body: bodyStream,
+        headers: { 'Content-Type': 'application/octet-stream' },
+        redirect: 'error',
+        ...(options.signal ? { signal: options.signal } : {}),
+        // Required by Node.js/undici when sending a ReadableStream request body.
+        duplex: 'half',
+      } as RequestInit)
+    } catch (error) {
+      if (sizeError && isSizeCause(error, sizeError)) {
+        throw sizeError
+      }
+      if (isRedirectError(error)) {
+        throw new UploadRedirectError(uploadURL.href, error)
+      }
+      throw error
+    }
+
+    if (!uploadResponse.ok) {
+      const body = await readErrorText(uploadResponse)
+      if (sizeError && SIZE_REJECTION_STATUSES.has(uploadResponse.status)) {
+        throw sizeError
+      }
+      throw new UploadPieceError(body || `HTTP ${uploadResponse.status}`, {
+        status: uploadResponse.status,
+      })
+    }
+    if (uploadResponse.status !== 204) {
+      await uploadResponse.body?.cancel().catch(() => undefined)
+      throw new UploadPieceError(
+        `Expected 204 No Content, got ${uploadResponse.status}`,
+        { status: uploadResponse.status }
+      )
+    }
   } catch (error) {
     try {
       trackingController?.error(error)
     } catch {
       // Controller may already be closed or errored.
     }
-    if (sizeError && isSizeCause(error, sizeError)) {
-      throw sizeError
-    }
-    if (isRedirectError(error)) {
-      throw new UploadRedirectError(uploadURL.href, error)
-    }
     throw error
-  }
-
-  if (!uploadResponse.ok) {
-    const body = await readErrorText(uploadResponse)
-    if (sizeError && SIZE_REJECTION_STATUSES.has(uploadResponse.status)) {
-      throw sizeError
-    }
-    throw new UploadPieceError(body || `HTTP ${uploadResponse.status}`, {
-      status: uploadResponse.status,
-    })
-  }
-  if (uploadResponse.status !== 204) {
-    await uploadResponse.body?.cancel().catch(() => undefined)
-    throw new UploadPieceError(
-      `Expected 204 No Content, got ${uploadResponse.status}`,
-      { status: uploadResponse.status }
-    )
   }
 
   const pieceCid = await pieceCidPromise

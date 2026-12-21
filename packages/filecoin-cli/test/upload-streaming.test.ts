@@ -239,4 +239,41 @@ describe('uploadPieceStreaming', () => {
       })
     ).rejects.toBeInstanceOf(FinalizeUploadError)
   })
+
+  it('cancels the source stream when the PUT returns a non-OK or non-204 status', async () => {
+    const uuid = '12345678-1234-1234-1234-1234567890cd'
+    for (const status of [500, 200]) {
+      const { promise: cancelled, resolve: markCancelled } =
+        Promise.withResolvers<unknown>()
+      const source = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(payload(128))
+        },
+        cancel(reason) {
+          markCancelled(reason)
+        },
+      })
+
+      await expect(
+        uploadPieceStreaming({
+          serviceURL: 'https://provider.example',
+          data: source,
+          retryCount: 0,
+          fetch: (_url, init) => {
+            if (init?.method === 'POST') {
+              return Promise.resolve(
+                new Response(null, {
+                  status: 201,
+                  headers: { Location: `/pdp/piece/uploads/${uuid}` },
+                })
+              )
+            }
+            return Promise.resolve(new Response('rejected', { status }))
+          },
+        })
+      ).rejects.toBeInstanceOf(UploadPieceError)
+
+      expect(await cancelled).toBeInstanceOf(UploadPieceError)
+    }
+  })
 })
