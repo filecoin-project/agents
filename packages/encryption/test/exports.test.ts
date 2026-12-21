@@ -124,16 +124,18 @@ test('isValidPrivateKey enforces secp256k1 scalar bounds [1, n - 1]', () => {
 })
 
 /**
- * Bundle a consumer's imports and inspect the packages left after tree shaking.
+ * Bundle a module and report its inputs and emitted imports relative to the package.
  * @see https://esbuild.github.io/api/#metafile
  */
-async function dependencies(entry: keyof typeof pkg.exports, names = '*') {
+async function bundle(entry: string, names = '*') {
   const { build } = await import('esbuild')
   const { fileURLToPath } = await import('node:url')
+  const root = fileURLToPath(new URL('..', import.meta.url))
   const { metafile } = await build({
+    absWorkingDir: root,
     stdin: {
-      contents: `export ${names} from '${pkg.exports[entry]}'`,
-      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      contents: `export ${names} from '${entry}'`,
+      resolveDir: root,
     },
     bundle: true,
     format: 'esm',
@@ -141,6 +143,12 @@ async function dependencies(entry: keyof typeof pkg.exports, names = '*') {
     metafile: true,
     write: false,
   })
+  return metafile
+}
+
+/** Return the external imports left in a consumer's {@link bundle} after tree shaking. */
+async function dependencies(entry: keyof typeof pkg.exports, names = '*') {
+  const metafile = await bundle(pkg.exports[entry], names)
   return new Set(
     Object.values(metafile.outputs).flatMap((output) =>
       output.imports.map((item) => item.path)
@@ -148,7 +156,61 @@ async function dependencies(entry: keyof typeof pkg.exports, names = '*') {
   )
 }
 
+/** Check the paths in a {@link bundle} for excluded modules and their subpaths. */
+function assertExcludes(paths: Iterable<string>, excluded: readonly string[]) {
+  const unexpected = [...paths].filter((path) =>
+    excluded.some((dep) => path === dep || path.startsWith(`${dep}/`))
+  )
+  assert.deepEqual(unexpected, [])
+}
+
 const nodeTest = test.skipIf(typeof window !== 'undefined')
+
+// Start at each module because the public entry points also re-export siblings.
+nodeTest.each([
+  [
+    'share/open.ts',
+    [
+      'share/create.ts',
+      'keys.ts',
+      'grant.ts',
+      'group-key.ts',
+      'internal/opened-grant.ts',
+      'internal/grant-text.ts',
+    ],
+  ],
+  [
+    'archive.ts',
+    [
+      'envelope.ts',
+      'envelope/encrypt.ts',
+      'envelope/decrypt.ts',
+      'car/pack.ts',
+      'car/unpack.ts',
+      'keys.ts',
+      'grant.ts',
+      'group-key.ts',
+      'share.ts',
+    ],
+  ],
+  ['envelope/header.ts', ['car', 'keys.ts']],
+  [
+    'internal/owner-key.ts',
+    [
+      'grant.ts',
+      'keys.ts',
+      'internal/opened-grant.ts',
+      'internal/grant-text.ts',
+    ],
+  ],
+] as const)('%s has no runtime dependency on %j', async (entry, excluded) => {
+  const { inputs } = await bundle(`./src/${entry}`)
+  assert.ok(`src/${entry}` in inputs)
+  assertExcludes(
+    Object.keys(inputs),
+    excluded.map((dep) => `src/${dep}`)
+  )
+})
 
 nodeTest('utilities and access keys bundle without dependencies', async () => {
   assert.deepEqual(await dependencies('./utils'), new Set())
@@ -188,11 +250,5 @@ nodeTest.each([
   ],
   ['./envelope', '{ ownerKeyResolver }', ['viem/accounts']],
 ] as const)('%s %s bundles without %j', async (entry, names, excluded) => {
-  const imports = await dependencies(entry, names)
-  for (const dep of excluded) {
-    assert.deepEqual(
-      [...imports].filter((path) => path === dep || path.startsWith(`${dep}/`)),
-      []
-    )
-  }
+  assertExcludes(await dependencies(entry, names), excluded)
 })
