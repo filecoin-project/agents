@@ -6,7 +6,7 @@
   "global": {
     "env": ["NODE_ENV"],
     "passThroughEnv": ["CI"],
-    "inputs": ["tsconfig.json", "biome.json"],
+    "inputs": ["tsconfig.json", "biome.json", ".bun-version"],
     "cacheMaxAge": "7d",
     "ui": "tui"
   },

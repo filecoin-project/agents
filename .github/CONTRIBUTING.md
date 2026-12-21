@@ -4,7 +4,7 @@ This guide covers how to set up the repository, make a change, open a pull reque
 
 ## Set up
 
-Use Node.js 24 or newer and pnpm 12.28.0, which provisions the configured Node.js 26 runtime. Run commands from the repository root:
+Install Node.js 24 or newer, pnpm 12.28.0, and Bun 1.5.0. pnpm provisions Node.js 26 for the workspace. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile

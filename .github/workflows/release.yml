@@ -100,6 +100,11 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-CI-
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
       - name: Set up Chromium
         uses: ./.github/actions/setup-chromium
 
@@ -175,7 +180,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.5.0
+          bun-version-file: .bun-version
 
       - name: Build workspace dependencies and compile executable
         run: |

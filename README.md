@@ -80,7 +80,7 @@ A new skill must also be listed in the marketplace entry's `skills`; `pnpm check
 
 ## Build and check
 
-Use Node.js 24 or newer and pnpm 12.28.0, which provisions the configured Node.js 26 runtime. Run commands from the repository root:
+Install Node.js 24 or newer, pnpm 12.28.0, and Bun 1.5.0. pnpm provisions Node.js 26 for the workspace. Run these commands from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
