@@ -274,7 +274,7 @@ describe('isConnectionLost', () => {
 })
 
 describe('isDatabaseUnavailable', () => {
-  it('matches dropped connections, connect timeouts, and connection limits', () => {
+  it('matches dropped connections, connect timeouts, connection limits, and Hyperdrive origin errors', () => {
     expect(isDatabaseUnavailable({ code: 'CONNECTION_CLOSED' })).toBe(true)
     expect(isDatabaseUnavailable({ code: 'CONNECT_TIMEOUT' })).toBe(true)
     expect(isDatabaseUnavailable({ code: '08001' })).toBe(true)
@@ -284,6 +284,29 @@ describe('isDatabaseUnavailable', () => {
         new Error('Connection to the origin database was lost.')
       )
     ).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        Object.assign(
+          new Error('Failed to acquire a connection from the pool.'),
+          {
+            code: '58000',
+          }
+        )
+      )
+    ).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        Object.assign(
+          new Error('Server connection attempt failed: connection_refused'),
+          { code: '58000' }
+        )
+      )
+    ).toBe(true)
+    expect(
+      isDatabaseUnavailable(
+        Object.assign(new Error('some other wire error'), { code: '58000' })
+      )
+    ).toBe(false)
     expect(isDatabaseUnavailable({ code: 'QUERY_TIMEOUT' })).toBe(false)
     expect(
       isDatabaseUnavailable({ code: '42601', message: 'syntax error' })

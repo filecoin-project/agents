@@ -506,4 +506,29 @@ describe('rest routes', () => {
       logged.mockRestore()
     }
   })
+
+  it('maps Hyperdrive origin connection errors to 503', async () => {
+    const logged = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined)
+    try {
+      const { request } = testApp(() => {
+        throw Object.assign(
+          new Error('Server connection attempt failed: connection_refused'),
+          { code: '58000' }
+        )
+      })
+      const res = await request('/v1/calibration/providers')
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({
+        error: {
+          code: 'service_unavailable',
+          message: 'Database temporarily unavailable',
+        },
+      })
+      expect(logged).toHaveBeenCalledTimes(1)
+    } finally {
+      logged.mockRestore()
+    }
+  })
 })

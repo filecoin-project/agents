@@ -72,16 +72,35 @@ export function isConnectionLost(error: unknown): boolean {
 }
 
 /**
+ * Hyperdrive error messages indicating the pool or origin database cannot
+ * accept connections. Hyperdrive reports these with SQLSTATE `58000`, which
+ * also covers unrelated wire errors, so we match the documented messages.
+ *
+ * @see https://developers.cloudflare.com/hyperdrive/observability/troubleshooting/
+ */
+const DATABASE_UNAVAILABLE_MESSAGES = [
+  'Failed to acquire a connection from the pool',
+  'Server connection attempt failed',
+]
+
+/**
  * Whether `error` is a transient database or Hyperdrive availability failure
  * that should map to HTTP 503 once retries are exhausted.
  *
  * @see https://www.postgresql.org/docs/current/errcodes-appendix.html
+ * @see https://developers.cloudflare.com/hyperdrive/observability/troubleshooting/
  */
 export function isDatabaseUnavailable(error: unknown): boolean {
   if (isConnectionLost(error)) return true
   if (!error || typeof error !== 'object') return false
-  const { code } = error as { code?: unknown }
-  return typeof code === 'string' && DATABASE_UNAVAILABLE_CODES.has(code)
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  if (typeof code === 'string' && DATABASE_UNAVAILABLE_CODES.has(code)) {
+    return true
+  }
+  return (
+    typeof message === 'string' &&
+    DATABASE_UNAVAILABLE_MESSAGES.some((pattern) => message.includes(pattern))
+  )
 }
 
 /**
