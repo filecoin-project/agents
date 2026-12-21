@@ -67,11 +67,14 @@ test('no entry point exports a function that returns a group key or a Grant key'
   }
 })
 
-test('every subpath is published from dist', () => {
-  assert.deepEqual(
-    Object.keys(pkg.publishConfig.exports),
-    Object.keys(pkg.exports)
+test('every public subpath publishes matching JavaScript and type declarations', () => {
+  const expected = Object.fromEntries(
+    Object.entries(pkg.exports).map(([subpath, source]) => {
+      const base = source.replace('./src/', './dist/').replace(/\.ts$/, '')
+      return [subpath, { types: `${base}.d.ts`, default: `${base}.js` }]
+    })
   )
+  assert.deepEqual(pkg.publishConfig.exports, expected)
 })
 
 test('inlined protocol constants match FEE and Keysmith', () => {
@@ -121,188 +124,75 @@ test('isValidPrivateKey enforces secp256k1 scalar bounds [1, n - 1]', () => {
 })
 
 /**
- * Walk every transitive static/dynamic import from `entry`, returning the set
- * of visited internal relative paths (from `src/`) and external specifiers.
- * When `runtimeOnly` is true, `import type` and `export type` statements are
- * ignored.
+ * Bundle a consumer's imports and inspect the packages left after tree shaking.
+ * @see https://esbuild.github.io/api/#metafile
  */
-async function collectImports(
-  entry: string,
-  runtimeOnly: boolean
-): Promise<{ internal: Set<string>; external: Set<string> }> {
-  const fs = process.getBuiltinModule(
-    'node:fs/promises'
-  ) as typeof import('node:fs/promises')
-  const url = process.getBuiltinModule('node:url') as typeof import('node:url')
-  const srcRoot = new URL('../src/', import.meta.url)
-  const seen = new Set<string>()
-  const internal = new Set<string>()
-  const external = new Set<string>()
-  const queue = [new URL(entry, srcRoot)]
-  const specifier =
-    /(?:(import|export)\s+(type\s+)?(?:[\s\S]*?\s+from\s+)?|import\s*\(\s*)['"]([^'"]+)['"]/g
-  while (queue.length > 0) {
-    const file = queue.pop()
-    if (!file || seen.has(file.href)) continue
-    seen.add(file.href)
-    if (file.href.startsWith(srcRoot.href)) {
-      internal.add(file.href.slice(srcRoot.href.length))
-    }
-    const source = await fs.readFile(url.fileURLToPath(file), 'utf8')
-    for (const match of source.matchAll(specifier)) {
-      const isTypeOnly = match[2] != null
-      if (runtimeOnly && isTypeOnly) continue
-      const target = match[3] ?? ''
-      if (target.startsWith('./') || target.startsWith('../')) {
-        queue.push(new URL(target, file))
-      } else {
-        external.add(target)
-      }
-    }
-  }
-  return { internal, external }
+async function dependencies(entry: keyof typeof pkg.exports, names = '*') {
+  const { build } = await import('esbuild')
+  const { fileURLToPath } = await import('node:url')
+  const { metafile } = await build({
+    stdin: {
+      contents: `export ${names} from '${pkg.exports[entry]}'`,
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+    },
+    bundle: true,
+    format: 'esm',
+    packages: 'external',
+    metafile: true,
+    write: false,
+  })
+  return new Set(
+    Object.values(metafile.outputs).flatMap((output) =>
+      output.imports.map((item) => item.path)
+    )
+  )
 }
 
-const nodeTest = test.skipIf(
-  typeof globalThis.process?.getBuiltinModule !== 'function'
-)
+const nodeTest = test.skipIf(typeof window !== 'undefined')
+
+nodeTest('utilities and access keys bundle without dependencies', async () => {
+  assert.deepEqual(await dependencies('./utils'), new Set())
+  assert.deepEqual(
+    await dependencies('./share', '{ accessKeyText, parseAccessKey }'),
+    new Set()
+  )
+})
 
 nodeTest(
-  './utils transitively imports no external or Node modules',
+  'share link parsing and formatting need only CID support',
   async () => {
-    const { internal, external } = await collectImports('./utils.ts', false)
-    assert.deepEqual([...external], [])
-    assert.ok(internal.size >= 4)
-  }
-)
-
-nodeTest(
-  'internal/bytes.ts transitively imports no external or Node modules',
-  async () => {
-    const { external } = await collectImports('./internal/bytes.ts', false)
-    assert.deepEqual([...external], [])
-  }
-)
-
-nodeTest(
-  'share/access-key.ts has no runtime external dependencies',
-  async () => {
-    const { external } = await collectImports('./share/access-key.ts', true)
-    assert.deepEqual([...external], [])
-  }
-)
-
-nodeTest(
-  'share/link.ts imports only @filecoin-project/unixfs/cid at runtime',
-  async () => {
-    const { external } = await collectImports('./share/link.ts', true)
-    assert.deepEqual([...external], ['@filecoin-project/unixfs/cid'])
-  }
-)
-
-nodeTest(
-  'share/open.ts does not reach share creation, keys.ts, or grant.ts',
-  async () => {
-    const { internal, external } = await collectImports('./share/open.ts', true)
-    for (const forbidden of [
-      'share/create.ts',
-      'keys.ts',
-      'grant.ts',
-      'group-key.ts',
-      'internal/opened-grant.ts',
-      'internal/grant-text.ts',
-    ]) {
-      assert.ok(
-        !internal.has(forbidden),
-        `share/open.ts should not import ${forbidden}`
-      )
-    }
-    assert.ok(!external.has('filecoin-encryption-envelope'))
-  }
-)
-
-nodeTest(
-  'archive.ts does not reach envelope.ts, viem, keys.ts, or car/pack.ts',
-  async () => {
-    const { internal, external } = await collectImports('./archive.ts', true)
-    for (const forbidden of [
-      'envelope.ts',
-      'envelope/encrypt.ts',
-      'envelope/decrypt.ts',
-      'car/pack.ts',
-      'car/unpack.ts',
-      'keys.ts',
-      'grant.ts',
-      'group-key.ts',
-      'share.ts',
-    ]) {
-      assert.ok(
-        !internal.has(forbidden),
-        `archive.ts should not import ${forbidden}`
-      )
-    }
-    assert.ok(!external.has('viem'))
-    assert.ok(!external.has('viem/accounts'))
-    assert.ok(!external.has('@filecoin-project/unixfs/importer'))
-  }
-)
-
-nodeTest(
-  'car/index.ts does not import FEE or viem, and car/layout + car/unpack skip Keysmith',
-  async () => {
-    const carGraph = await collectImports('./car/index.ts', true)
-    assert.ok(!carGraph.external.has('filecoin-encryption-envelope'))
-    assert.ok(!carGraph.external.has('viem'))
-    assert.ok(!carGraph.external.has('viem/accounts'))
-
-    for (const entry of ['./car/layout.ts', './car/unpack.ts']) {
-      const graph = await collectImports(entry, true)
-      assert.ok(
-        !graph.external.has('@filoz/keysmith'),
-        `${entry} should not import @filoz/keysmith`
-      )
-      assert.ok(
-        !graph.external.has('@filecoin-project/unixfs/importer'),
-        `${entry} should not import unixfs importer`
-      )
-    }
-  }
-)
-
-nodeTest(
-  'envelope/header.ts does not reach viem, car/, or keys.ts',
-  async () => {
-    const { internal, external } = await collectImports(
-      './envelope/header.ts',
-      true
+    assert.deepEqual(
+      await dependencies('./share', '{ parseShareLink, formatShareLink }'),
+      new Set(['@filecoin-project/unixfs/cid'])
     )
-    assert.ok(!external.has('viem'))
-    assert.ok(!external.has('viem/accounts'))
-    for (const file of internal) {
-      assert.ok(!file.startsWith('car/'), `envelope/header.ts imports ${file}`)
-    }
-    assert.ok(!internal.has('keys.ts'))
   }
 )
 
-nodeTest(
-  'internal/owner-key.ts does not reach Grant opening or session keys',
-  async () => {
-    const { internal, external } = await collectImports(
-      './internal/owner-key.ts',
-      true
+nodeTest.each([
+  [
+    './share',
+    '{ shareKeyResolver, shareOwner }',
+    ['filecoin-encryption-envelope'],
+  ],
+  ['./archive', '*', ['viem', '@filecoin-project/unixfs/importer']],
+  ['./car', '*', ['viem', 'filecoin-encryption-envelope']],
+  [
+    './car',
+    '{ layout, unpackInnerCar }',
+    ['@filoz/keysmith', '@filecoin-project/unixfs/importer'],
+  ],
+  [
+    './envelope',
+    '{ readEnvelopeHeader, isEnvelope }',
+    ['viem', '@filecoin-project/car'],
+  ],
+  ['./envelope', '{ ownerKeyResolver }', ['viem/accounts']],
+] as const)('%s %s bundles without %j', async (entry, names, excluded) => {
+  const imports = await dependencies(entry, names)
+  for (const dep of excluded) {
+    assert.deepEqual(
+      [...imports].filter((path) => path === dep || path.startsWith(`${dep}/`)),
+      []
     )
-    for (const forbidden of [
-      'grant.ts',
-      'keys.ts',
-      'internal/opened-grant.ts',
-      'internal/grant-text.ts',
-    ]) {
-      assert.ok(
-        !internal.has(forbidden),
-        `internal/owner-key.ts should not import ${forbidden}`
-      )
-    }
-    assert.ok(!external.has('viem/accounts'))
   }
-)
+})

@@ -61,6 +61,7 @@
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "esbuild": "0.28.2",
     "typescript": "catalog:",
     "viem": "catalog:",
     "vitest": "catalog:"
