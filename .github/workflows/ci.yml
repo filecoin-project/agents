@@ -136,11 +136,10 @@ jobs:
       - name: Install CLI dependencies
         run: pnpm install --frozen-lockfile --filter filecoin...
 
-      # bun compile AOT requires Bun 1.5; pin a 1.5.x release once stable ships.
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: canary
+          bun-version: 1.5.0
 
       - name: Build workspace dependencies and compile executable
         run: |
