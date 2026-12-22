@@ -37,12 +37,12 @@
   ],
   "scripts": {
     "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
-    "build": "pnpm run clean && tsc -b tsconfig.build.json",
+    "build": "bun run clean && tsc -b tsconfig.build.json",
     "gen": "bun scripts/generate.ts",
     "typecheck": "bun check -b",
     "test": "bun scripts/generate.ts --check && vitest run",
     "lint": "biome check .",
-    "verify": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "bun run typecheck && bun run test && bun run lint"
   },
   "dependencies": {
     "openapi-fetch": "0.17.0"

@@ -8,7 +8,7 @@ It is published to npm. It runs wherever `fetch` does, such as browsers, Node.js
 npm install @filecoin-project/api-client
 ```
 
-Both workspace and npm consumers load JavaScript and type declarations from `dist`. After changing the client or regenerating its schema, run `pnpm build` in this package before using it in filecoin-app or the CLI.
+Both workspace and npm consumers load JavaScript and type declarations from `dist`. After changing the client or regenerating its schema, run `bun run build` in this package before using it in filecoin-app or the CLI.
 
 ```ts
 import { createApiClient, unwrap } from '@filecoin-project/api-client'
@@ -31,17 +31,17 @@ const { data: providers, nextCursor } = unwrap(
 
 ## How the types stay current
 
-1. filecoin-api's `openapi.test.ts` compares the document the Worker serves with [`apps/filecoin-api/openapi.json`](../../apps/filecoin-api/openapi.json). After a route or schema change, `pnpm --filter filecoin-api gen:openapi` rewrites the file.
-2. `pnpm gen` generates `src/schema.ts` from that file with [openapi-typescript](https://openapi-ts.dev/cli).
-3. `pnpm test` fails when `src/schema.ts` differs from what `pnpm gen` writes, and `pnpm verify` from the repository root runs both tests.
+1. filecoin-api's `openapi.test.ts` compares the document the Worker serves with [`apps/filecoin-api/openapi.json`](../../apps/filecoin-api/openapi.json). After a route or schema change, `bun run --filter filecoin-api gen:openapi` rewrites the file.
+2. `bun run gen` generates `src/schema.ts` from that file with [openapi-typescript](https://openapi-ts.dev/cli).
+3. `bun run test` fails when `src/schema.ts` differs from what `bun run gen` writes, and `bun run verify` from the repository root runs both tests.
 
 So a pull request that changes the API also updates the client types, and nothing reads the deployed API at build time.
 
-Bun 1.5.0 runs the generator. It invokes `openapi-typescript` through `pnpm dlx` with TypeScript 5.9.3 because TypeScript 7 lacks the compiler API the generator needs. `pnpm gen` and `pnpm test` need network access the first time pnpm downloads it ([#26](https://github.com/filecoin-project/agents/issues/26)).
+`bun x` runs `openapi-typescript@7.13.0` with its TypeScript 5 peer dependency. TypeScript 7 lacks the compiler API the generator needs. `bun run gen` and `bun run test` need network access the first time Bun downloads the generator ([#26](https://github.com/filecoin-project/agents/issues/26)).
 
 ## Development
 
-- `pnpm gen`: regenerates `src/schema.ts`
-- `pnpm build`: compiles `src` to `dist` with `tsconfig.build.json`, for publishing
-- `pnpm test` checks `src/schema.ts`, then runs Vitest in Node.js over `test/**/*.test.ts`.
-- `pnpm typecheck` and `pnpm lint`
+- `bun run gen`: regenerates `src/schema.ts`
+- `bun run build`: compiles `src` to `dist` with `tsconfig.build.json`, for publishing
+- `bun run test` checks `src/schema.ts`, then runs Vitest in Node.js over `test/**/*.test.ts`.
+- `bun run typecheck` and `bun run lint`

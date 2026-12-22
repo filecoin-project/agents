@@ -3,9 +3,8 @@
  * openapi-typescript. With `--check`, exits with an error instead of writing
  * when `src/schema.ts` is out of date.
  *
- * openapi-typescript runs through `pnpm dlx` with TypeScript 5, because it
- * prints with the TypeScript 5 compiler API, which the repository's
- * TypeScript 7 does not have.
+ * Run the generator with `bun x` so it installs its TypeScript 5 peer.
+ * The workspace uses TypeScript 7, which lacks the compiler API it needs.
  *
  * @see https://openapi-ts.dev/cli
  */
@@ -20,16 +19,8 @@ const OUTPUT = new URL('../src/schema.ts', import.meta.url)
 const { values } = parseArgs({ options: { check: { type: 'boolean' } } })
 
 const schema = execFileSync(
-  'pnpm',
-  [
-    'dlx',
-    '--package',
-    'openapi-typescript@7.13.0',
-    '--package',
-    'typescript@5.9.3',
-    'openapi-typescript',
-    fileURLToPath(SPEC),
-  ],
+  'bun',
+  ['x', 'openapi-typescript@7.13.0', fileURLToPath(SPEC)],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }
 )
 
@@ -37,7 +28,7 @@ if (!values.check) {
   await writeFile(OUTPUT, schema)
 } else if ((await readFile(OUTPUT, 'utf8')) !== schema) {
   process.stderr.write(
-    'src/schema.ts is out of date with apps/filecoin-api/openapi.json. Run `pnpm gen` in packages/filecoin-api-client.\n'
+    'src/schema.ts is out of date with apps/filecoin-api/openapi.json. Run `bun run gen` in packages/filecoin-api-client.\n'
   )
   process.exitCode = 1
 }
