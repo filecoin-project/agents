@@ -142,7 +142,7 @@ Scripts:
 
 - `pnpm test`: vitest in workerd via `@cloudflare/vitest-plugin`, with a fake database. It fails when `openapi.json` differs from the document the Worker serves.
 - `pnpm gen:openapi`: rewrites `openapi.json` from the routes. Run it after changing a route or schema, then `pnpm --filter @filecoin-project/api-client gen` to update the [client](../../packages/filecoin-api-client/README.md) types.
-- `pnpm typecheck`: regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `tsc`
+- `pnpm typecheck` regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `bun check`.
 - `pnpm cf-typegen`: regenerates `.cloudflare/types/index.d.ts` from `cloudflare.config.ts`
 
 ## Deploy

@@ -10,11 +10,11 @@
     "cf-preview": "cf previews deploy",
     "build": "cf build",
     "cf-typegen": "cf workers types",
-    "typecheck": "cf workers types && tsc -p tsconfig.json --noEmit",
+    "typecheck": "cf workers types && bun check",
     "test": "vitest run",
     "gen:openapi": "vitest run test/openapi.test.ts -u",
     "lint": "biome check .",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
     "@filecoin-project/unixfs": "workspace:*",
@@ -30,7 +30,7 @@
     "@cloudflare/vitest-plugin": "catalog:",
     "@filoz/synapse-core": "catalog:",
     "@msw/cloudflare": "catalog:",
-    "@types/node": "catalog:",
+    "@types/bun": "catalog:",
     "cf": "catalog:",
     "msw": "catalog:",
     "typescript": "catalog:",
