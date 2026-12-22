@@ -28,7 +28,7 @@
     "build": "bun scripts/build.ts",
     "compile": "node scripts/compile.ts",
     "smoke": "node scripts/smoke.ts",
-    "typecheck": "bun check",
+    "typecheck": "bun check -b",
     "test": "vitest run",
     "lint": "biome check .",
     "verify": "pnpm typecheck && pnpm test && pnpm lint"

@@ -8,5 +8,11 @@
     "rootDir": ".",
     "types": ["bun"]
   },
-  "include": ["src", "test", "scripts", "package.json"]
+  "include": ["src", "test", "scripts", "package.json"],
+  "references": [
+    { "path": "../filecoin-api-client/tsconfig.build.json" },
+    { "path": "../car/tsconfig.build.json" },
+    { "path": "../encryption/tsconfig.build.json" },
+    { "path": "../unixfs/tsconfig.build.json" }
+  ]
 }
