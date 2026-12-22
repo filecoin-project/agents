@@ -39,12 +39,12 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "bun check",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
     "lint": "biome check .",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
     "@filecoin-project/unixfs": "workspace:^"
@@ -52,7 +52,7 @@
   "devDependencies": {
     "@ipld/car": "6.2.1",
     "@ipld/dag-cbor": "11.0.0",
-    "@types/node": "catalog:",
+    "@types/bun": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

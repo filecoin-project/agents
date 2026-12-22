@@ -6,7 +6,7 @@
     "moduleResolution": "NodeNext",
     "noEmit": true,
     "rootDir": ".",
-    "types": ["node"]
+    "types": ["bun"]
   },
   "include": ["src", "test", "package.json"]
 }

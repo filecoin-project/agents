@@ -45,7 +45,7 @@ for await (const block of reader.blocks()) {
 ```bash
 pnpm exec playwright install chromium
 pnpm --filter @filecoin-project/car build
-pnpm --filter @filecoin-project/car check
+pnpm --filter @filecoin-project/car verify
 pnpm --filter @filecoin-project/car test
 pnpm --filter @filecoin-project/car test:node
 pnpm --filter @filecoin-project/car test:browser

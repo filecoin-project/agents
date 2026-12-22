@@ -101,8 +101,13 @@ class StreamCursor {
     )
   }
 
-  /** Let {@link close} end a pull even when an async generator queues return() behind next(). */
-  #pull(iterator: AsyncIterator<Uint8Array> | Iterator<Uint8Array>) {
+  /** Read from the stream or iterator and let {@link close} interrupt a pending read. */
+  #pull() {
+    if (this.#reader) return this.#reader.read()
+    const iterator = this.#iterator
+    if (!iterator) return undefined
+
+    // An async generator queues return() behind next(), so close must unblock the pull.
     return new Promise<IteratorResult<Uint8Array>>((resolve, reject) => {
       this.#interrupt = () => resolve({ done: true, value: undefined })
       Promise.resolve(iterator.next()).then(resolve, reject)
@@ -123,12 +128,9 @@ class StreamCursor {
     this.#pos = 0
     try {
       for (;;) {
-        let step:
-          | ReadableStreamReadResult<Uint8Array>
-          | IteratorResult<Uint8Array>
-        if (this.#reader) step = await this.#reader.read()
-        else if (this.#iterator) step = await this.#pull(this.#iterator)
-        else return false
+        const pending = this.#pull()
+        if (!pending) return false
+        const step = await pending
         this.#interrupt = undefined
         if (this.closed || step.done) break
         if (step.value.length === 0) continue
