@@ -41,7 +41,7 @@ Built with:
 From the repository root, build the workspace libraries and start the dev server.
 
 ```bash
-pnpm turbo run dev --filter=filecoin-page
+bun run turbo run dev --filter=filecoin-page
 ```
 
 Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`. For a piece, open `http://localhost:5173/piece/{pieceCid}`, which redirects to the piece's origin. Browsers resolve every `*.localhost` name to this machine and treat it as a secure context, so the service worker runs. In development the service worker loads as a module from `src/sw/index.ts`, and plain-http providers count.
@@ -60,22 +60,22 @@ Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`.
 `components.json` configures the [shadcn CLI](https://ui.shadcn.com/docs/cli) for the `base-luma` style on Base UI. To add a component, run the CLI from this directory:
 
 ```bash
-pnpm exec shadcn add dialog
+bun run shadcn add dialog
 ```
 
-The CLI writes the component to `src/components/ui`. Run `pnpm check:fix` from the repository root afterward, because the generated code uses another format.
+The CLI writes the component to `src/components/ui`. Run `bun run check:fix` from the repository root afterward, because the generated code uses another format.
 
 ## Checks
 
-Install Chromium once with `pnpm exec playwright install chromium` from the repository root.
+Install Chromium once with `bun run playwright install chromium` from the repository root.
 
 ```bash
-pnpm --filter filecoin-page verify       # type checks, tests, and lint
-pnpm --filter filecoin-page test         # Node.js, Chromium, and workerd
-pnpm --filter filecoin-page test:node    # Node.js only
-pnpm --filter filecoin-page test:browser # Chromium only
-pnpm --filter filecoin-page test:worker  # Cloudflare Worker in workerd
-pnpm --filter filecoin-page test:e2e     # the built app, end to end
+bun run --filter filecoin-page verify       # type checks, tests, and lint
+bun run --filter filecoin-page test         # Node.js, Chromium, and workerd
+bun run --filter filecoin-page test:node    # Node.js only
+bun run --filter filecoin-page test:browser # Chromium only
+bun run --filter filecoin-page test:worker  # Cloudflare Worker in workerd
+bun run --filter filecoin-page test:e2e     # the built app, end to end
 ```
 
 The `test` script runs three [Vitest](https://vitest.dev/) projects from `vitest.config.ts`.
@@ -106,7 +106,7 @@ The workflow has no preview job, because a preview URL on `workers.dev` has no w
 To deploy by hand, sign in with `cf auth login` and run:
 
 ```bash
-CLOUDFLARE_ACCOUNT_ID=<account id> pnpm turbo run deploy --filter=filecoin-page
+CLOUDFLARE_ACCOUNT_ID=<account id> bun run turbo run deploy --filter=filecoin-page
 ```
 
 Turborepo runs `build`, `typecheck`, `test`, and `lint` before it runs `deploy`. The `deploy` script runs `cf deploy --prebuilt`, which deploys the contents of `.cloudflare/output`.

@@ -9,7 +9,7 @@
  * Mode runs a test inside one page, so it covers the components in
  * `test/browser` instead.
  *
- * Run with `pnpm test:e2e`.
+ * Run with `bun run test:e2e`.
  *
  * @see https://playwright.dev/docs/api/class-page
  * @module

@@ -445,7 +445,7 @@ export default async function setup(project: TestProject): Promise<() => void> {
   process.once('SIGINT', interrupt)
   process.once('SIGTERM', interrupt)
   try {
-    const built = spawnSync('pnpm', ['build'], {
+    const built = spawnSync('bun', ['run', 'build'], {
       cwd: here,
       env,
       stdio: ['ignore', 'ignore', 'inherit'],
@@ -453,13 +453,20 @@ export default async function setup(project: TestProject): Promise<() => void> {
     if (built.error) throw built.error
     if (built.status !== 0) throw new Error('the build failed')
     const preview = spawn(
-      'pnpm',
-      ['exec', 'vite', 'preview', '--port', String(APP_PORT), '--strictPort'],
+      'bun',
+      [
+        'run',
+        '--silent',
+        'preview',
+        '--port',
+        String(APP_PORT),
+        '--strictPort',
+      ],
       {
         cwd: here,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
-        // Its own process group, so stopping it also stops the Vite process that pnpm starts.
+        // Its own process group, so stopping it also stops the Vite process that Bun starts.
         detached: true,
       }
     )
