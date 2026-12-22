@@ -283,9 +283,9 @@ importers:
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.3.5(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-      '@types/node':
+      '@types/bun':
         specifier: 'catalog:'
-        version: 26.6.12
+        version: 1.5.0
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.4

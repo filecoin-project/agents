@@ -10,7 +10,7 @@
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": false,
     "types": [
-      "node",
+      "bun",
       "vite/client",
       "@hugomrdias/vite-plugin-agent-skills/client"
     ],

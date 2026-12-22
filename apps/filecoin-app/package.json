@@ -9,12 +9,12 @@
     "build": "cf build",
     "preview": "vite preview",
     "cf-typegen": "cf workers types",
-    "typecheck": "cf workers types && tsc -p tsconfig.json --noEmit",
+    "typecheck": "cf workers types && bun check",
     "test": "vitest run",
     "lint": "biome check .",
     "deploy": "cf deploy --prebuilt",
     "cf-preview": "cf previews deploy",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
@@ -49,7 +49,7 @@
     "@hugomrdias/vite-plugin-agent-skills": "catalog:",
     "@tailwindcss/typography": "catalog:",
     "@tailwindcss/vite": "catalog:",
-    "@types/node": "catalog:",
+    "@types/bun": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
