@@ -33,8 +33,10 @@ Built with:
 
 ## Development
 
+From the repository root, build the workspace libraries and start the dev server.
+
 ```bash
-pnpm --filter filecoin-app dev
+pnpm turbo run dev --filter=filecoin-app
 ```
 
 The dev server runs the app in workerd through the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/), as in production.

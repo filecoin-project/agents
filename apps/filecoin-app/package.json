@@ -9,7 +9,7 @@
     "build": "cf build",
     "preview": "vite preview",
     "cf-typegen": "cf workers types",
-    "typecheck": "cf workers types && bun check",
+    "typecheck": "cf workers types && bun check -b",
     "test": "vitest run",
     "lint": "biome check .",
     "deploy": "cf deploy --prebuilt",

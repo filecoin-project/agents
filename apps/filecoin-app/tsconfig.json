@@ -22,5 +22,9 @@
     "cloudflare.config.ts",
     "vite.config.ts",
     ".cloudflare/types"
+  ],
+  "references": [
+    { "path": "../../packages/filecoin-api-client/tsconfig.build.json" },
+    { "path": "../../packages/encryption/tsconfig.build.json" }
   ]
 }
