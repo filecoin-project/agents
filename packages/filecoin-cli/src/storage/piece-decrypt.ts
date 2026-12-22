@@ -15,6 +15,7 @@ import {
 import { publishStaged, writeAll } from './files.ts'
 import { fetchContent } from './get.ts'
 import { describe } from './pack.ts'
+import type { Fetch } from './types.ts'
 
 /** Options shared by {@link getPiece} and {@link readPiecePrefix}. */
 type PieceSourceOptions = {
@@ -24,7 +25,7 @@ type PieceSourceOptions = {
   /** The IPFS root CID local state records for the piece, if any. */
   rootCid?: string | undefined
   notFound?: () => CliError
-  fetch?: typeof globalThis.fetch
+  fetch?: Fetch
   signal?: AbortSignal
 }
 

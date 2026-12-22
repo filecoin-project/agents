@@ -31,6 +31,7 @@ import {
 import { claimOutput, publishStaged, readFully, writeAll } from './files.ts'
 import { type FetchContentOptions, fetchContent } from './get.ts'
 import { assertBlock, describe } from './pack.ts'
+import type { Fetch } from './types.ts'
 
 export {
   type Decrypted,
@@ -55,7 +56,7 @@ export type DownloadDagOptions = {
   notFound?: FetchContentOptions['notFound']
   /** Decrypt a root file that is an encrypted upload, instead of writing it. */
   decrypt?: DecryptRoot
-  fetch?: typeof globalThis.fetch
+  fetch?: Fetch
   signal?: AbortSignal
 }
 

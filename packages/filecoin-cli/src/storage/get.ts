@@ -1,5 +1,6 @@
 import { CliError } from 'clipact'
 import { ErrorCodes, formatDisplayPath, notFound } from '../errors.ts'
+import type { Fetch } from './types.ts'
 
 /** Context passed to {@link FetchContentOptions.notFound} on HTTP 404. */
 export type FetchNotFoundContext = {
@@ -15,7 +16,7 @@ export type FetchContentOptions = {
   accept?: string | undefined
   /** Error for a 404; defaults to `not_found` naming the URL. */
   notFound?: ((context: FetchNotFoundContext) => CliError) | undefined
-  fetch?: typeof globalThis.fetch | undefined
+  fetch?: Fetch | undefined
   signal?: AbortSignal | undefined
 }
 

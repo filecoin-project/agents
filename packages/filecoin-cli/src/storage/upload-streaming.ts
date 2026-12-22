@@ -17,6 +17,7 @@ import {
   SIZE_CONSTANTS,
 } from '@filoz/synapse-core/utils'
 import { pieceCidTransformStream } from './commp.ts'
+import type { Fetch } from './types.ts'
 
 /** HTTP status codes Curio uses when rejecting an upload for size limits. */
 const SIZE_REJECTION_STATUSES = new Set([400, 413])
@@ -45,7 +46,7 @@ export interface UploadPieceStreamingOptions {
   /** Base delay in milliseconds between POST retries. */
   retryDelay?: number | undefined
   /** Optional `fetch` override for tests. */
-  fetch?: typeof globalThis.fetch | undefined
+  fetch?: Fetch | undefined
 }
 
 /** Result returned by {@link uploadPieceStreaming}. */
@@ -222,7 +223,7 @@ function serviceURLJoin(path: string, serviceURL: string): URL {
 /** Create a new Curio upload session (`POST /pdp/piece/uploads`). */
 async function createUploadSession(
   options: UploadPieceStreamingOptions,
-  fetchImpl: typeof globalThis.fetch
+  fetchImpl: Fetch
 ): Promise<string> {
   const url = serviceURLJoin('pdp/piece/uploads', options.serviceURL)
   const response = await postWithRetry(
@@ -265,7 +266,7 @@ async function finalizeUploadSession(
   options: UploadPieceStreamingOptions,
   uploadUuid: string,
   pieceCid: Piece.PieceCID,
-  fetchImpl: typeof globalThis.fetch
+  fetchImpl: Fetch
 ): Promise<void> {
   const url = serviceURLJoin(
     `pdp/piece/uploads/${uploadUuid}`,
@@ -310,7 +311,7 @@ async function postWithRetry(
     retryDelay: number
     signal?: AbortSignal | undefined
   },
-  fetchImpl: typeof globalThis.fetch
+  fetchImpl: Fetch
 ): Promise<Response> {
   let attempt = 0
   for (;;) {

@@ -27,6 +27,7 @@ import {
 import { readFully } from './files.ts'
 import { type FetchContentOptions, fetchContent } from './get.ts'
 import { assertBlock, describe } from './pack.ts'
+import type { Fetch } from './types.ts'
 
 /**
  * A CAR stream yielded a block other than the one the prefix walk expects
@@ -101,7 +102,7 @@ export type ReadRootPrefixOptions<T> = {
    * as the FEE header and first chunk), cancel `envelope`, and return `T`.
    */
   read(envelope: ReadableStream<Uint8Array>): Promise<T>
-  fetch?: typeof globalThis.fetch | undefined
+  fetch?: Fetch | undefined
   signal?: AbortSignal | undefined
 }
 

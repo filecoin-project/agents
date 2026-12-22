@@ -531,9 +531,6 @@ importers:
       '@types/bun':
         specifier: 'catalog:'
         version: 1.5.0
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.12
       clipact:
         specifier: 0.10.0
         version: 0.10.0

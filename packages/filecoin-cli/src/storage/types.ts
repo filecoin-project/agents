@@ -5,6 +5,9 @@ import type { ResolvedLocation } from '@filoz/synapse-core/warm-storage'
 import type { Address, Hex } from 'viem'
 import type { SecondaryCopyBackend } from './secondary-copy.ts'
 
+/** The [fetch](https://fetch.spec.whatwg.org/#fetch-method) call used for uploads and downloads. */
+export type Fetch = (url: string | URL, init?: RequestInit) => Promise<Response>
+
 /** Provider and data set chosen for one copy of an upload. */
 export type Placement = {
   providerId: bigint

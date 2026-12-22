@@ -8,6 +8,7 @@ import {
 } from '@filoz/synapse-core/errors'
 import * as Piece from '@filoz/synapse-core/piece'
 import { describe, expect, it } from 'vitest'
+import type { Fetch } from '../src/storage/types.ts'
 import { uploadPieceStreaming } from '../src/storage/upload-streaming.ts'
 
 /** Deterministic payload bytes for streaming upload tests. */
@@ -28,7 +29,7 @@ describe('uploadPieceStreaming', () => {
     let receivedPut = new Uint8Array(0)
     let finalizedBody: { pieceCid: string; read: string } | undefined
 
-    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+    const mockFetch: Fetch = async (input, init) => {
       const url = input instanceof URL ? input : new URL(String(input))
       const method = init?.method ?? 'GET'
       calls.push(`${method} ${url.pathname}`)
@@ -100,7 +101,7 @@ describe('uploadPieceStreaming', () => {
     let createAttempts = 0
     let finalizeAttempts = 0
 
-    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+    const mockFetch: Fetch = async (input, init) => {
       const url = input instanceof URL ? input : new URL(String(input))
       const method = init?.method ?? 'GET'
 
