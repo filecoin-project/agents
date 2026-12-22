@@ -43,12 +43,12 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json && tsc --ignoreConfig --noEmit --skipLibCheck --types bun test/bundle.ts",
+    "typecheck": "bun check",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
     "lint": "biome check .",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
     "@filecoin-project/car": "workspace:^",
@@ -61,7 +61,6 @@
   },
   "devDependencies": {
     "@types/bun": "catalog:",
-    "@types/node": "catalog:",
     "typescript": "catalog:",
     "viem": "catalog:",
     "vitest": "catalog:"

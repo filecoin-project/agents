@@ -219,13 +219,13 @@ try {
 
 ## Development
 
-Install Bun 1.5.0 for the Node.js tests that check bundle dependencies. Install Chromium with `pnpm exec playwright install chromium` from the repository root.
+Before the first run, install Chromium with `pnpm exec playwright install chromium` from the repository root.
 
 - `pnpm test` runs Vitest in Node.js and Chromium over `test/**/*.test.ts`.
 - `pnpm test:node` runs only the Node.js suite.
 - `pnpm test:browser` runs the same files in Chromium with [Vitest Browser Mode](https://vitest.dev/guide/browser/). Chromium skips filesystem checks and, without cross-origin isolation, the `SharedArrayBuffer` test.
-- `pnpm typecheck` checks `src` and the tests with Node's types.
-- `pnpm build` compiles `src` to `dist` with `tsconfig.build.json`, for publishing. It compiles without Node's types, so it fails if `src` uses a Node API. CI runs it before `pnpm check`. Inside this repository, `exports` points to the TypeScript source.
+- `pnpm typecheck` checks `src` and the tests with Bun's types, which include Node.js types.
+- `pnpm build` compiles `src` to `dist` with `tsconfig.build.json`, for publishing. The build excludes Bun and Node.js types so that runtime-specific APIs in `src` cause a type error. CI runs the build alongside the type checks, tests, and lint. Inside this repository, `exports` points to the TypeScript source.
 - `pnpm lint` runs Biome.
 
 The tests decrypt filecoin-pin's golden envelopes and rebuild their inner CARs byte for byte, open its golden Grant, and open its pinned share links. [`test/fixtures/filecoin-pin/NOTICE.md`](test/fixtures/filecoin-pin/NOTICE.md) records where the fixtures come from and their license. The `fixture` helper in `test/helpers.ts` reads the files from disk in Node.js and fetches them from Vite in Chromium.

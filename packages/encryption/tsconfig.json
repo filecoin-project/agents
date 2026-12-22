@@ -6,8 +6,7 @@
     "moduleResolution": "NodeNext",
     "noEmit": true,
     "rootDir": ".",
-    "types": ["node"]
+    "types": ["bun"]
   },
-  "include": ["src", "test", "package.json"],
-  "exclude": ["test/bundle.ts"]
+  "include": ["src", "test", "package.json"]
 }
