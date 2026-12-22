@@ -98,15 +98,15 @@ Plugins released before the MCP hosts existed, and connectors added by hand, poi
 
 The card describes the MCP server before a client connects: its name, title, description, icons, version, and Streamable HTTP endpoint. [`src/server-card.ts`](src/server-card.ts) builds it, and `serverInfo` reads the same name, title, and icons from there, so a client sees the same identity before and after it connects:
 
-| Field                                  | Value                                                                                                                                                                                                                                          |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                                 | `io.filecoin/mcp`, which is `mcp.filecoin.io` in reverse-DNS form. The MCP registry entry uses the same name ([#75](https://github.com/filecoin-project/agents/issues/75))                                                                     |
-| `title`                                | `Filecoin`                                                                                                                                                                                                                                     |
-| `description`                          | `Read-only Filecoin data: storage providers, data sets, pieces, payment rails, and a docs search.` The card schema allows 100 characters at most                                                                                               |
-| `icons`                                | A 192-pixel PNG and an SVG of the Filecoin logo, which filecoin-app serves at `https://poc.filecoin.cloud/icon-192.png` and `https://poc.filecoin.cloud/favicon.svg`. MCP clients that show icons must support PNG                             |
-| `version`                              | The filecoin-api version                                                                                                                                                                                                                       |
-| `remotes[0].url`                       | `MCP_PUBLIC_URL`, which is `https://mcp.filecoin.io` in production, on every host. Previews and `pnpm dev` set it to an empty string, so the card advertises the endpoint on the request's host: its root on an MCP host, and `/mcp` elsewhere |
-| `remotes[0].supportedProtocolVersions` | `2026-07-28`, then the MCP SDK's `initialize` versions that include Streamable HTTP, from `2025-03-26`                                                                                                                                         |
+| Field                                  | Value                                                                                                                                                                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                 | `io.filecoin/mcp`, which is `mcp.filecoin.io` in reverse-DNS form. The MCP registry entry uses the same name ([#75](https://github.com/filecoin-project/agents/issues/75))                                                             |
+| `title`                                | `Filecoin`                                                                                                                                                                                                                             |
+| `description`                          | `Read-only Filecoin data: storage providers, data sets, pieces, payment rails, and a docs search.` The card schema allows 100 characters at most                                                                                       |
+| `icons`                                | A 192-pixel PNG and an SVG of the Filecoin logo, which filecoin-app serves at `https://poc.filecoin.cloud/icon-192.png` and `https://poc.filecoin.cloud/favicon.svg`. MCP clients that show icons must support PNG                     |
+| `version`                              | The filecoin-api version                                                                                                                                                                                                               |
+| `remotes[0].url`                       | `MCP_PUBLIC_URL`, which is `https://mcp.filecoin.io` in production, on every host. Previews and `bun run dev` set it to `""`, so the card advertises the endpoint on the request's host: its root on an MCP host, and `/mcp` elsewhere |
+| `remotes[0].supportedProtocolVersions` | `2026-07-28`, then the MCP SDK's `initialize` versions that include Streamable HTTP, from `2025-03-26`                                                                                                                                 |
 
 The card is sent as `application/mcp-server-card+json`, with `Cache-Control: public, max-age=3600` and an `ETag`, and shares the REST API's rate limit.
 
@@ -133,17 +133,17 @@ cp .env.example .env
 From the repository root, build UnixFS and start the dev server.
 
 ```bash
-pnpm turbo run dev --filter=filecoin-api
+bun run turbo run dev --filter=filecoin-api
 ```
 
 In development mode (`mode === 'development'`), `cloudflare.config.ts` sets `MCP_PUBLIC_URL` to an empty string, so the server card advertises the dev server's own `/mcp` instead of production. `vite.config.ts` pins the dev server to port `8787`.
 
 Scripts:
 
-- `pnpm test`: vitest in workerd via `@cloudflare/vitest-plugin`, with a fake database. It fails when `openapi.json` differs from the document the Worker serves.
-- `pnpm gen:openapi`: rewrites `openapi.json` from the routes. Run it after changing a route or schema, then `pnpm --filter @filecoin-project/api-client gen` to update the [client](../../packages/filecoin-api-client/README.md) types.
-- `pnpm typecheck` regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `bun check -b`.
-- `pnpm cf-typegen`: regenerates `.cloudflare/types/index.d.ts` from `cloudflare.config.ts`
+- `bun run test`: vitest in workerd via `@cloudflare/vitest-plugin`, with a fake database. It fails when `openapi.json` differs from the document the Worker serves.
+- `bun run gen:openapi`: rewrites `openapi.json` from the routes. Run it after changing a route or schema, then `bun run --filter @filecoin-project/api-client gen` to update the [client](../../packages/filecoin-api-client/README.md) types.
+- `bun run typecheck` regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `bun check -b`.
+- `bun run cf-typegen`: regenerates `.cloudflare/types/index.d.ts` from `cloudflare.config.ts`
 
 ## Deploy
 
@@ -155,7 +155,7 @@ Scripts:
 | Pull request opened or updated | `cf previews deploy --preview-name pr-<number>` creates a [Worker Preview](https://developers.cloudflare.com/workers/previews/) on `workers.dev`, probes `/health` and comments its URL on the PR                                                                                                               |
 | Pull request closed            | `cf previews delete pr-<number> --worker fil-api --force` removes the preview                                                                                                                                                                                                                                   |
 
-The production deploy uses the `fil-api-production` GitHub environment, so its deployment history, URL and any protection rules stay separate from filecoin-app's. The workflow only runs when `apps/filecoin-api`, the lockfile, `pnpm-workspace.yaml`, `turbo.json` or the workflow itself changes. Pull requests from forks get no preview, because they can't read the secrets.
+The production deploy uses the `fil-api-production` GitHub environment, so its deployment history, URL and any protection rules stay separate from filecoin-app's. The workflow only runs when `apps/filecoin-api`, the root workspace configuration, `bun.lock`, the shared setup action, or the workflow itself changes. Pull requests from forks get no preview, because they can't read the secrets.
 
 When `isPreview` is `true`, `cloudflare.config.ts` binds the same read-only Hyperdrive databases as production and uses separate rate-limit namespaces.
 
@@ -179,9 +179,9 @@ Both Workers deploy to the FilOz Cloudflare account, which `accountId` in `cloud
    Hyperdrive caches read queries for 60 seconds by default and never invalidates them, which would make the indexer status, and every read after a write, up to 75 seconds stale. Both configs cache for 5 seconds with no stale-while-revalidate.
 4. Connect `api.filecoin.io` and `mcp.filecoin.io`, whose DNS is on DNSimple, as Cloudflare for SaaS custom hostnames on the `filecoin.cloud` zone. These are one-time dashboard steps, described in [Deployments and domains](../../docs/filecoin/deployments.md#subdomains-of-filecoinio). The deploy token can create the Worker routes but not the custom hostnames.
 
-To deploy manually, run `pnpm turbo run deploy --filter=filecoin-api` from the repository root.
+To deploy manually, run `bun run turbo run deploy --filter=filecoin-api` from the repository root.
 
-Each network needs its own Hyperdrive binding. Run `pnpm cf-typegen` after changing bindings. A network without a binding returns `503 network_unavailable`.
+Each network needs its own Hyperdrive binding. Run `bun run cf-typegen` after changing bindings. A network without a binding returns `503 network_unavailable`.
 
 ### Placement
 

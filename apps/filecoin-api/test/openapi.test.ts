@@ -60,7 +60,7 @@ describe('openapi', () => {
   })
 
   // @filecoin-project/api-client generates its types from this file. Run
-  // `pnpm gen:openapi` to update it after changing a route or schema.
+  // `bun run gen:openapi` to update it after changing a route or schema.
   it('matches the committed openapi.json', async () => {
     const doc = createApp().getOpenAPI31Document(
       openApiConfig('https://api.filecoin.io')

@@ -14,7 +14,7 @@
     "test": "vitest run",
     "gen:openapi": "vitest run test/openapi.test.ts -u",
     "lint": "biome check .",
-    "verify": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "bun run typecheck && bun run test && bun run lint"
   },
   "dependencies": {
     "@filecoin-project/unixfs": "workspace:*",
