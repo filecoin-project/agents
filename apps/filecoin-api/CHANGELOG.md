@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.3](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.2...filecoin-api-v0.11.3) (2026-12-22)
+
+
+### Dependencies
+
+* **filecoin-api:** update minor and patch dependencies ([bcff5fd](https://github.com/filecoin-project/agents/commit/bcff5fd6caf92fcb07d9d276cce1794dc08c3ed8))
+* update workspace dependencies, pnpm, Node.js, and hono 5 ([#336](https://github.com/filecoin-project/agents/issues/336)) ([f90f1e9](https://github.com/filecoin-project/agents/commit/f90f1e95222c98c9dc0aaa4ed11fcaff24ba1d2f))
+
 ## [0.11.2](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.1...filecoin-api-v0.11.2) (2026-12-17)
 
 
