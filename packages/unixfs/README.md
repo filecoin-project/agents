@@ -103,13 +103,13 @@ for await (const entry of importUnixfs(
 ## Development
 
 ```sh
-pnpm exec playwright install chromium
-pnpm --filter @filecoin-project/unixfs typecheck
-pnpm --filter @filecoin-project/unixfs test
-pnpm --filter @filecoin-project/unixfs test:node
-pnpm --filter @filecoin-project/unixfs test:browser
-pnpm --filter @filecoin-project/unixfs lint
-pnpm --filter @filecoin-project/unixfs build
+bun run playwright install chromium
+bun run --filter @filecoin-project/unixfs typecheck
+bun run --filter @filecoin-project/unixfs test
+bun run --filter @filecoin-project/unixfs test:node
+bun run --filter @filecoin-project/unixfs test:browser
+bun run --filter @filecoin-project/unixfs lint
+bun run --filter @filecoin-project/unixfs build
 ```
 
 `test` runs Vitest in Node.js and Chromium. Use `test:node` or `test:browser` to run one environment. The tests compare the results with `ipfs-unixfs`, `@ipld/dag-pb`, `@multiformats/murmur3`, and `ipfs-unixfs-importer` (installed as `devDependencies` only).
