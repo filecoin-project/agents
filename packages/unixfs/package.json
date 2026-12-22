@@ -25,18 +25,54 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./cid": "./src/cid.ts",
-    "./dag-pb": "./src/dag-pb.ts",
-    "./errors": "./src/errors.ts",
-    "./exporter": "./src/exporter.ts",
-    "./hamt": "./src/hamt.ts",
-    "./importer": "./src/importer.ts",
-    "./multibase": "./src/multibase.ts",
-    "./murmur3": "./src/murmur3.ts",
-    "./unixfs": "./src/unixfs.ts",
-    "./varint": "./src/varint.ts",
-    "./wire": "./src/wire.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cid": {
+      "types": "./dist/cid.d.ts",
+      "default": "./dist/cid.js"
+    },
+    "./dag-pb": {
+      "types": "./dist/dag-pb.d.ts",
+      "default": "./dist/dag-pb.js"
+    },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "default": "./dist/errors.js"
+    },
+    "./exporter": {
+      "types": "./dist/exporter.d.ts",
+      "default": "./dist/exporter.js"
+    },
+    "./hamt": {
+      "types": "./dist/hamt.d.ts",
+      "default": "./dist/hamt.js"
+    },
+    "./importer": {
+      "types": "./dist/importer.d.ts",
+      "default": "./dist/importer.js"
+    },
+    "./multibase": {
+      "types": "./dist/multibase.d.ts",
+      "default": "./dist/multibase.js"
+    },
+    "./murmur3": {
+      "types": "./dist/murmur3.d.ts",
+      "default": "./dist/murmur3.js"
+    },
+    "./unixfs": {
+      "types": "./dist/unixfs.d.ts",
+      "default": "./dist/unixfs.js"
+    },
+    "./varint": {
+      "types": "./dist/varint.d.ts",
+      "default": "./dist/varint.js"
+    },
+    "./wire": {
+      "types": "./dist/wire.d.ts",
+      "default": "./dist/wire.js"
+    }
   },
   "files": [
     "dist",
@@ -44,9 +80,9 @@
     "README.md"
   ],
   "scripts": {
-    "clean": "rm -rf dist",
-    "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "bun check",
+    "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
+    "build": "pnpm run clean && tsc -b tsconfig.build.json",
+    "typecheck": "bun check -b",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
@@ -66,56 +102,6 @@
     "node": ">=24"
   },
   "publishConfig": {
-    "access": "public",
-    "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "./cid": {
-        "types": "./dist/cid.d.ts",
-        "default": "./dist/cid.js"
-      },
-      "./dag-pb": {
-        "types": "./dist/dag-pb.d.ts",
-        "default": "./dist/dag-pb.js"
-      },
-      "./errors": {
-        "types": "./dist/errors.d.ts",
-        "default": "./dist/errors.js"
-      },
-      "./exporter": {
-        "types": "./dist/exporter.d.ts",
-        "default": "./dist/exporter.js"
-      },
-      "./hamt": {
-        "types": "./dist/hamt.d.ts",
-        "default": "./dist/hamt.js"
-      },
-      "./importer": {
-        "types": "./dist/importer.d.ts",
-        "default": "./dist/importer.js"
-      },
-      "./multibase": {
-        "types": "./dist/multibase.d.ts",
-        "default": "./dist/multibase.js"
-      },
-      "./murmur3": {
-        "types": "./dist/murmur3.d.ts",
-        "default": "./dist/murmur3.js"
-      },
-      "./unixfs": {
-        "types": "./dist/unixfs.d.ts",
-        "default": "./dist/unixfs.js"
-      },
-      "./varint": {
-        "types": "./dist/varint.d.ts",
-        "default": "./dist/varint.js"
-      },
-      "./wire": {
-        "types": "./dist/wire.d.ts",
-        "default": "./dist/wire.js"
-      }
-    }
+    "access": "public"
   }
 }
