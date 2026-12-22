@@ -86,14 +86,14 @@ Install Node.js 24 or newer, pnpm 12.28.0, and Bun 1.5.0. pnpm provisions Node.j
 pnpm install --frozen-lockfile
 pnpm exec playwright install chromium
 pnpm build
-pnpm check
+pnpm verify
 ```
 
-`pnpm check` runs TypeScript, tests, and Biome in every workspace through Turborepo, then lints the root configuration and checks the published agent skills and the plugin manifests. `pnpm check:fix` applies Biome fixes. Each package's and app's README covers its own development commands.
+`pnpm verify` runs `bun check`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Each package's and app's README covers its own development commands.
 
 ### Run tests
 
-`pnpm test` and `pnpm check` run the Node.js and Workers suites through Turborepo. They also run the CAR, UnixFS, encryption, and filecoin-page suites in Chromium. Each of these four workspaces has `test:node` and `test:browser` scripts to run one environment at a time.
+`pnpm test` and `pnpm verify` run the Node.js and Workers suites through Turborepo. They also run the CAR, UnixFS, encryption, and filecoin-page suites in Chromium. Each of these four workspaces has `test:node` and `test:browser` scripts to run one environment at a time.
 
 CI also runs the filecoin-page end-to-end tests. To run just those tests from the root, use `pnpm turbo run test:e2e`. To run all Chromium suites and the end-to-end tests, use `pnpm test:browser`.
 

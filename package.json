@@ -17,7 +17,7 @@
     "lint:root": "biome check package.json tsconfig.json vitest.config.ts biome.json pnpm-workspace.yaml turbo.json skills-lock.json .github/release-please-config.json .github/release-please-manifest.json .claude-plugin plugins scripts",
     "check:skills": "bun scripts/check-skills.ts",
     "check:plugin": "bun scripts/check-plugin.ts",
-    "check": "turbo run typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin",
+    "verify": "turbo run typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin",
     "check:fix": "biome check --fix ."
   },
   "devDependencies": {

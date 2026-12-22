@@ -20,7 +20,7 @@ Before editing files for a substantial task:
 
 - Before you write a commit message or a pull request title, read [Write commit messages and pull request titles](.github/CONTRIBUTING.md#write-commit-messages-and-pull-request-titles) and follow it. It sets the format, the one-component-per-commit rule, the type that releases a change, and the merge method.
 - Add a short JSDoc description for every new type, class, function, or method, with links to relevant references.
-- After changes, run the TypeScript, Biome, and existing test checks through `pnpm check` (Turborepo); `pnpm check:fix` applies Biome fixes. Each package's and app's README covers its own development commands. Run `pnpm build` when changing package exports or compilation settings.
+- After changes, run `pnpm verify` to check types, run Biome, and run tests through Turborepo. Use `pnpm check:fix` to apply Biome fixes. Each package's and app's README covers its own development commands. Run `pnpm build` when changing package exports or compilation settings.
 
 ## Documentation
 

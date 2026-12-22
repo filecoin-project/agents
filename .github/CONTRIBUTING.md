@@ -10,7 +10,7 @@ Install Node.js 24 or newer, pnpm 12.28.0, and Bun 1.5.0. pnpm provisions Node.j
 pnpm install --frozen-lockfile
 pnpm exec playwright install chromium
 pnpm build
-pnpm check
+pnpm verify
 ```
 
 Each app's README covers its own development commands and the `.env` file it reads: [filecoin-api](../apps/filecoin-api/README.md), [filecoin-app](../apps/filecoin-app/README.md), the [filecoin CLI](../packages/filecoin-cli/README.md), and the [API client](../packages/filecoin-api-client/README.md). The [plugin README](../plugins/filecoin/README.md) covers the agent skills and `claude plugin validate`.
@@ -27,11 +27,11 @@ Each app's README covers its own development commands and the `.env` file it rea
 Before you push, run the [test suites](../README.md#run-tests) and checks that CI runs.
 
 ```sh
-pnpm check
+pnpm verify
 pnpm turbo run test:e2e
 ```
 
-`pnpm check` runs TypeScript, tests, and Biome in every workspace through Turborepo, then lints the root configuration and checks the published agent skills and the plugin manifests. `pnpm check:fix` applies Biome fixes. Also run `pnpm build` when you change package exports or compilation settings.
+`pnpm verify` runs `bun check`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Also run `pnpm build` when you change package exports or compilation settings.
 
 Never edit a `CHANGELOG.md`, a `version` field, a plugin manifest's `version`, or `.github/release-please-manifest.json` by hand. release-please owns them, as [Release](#release) describes.
 
