@@ -36,7 +36,7 @@ Built with:
 From the repository root, build the workspace libraries and start the dev server.
 
 ```bash
-pnpm turbo run dev --filter=filecoin-app
+bun run turbo run dev --filter=filecoin-app
 ```
 
 The dev server runs the app in workerd through the [Cloudflare Vite plugin](https://developers.cloudflare.com/workers/vite-plugin/), as in production.
@@ -45,8 +45,8 @@ The app advertises `https://api.filecoin.io`, but its API client calls `https://
 
 Scripts:
 
-- `pnpm test` runs Vitest in Node.js over `test/**/*.test.ts`.
-- `pnpm typecheck` and `pnpm lint`
+- `bun run test` runs Vitest in Node.js over `test/**/*.test.ts`.
+- `bun run typecheck` and `bun run lint`
 
 Session keys created in the dashboard are stored in the browser's `localStorage`, scoped by chain and wallet. They sign Warm Storage operations (create data set, add pieces, schedule piece removals, terminate service). They cannot withdraw or transfer funds, but they can spend the Filecoin Pay deposit on storage fees and lockups until they expire or you revoke them. The "Sign storage actions with" choice in the dashboard account menu (bottom of the sidebar) chooses whether those operations use the session key or the wallet. The wallet is used whenever the key lacks the needed permission.
 

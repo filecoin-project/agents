@@ -14,7 +14,7 @@
     "lint": "biome check .",
     "deploy": "cf deploy --prebuilt",
     "cf-preview": "cf previews deploy",
-    "verify": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "bun run typecheck && bun run test && bun run lint"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
