@@ -46,17 +46,17 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "bun check",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
     "lint": "biome check .",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "devDependencies": {
     "@ipld/dag-pb": "^4.2.0",
     "@multiformats/murmur3": "^2.2.8",
-    "@types/node": "catalog:",
+    "@types/bun": "catalog:",
     "ipfs-unixfs": "^14.0.0",
     "ipfs-unixfs-importer": "17.1.1",
     "typescript": "catalog:",

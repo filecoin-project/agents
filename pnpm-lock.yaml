@@ -567,9 +567,9 @@ importers:
       '@multiformats/murmur3':
         specifier: ^2.2.8
         version: 2.2.8
-      '@types/node':
+      '@types/bun':
         specifier: 'catalog:'
-        version: 26.6.12
+        version: 1.5.0
       ipfs-unixfs:
         specifier: ^14.0.0
         version: 14.0.0
