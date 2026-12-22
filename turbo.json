@@ -13,7 +13,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/**", "tsconfig.build.tsbuildinfo"]
     },
     "typecheck": {
       "dependsOn": ["^build"]

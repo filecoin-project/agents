@@ -89,7 +89,13 @@ pnpm build
 pnpm verify
 ```
 
-`pnpm verify` runs `bun check`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Each package's and app's README covers its own development commands.
+`pnpm verify` runs `bun check -b`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Each package's and app's README covers its own development commands.
+
+### Work on a library
+
+The workspace and npm consumers use the same JavaScript and type declarations in each library's `dist` directory. Turborepo builds dependencies before it runs an app or its tests. Before running a workspace script directly, run `pnpm exec tsc -b` from the repository root to build the libraries.
+
+While editing a library, run `pnpm exec tsc -b --watch` in a separate terminal to keep its consumers up to date.
 
 ### Run tests
 

@@ -26,5 +26,12 @@
     "erasableSyntaxOnly": true,
     "strict": true,
     "skipLibCheck": true
-  }
+  },
+  "files": [],
+  "references": [
+    { "path": "./packages/car/tsconfig.build.json" },
+    { "path": "./packages/encryption/tsconfig.build.json" },
+    { "path": "./packages/filecoin-api-client/tsconfig.build.json" },
+    { "path": "./packages/unixfs/tsconfig.build.json" }
+  ]
 }

@@ -31,7 +31,7 @@ pnpm verify
 pnpm turbo run test:e2e
 ```
 
-`pnpm verify` runs `bun check`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Also run `pnpm build` when you change package exports or compilation settings.
+`pnpm verify` runs `bun check -b`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Also run `pnpm build` when you change package exports or compilation settings.
 
 Never edit a `CHANGELOG.md`, a `version` field, a plugin manifest's `version`, or `.github/release-please-manifest.json` by hand. release-please owns them, as [Release](#release) describes.
 

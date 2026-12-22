@@ -108,7 +108,9 @@ The [plugin skills directory](../../plugins/filecoin/skills) is the source for t
 
 The API's [OpenAPI document](../../apps/filecoin-api/openapi.json) defines the [client types](../../packages/filecoin-api-client/README.md#how-the-types-stay-current). `pnpm verify` detects stale API schemas and client types, and verifies that the two plugin manifests agree.
 
-`pnpm typecheck` runs `bun check` in each workspace with `@types/bun`, which includes Node.js types. The library builds exclude both sets of types when `tsc` emits JavaScript and type declarations.
+The four libraries export the same files from `dist` in the workspace and on npm. From the repository root, `pnpm exec tsc -b` follows the [project references](../../tsconfig.json) and emits JavaScript and type declarations in dependency order.
+
+`pnpm typecheck` runs `bun check -b` in each workspace with `@types/bun`, which includes Node.js types. The library builds exclude both sets of types.
 
 Bun builds the npm CLI for Node.js and compiles the standalone executables. The [release workflow](../../.github/workflows/release.yml) publishes the CLI to npm and uploads standalone binaries before it updates the [installer and updater manifest](https://api.filecoin.io/latest.json).
 
