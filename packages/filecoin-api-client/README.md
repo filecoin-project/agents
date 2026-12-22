@@ -8,7 +8,7 @@ It is published to npm. It runs wherever `fetch` does, such as browsers, Node.js
 npm install @filecoin-project/api-client
 ```
 
-The published package exports JavaScript and declarations from `dist`. Inside this repository, `exports` points to the TypeScript source instead, so filecoin-app and the CLI use it without a build, and `pnpm publish` swaps in `publishConfig.exports`.
+Both workspace and npm consumers load JavaScript and type declarations from `dist`. After changing the client or regenerating its schema, run `pnpm build` in this package before using it in filecoin-app or the CLI.
 
 ```ts
 import { createApiClient, unwrap } from '@filecoin-project/api-client'

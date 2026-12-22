@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { ApiError, createApiClient, unwrap } from '@filecoin-project/api-client'
 import { HttpResponse, http } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, describe, it } from 'vitest'
+import { ApiError, createApiClient, unwrap } from '../src/index.ts'
 
 const server = setupServer()
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
