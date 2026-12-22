@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.1](https://github.com/filecoin-project/agents/compare/encryption-v0.5.0...encryption-v0.5.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **encryption:** reject Windows device names and honor Grant cancellation ([0142370](https://github.com/filecoin-project/agents/commit/01423705a2bdb0c5ddcbf93f1b0123dd3a068364))
+
+
+### Performance Improvements
+
+* speed up UnixFS, CAR, encryption, and CommP storage pipeline ([#327](https://github.com/filecoin-project/agents/issues/327)) ([8a419a8](https://github.com/filecoin-project/agents/commit/8a419a8d652aba740c42bed58899a141ae469171))
+
+
+### Dependencies
+
+* **encryption:** update @filoz/keysmith to 0.3.1 ([ee13489](https://github.com/filecoin-project/agents/commit/ee1348919fec791748a0f343b6f17ff0a462f4db))
+
 ## [0.5.0](https://github.com/filecoin-project/agents/compare/encryption-v0.4.0...encryption-v0.5.0) (2026-12-11)
 
 
