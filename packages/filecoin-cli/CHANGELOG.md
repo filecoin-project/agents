@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.4](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.10.3...filecoin-cli-v0.10.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **filecoin-cli:** accept uploads down to 1 byte ([c6e0b70](https://github.com/filecoin-project/agents/commit/c6e0b70c24b53eaa7f4124c7e0c7ee1fd950d56c))
+
+
+### Performance Improvements
+
+* speed up UnixFS, CAR, encryption, and CommP storage pipeline ([#327](https://github.com/filecoin-project/agents/issues/327)) ([8a419a8](https://github.com/filecoin-project/agents/commit/8a419a8d652aba740c42bed58899a141ae469171))
+
 ## [0.10.3](https://github.com/filecoin-project/agents/compare/filecoin-cli-v0.10.2...filecoin-cli-v0.10.3) (2026-12-17)
 
 
