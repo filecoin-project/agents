@@ -4,7 +4,13 @@
     "noEmit": false,
     "rootDir": "src",
     "outDir": "dist",
-    "types": []
+    "types": [],
+    "composite": true,
+    "incremental": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "references": [
+    { "path": "../car/tsconfig.build.json" },
+    { "path": "../unixfs/tsconfig.build.json" }
+  ]
 }

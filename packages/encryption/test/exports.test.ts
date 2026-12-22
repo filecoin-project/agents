@@ -68,13 +68,14 @@ test('no entry point exports a function that returns a group key or a Grant key'
 })
 
 test('every public subpath publishes matching JavaScript and type declarations', () => {
-  const expected = Object.fromEntries(
-    Object.entries(pkg.exports).map(([subpath, source]) => {
-      const base = source.replace('./src/', './dist/').replace(/\.ts$/, '')
-      return [subpath, { types: `${base}.d.ts`, default: `${base}.js` }]
+  for (const [subpath, entry] of Object.entries(pkg.exports)) {
+    const name = subpath === '.' ? 'index' : subpath.slice(2)
+    const base = name === 'car' ? 'car/index' : name
+    assert.deepEqual(entry, {
+      types: `./dist/${base}.d.ts`,
+      default: `./dist/${base}.js`,
     })
-  )
-  assert.deepEqual(pkg.publishConfig.exports, expected)
+  }
 })
 
 test('inlined protocol constants match FEE and Keysmith', () => {

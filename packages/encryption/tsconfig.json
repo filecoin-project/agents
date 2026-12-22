@@ -8,5 +8,9 @@
     "rootDir": ".",
     "types": ["bun"]
   },
-  "include": ["src", "test", "package.json"]
+  "include": ["src", "test", "package.json"],
+  "references": [
+    { "path": "../car/tsconfig.build.json" },
+    { "path": "../unixfs/tsconfig.build.json" }
+  ]
 }

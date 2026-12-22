@@ -25,15 +25,42 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./archive": "./src/archive.ts",
-    "./car": "./src/car/index.ts",
-    "./envelope": "./src/envelope.ts",
-    "./errors": "./src/errors.ts",
-    "./grant": "./src/grant.ts",
-    "./group-key": "./src/group-key.ts",
-    "./share": "./src/share.ts",
-    "./utils": "./src/utils.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./archive": {
+      "types": "./dist/archive.d.ts",
+      "default": "./dist/archive.js"
+    },
+    "./car": {
+      "types": "./dist/car/index.d.ts",
+      "default": "./dist/car/index.js"
+    },
+    "./envelope": {
+      "types": "./dist/envelope.d.ts",
+      "default": "./dist/envelope.js"
+    },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "default": "./dist/errors.js"
+    },
+    "./grant": {
+      "types": "./dist/grant.d.ts",
+      "default": "./dist/grant.js"
+    },
+    "./group-key": {
+      "types": "./dist/group-key.d.ts",
+      "default": "./dist/group-key.js"
+    },
+    "./share": {
+      "types": "./dist/share.d.ts",
+      "default": "./dist/share.js"
+    },
+    "./utils": {
+      "types": "./dist/utils.d.ts",
+      "default": "./dist/utils.js"
+    }
   },
   "files": [
     "dist",
@@ -41,9 +68,9 @@
     "README.md"
   ],
   "scripts": {
-    "clean": "rm -rf dist",
-    "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "bun check",
+    "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
+    "build": "pnpm run clean && tsc -b tsconfig.build.json",
+    "typecheck": "bun check -b",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
@@ -69,44 +96,6 @@
     "node": ">=24"
   },
   "publishConfig": {
-    "access": "public",
-    "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "./archive": {
-        "types": "./dist/archive.d.ts",
-        "default": "./dist/archive.js"
-      },
-      "./car": {
-        "types": "./dist/car/index.d.ts",
-        "default": "./dist/car/index.js"
-      },
-      "./envelope": {
-        "types": "./dist/envelope.d.ts",
-        "default": "./dist/envelope.js"
-      },
-      "./errors": {
-        "types": "./dist/errors.d.ts",
-        "default": "./dist/errors.js"
-      },
-      "./grant": {
-        "types": "./dist/grant.d.ts",
-        "default": "./dist/grant.js"
-      },
-      "./group-key": {
-        "types": "./dist/group-key.d.ts",
-        "default": "./dist/group-key.js"
-      },
-      "./share": {
-        "types": "./dist/share.d.ts",
-        "default": "./dist/share.js"
-      },
-      "./utils": {
-        "types": "./dist/utils.d.ts",
-        "default": "./dist/utils.js"
-      }
-    }
+    "access": "public"
   }
 }
