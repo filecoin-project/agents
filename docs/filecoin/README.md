@@ -106,7 +106,11 @@ The public interfaces require no credentials and cannot sign, store files, or de
 
 The [plugin skills directory](../../plugins/filecoin/skills) is the source for the CLI's bundled copy and the site's [skills index](https://poc.filecoin.cloud/.well-known/agent-skills/index.json). The plugin, CLI, and site can ship different versions. Site guides are edited separately and can drift from installed commands.
 
-The API's [OpenAPI document](../../apps/filecoin-api/openapi.json) defines the [client types](../../packages/filecoin-api-client/README.md#how-the-types-stay-current). `pnpm check` detects stale API schemas and client types, and verifies that the two plugin manifests agree. Bun builds the npm CLI for Node.js and compiles the standalone executables. The [release workflow](../../.github/workflows/release.yml) publishes the CLI to npm and uploads standalone binaries before it updates the [installer and updater manifest](https://api.filecoin.io/latest.json).
+The API's [OpenAPI document](../../apps/filecoin-api/openapi.json) defines the [client types](../../packages/filecoin-api-client/README.md#how-the-types-stay-current). `pnpm verify` detects stale API schemas and client types, and verifies that the two plugin manifests agree.
+
+`pnpm typecheck` runs `bun check` in each workspace with `@types/bun`, which includes Node.js types. The library builds exclude both sets of types when `tsc` emits JavaScript and type declarations.
+
+Bun builds the npm CLI for Node.js and compiles the standalone executables. The [release workflow](../../.github/workflows/release.yml) publishes the CLI to npm and uploads standalone binaries before it updates the [installer and updater manifest](https://api.filecoin.io/latest.json).
 
 ## Open questions
 
