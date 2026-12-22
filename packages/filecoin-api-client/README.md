@@ -33,7 +33,7 @@ const { data: providers, nextCursor } = unwrap(
 
 1. filecoin-api's `openapi.test.ts` compares the document the Worker serves with [`apps/filecoin-api/openapi.json`](../../apps/filecoin-api/openapi.json). After a route or schema change, `pnpm --filter filecoin-api gen:openapi` rewrites the file.
 2. `pnpm gen` generates `src/schema.ts` from that file with [openapi-typescript](https://openapi-ts.dev/cli).
-3. `pnpm test` fails when `src/schema.ts` differs from what `pnpm gen` writes, and `pnpm check` runs both tests.
+3. `pnpm test` fails when `src/schema.ts` differs from what `pnpm gen` writes, and `pnpm verify` from the repository root runs both tests.
 
 So a pull request that changes the API also updates the client types, and nothing reads the deployed API at build time.
 

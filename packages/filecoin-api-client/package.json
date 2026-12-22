@@ -36,16 +36,16 @@
     "clean": "rm -rf dist",
     "build": "pnpm clean && tsc -p tsconfig.build.json",
     "gen": "bun scripts/generate.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "bun check",
     "test": "bun scripts/generate.ts --check && vitest run",
     "lint": "biome check .",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
     "openapi-fetch": "0.17.0"
   },
   "devDependencies": {
-    "@types/node": "catalog:",
+    "@types/bun": "catalog:",
     "msw": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
