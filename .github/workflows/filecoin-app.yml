@@ -9,8 +9,11 @@ on:
       - plugins/filecoin/skills/**
       # The app bundles the API client.
       - packages/filecoin-api-client/**
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - .bun-version
+      - bun.lock
+      - bunfig.toml
+      - package.json
+      - .github/actions/setup-workspace/**
       - turbo.json
       - .github/workflows/filecoin-app.yml
   pull_request:
@@ -21,8 +24,11 @@ on:
       - plugins/filecoin/skills/**
       # The app bundles the API client.
       - packages/filecoin-api-client/**
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - .bun-version
+      - bun.lock
+      - bunfig.toml
+      - package.json
+      - .github/actions/setup-workspace/**
       - turbo.json
       - .github/workflows/filecoin-app.yml
 
@@ -55,21 +61,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
-          save-cache: false
-          install: false
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --filter filecoin-app... --filter .
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       # Restore the newest Turborepo cache from main without writing back a
       # partial deploy cache.
@@ -96,7 +89,7 @@ jobs:
           exit 1
 
       - name: Check and deploy
-        run: pnpm turbo run deploy --filter=filecoin-app
+        run: bun run turbo run deploy --filter=filecoin-app
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
@@ -138,19 +131,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
-          save-cache: false
-          install: false
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --filter filecoin-app...
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Build workspace libraries
-        run: pnpm --filter 'filecoin-app^...' build
+        run: bun run turbo run build --filter='filecoin-app^...'
 
       - name: Create or update preview
         id: preview
@@ -160,7 +145,7 @@ jobs:
         run: |
           errors="$RUNNER_TEMP/cf-preview.err"
           status=0
-          output="$(pnpm exec cf previews deploy \
+          output="$(bun run cf previews deploy \
             --preview-name "pr-$PR_NUMBER" 2> "$errors")" || status=$?
           printf '%s\n' "$output"
           cat "$errors" >&2
@@ -243,23 +228,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
-          save-cache: false
-          install: false
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --filter filecoin-app
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Delete preview
         working-directory: apps/filecoin-app
         # Nothing to delete when the Worker was never deployed (see preview).
         run: |
           errors="$RUNNER_TEMP/cf-preview-delete.err"
-          if ! pnpm exec cf previews delete "pr-$PR_NUMBER" \
+          if ! bun run cf previews delete "pr-$PR_NUMBER" \
             --worker fil-app --force 2> "$errors"; then
             cat "$errors" >&2
             if grep -q 'code: 10007' "$errors"; then

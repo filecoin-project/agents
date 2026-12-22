@@ -32,11 +32,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm, Node.js, and dependencies
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       # Restore the newest Turborepo cache saved on main. Only pushes to main
       # save back, so pull requests and deploy workflows never bloat or shadow
@@ -50,16 +47,11 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-CI-
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
       - name: Set up Chromium
         uses: ./.github/actions/setup-chromium
 
       - name: Build and run checks
-        run: pnpm turbo run build typecheck test lint test:e2e && pnpm lint:root && pnpm check:skills && pnpm check:plugin
+        run: bun run turbo run build typecheck test lint test:e2e && bun run lint:root && bun run check:skills && bun run check:plugin
 
       - name: Save Turborepo cache
         if: github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true'
@@ -67,6 +59,33 @@ jobs:
         with:
           path: .turbo
           key: turbo-${{ runner.os }}-CI-${{ github.sha }}
+
+  dependencies:
+    name: Submit dependencies to GitHub
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Read dependencies from bun.lock
+        run: |
+          bun scripts/dependency-snapshot.ts "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/dependencies.json"
+
+      - name: Submit the dependency snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input "$RUNNER_TEMP/dependencies.json"
 
   cli-changes:
     name: Detect CLI changes
@@ -104,7 +123,7 @@ jobs:
             fi
             files="$(git diff --name-only "$BEFORE_SHA" "$HEAD_SHA")"
           fi
-          if grep -Eq '^(packages/(filecoin-cli|filecoin-api-client|car|encryption|unixfs)/|plugins/filecoin/skills/|apps/filecoin-api/src/install\.(sh|ps1)$|\.bun-version$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -Eq '^(packages/(filecoin-cli|filecoin-api-client|car|encryption|unixfs)/|plugins/filecoin/skills/|apps/filecoin-api/src/install\.(sh|ps1)$|\.bun-version$|bun\.lock$|bunfig\.toml$|package\.json$|\.github/actions/setup-workspace/|turbo\.json$|\.github/workflows/ci\.yml$)' <<< "$files"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -128,31 +147,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
-          # Build and check owns the full Linux-x64 store cache; avoid writing a
-          # partial store from a filtered install under the same lockfile key.
-          save-cache: ${{ matrix.target != 'linux-x64' }}
-          install: false
-
-      - name: Install CLI dependencies
-        run: pnpm install --frozen-lockfile --filter filecoin...
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Build workspace dependencies and compile executable
-        run: |
-          pnpm --filter filecoin... --filter '!filecoin' build
-          pnpm --filter filecoin compile
+        run: bun run turbo run compile --filter=filecoin
 
       - name: Smoke-test compiled executable
-        run: pnpm --filter filecoin smoke
+        run: bun run --cwd packages/filecoin-cli smoke
 
       - name: Test native CLI installer
-        run: pnpm --filter filecoin exec vitest run test/release-manifest.test.ts
+        run: bun run --cwd packages/filecoin-cli vitest run test/release-manifest.test.ts

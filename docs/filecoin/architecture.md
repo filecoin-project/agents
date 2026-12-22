@@ -41,6 +41,8 @@ Paths below start in [`packages/filecoin-cli/src`](../../packages/filecoin-cli/s
 | `api.ts`, `storage/urls.ts`                                     | Call filecoin-api through `@filecoin-project/api-client` and build retrieval URLs.                                                                                                     |
 | `state/`                                                        | Migrate SQLite tables, page through records, and lock operations.                                                                                                                      |
 
+Bun installs the workspaces from [bun.lock](../../bun.lock) with the [isolated linker](../../bunfig.toml). The [root catalog](../../package.json) shares dependency versions across workspaces. The Zod override keeps one copy in the CLI bundle.
+
 The CLI bundles the compiled JavaScript from UnixFS, CAR, encryption, and the API client. Turborepo builds these libraries before the CLI. The [CLI TypeScript project](../../packages/filecoin-cli/tsconfig.json) references their build configurations so `bun check -b` can check the CLI before the libraries emit files.
 
 Command definitions import small helpers, including the share viewer URL validator and viem's unit helpers for USDFC amounts. The [npm build](../../packages/filecoin-cli/scripts/build.ts) checks that the startup chunks exclude handlers, synapse-core, and the rest of viem. `--help`, `--version`, and `schema` run without loading a handler. `appFor` builds one `App` per invocation. Its `db()` opens SQLite on first use, so `status` and `logout` need no database.

@@ -3,10 +3,11 @@
   "configurations": [
     {
       "name": "filecoin-app",
-      "runtimeExecutable": "pnpm",
+      "runtimeExecutable": "bun",
       "runtimeArgs": [
-        "--filter",
-        "filecoin-app",
+        "run",
+        "--cwd",
+        "apps/filecoin-app",
         "dev",
         "--port",
         "5174",
@@ -16,8 +17,8 @@
     },
     {
       "name": "filecoin-api",
-      "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "filecoin-api", "dev", "--port", "8787"],
+      "runtimeExecutable": "bun",
+      "runtimeArgs": ["run", "--cwd", "apps/filecoin-api", "dev", "--port", "8787"],
       "port": 8787
     }
   ]

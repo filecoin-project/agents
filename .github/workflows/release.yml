@@ -79,16 +79,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
-          save-cache: false
-          install: false
-
-      - name: Install package dependencies
-        run: pnpm install --frozen-lockfile --filter './packages/*' --filter .
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       # Restore the newest Turborepo cache from main (read-only) so package
       # builds, typechecks, tests, and lints can hit CI's cached outputs.
@@ -100,16 +92,23 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-CI-
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
       - name: Set up Chromium
         uses: ./.github/actions/setup-chromium
 
       - name: Build and check packages
-        run: pnpm turbo run build typecheck test lint --filter='./packages/*'
+        run: bun run turbo run build typecheck test lint --filter='./packages/*'
+
+      # Generate pnpm's workspace file from Bun's catalog for this job only.
+      # pmOnFail lets pnpm run in a project whose packageManager is Bun.
+      - name: Prepare the publishing workspace
+        run: |
+          jq '.workspaces + {pmOnFail: "ignore"}' package.json > pnpm-workspace.yaml
+
+      - name: Set up pnpm for publishing
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          version: 12.28.0
+          install: false
 
       # pnpm publish replaces workspace: and catalog: specifiers with versions.
       # A recursive publish skips private packages, so the apps only get a
@@ -164,31 +163,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up pnpm and Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          require-lockfile: true
-          cache: true
-          # CI's Build and check job owns the full Linux-x64 store cache; avoid
-          # writing a partial store from a filtered install under the same key.
-          save-cache: ${{ matrix.target != 'linux-x64' }}
-          install: false
-
-      - name: Install CLI dependencies
-        run: pnpm install --frozen-lockfile --filter filecoin...
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
+      - name: Set up workspace
+        uses: ./.github/actions/setup-workspace
 
       - name: Build workspace dependencies and compile executable
-        run: |
-          pnpm --filter filecoin... --filter '!filecoin' build
-          pnpm --filter filecoin compile
+        run: bun run turbo run compile --filter=filecoin
 
       - name: Smoke-test compiled executable
-        run: pnpm --filter filecoin smoke
+        run: bun run --cwd packages/filecoin-cli smoke
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -228,13 +210,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # release-manifest.ts uses only Node built-ins; skip workspace installs
-      # and store restoration.
+      # release-manifest.ts uses only Node built-ins.
       - name: Set up Node.js
-        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          require-lockfile: true
-          install: false
+          node-version: 26
+          package-manager-cache: false
 
       - name: Download compiled binary artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

@@ -3,10 +3,56 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
-  "packageManager": "pnpm@12.28.0",
+  "packageManager": "bun@1.5.0",
   "engines": {
     "node": ">=24"
   },
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "packages/*"
+    ],
+    "catalog": {
+      "@base-ui/react": "1.9.0",
+      "@cloudflare/vite-plugin": "2.1.1",
+      "@cloudflare/vitest-plugin": "1.12.1",
+      "@filoz/synapse-core": "0.13.4",
+      "@fontsource-variable/inter": "5.3.2",
+      "@hugomrdias/vite-plugin-agent-skills": "0.1.0",
+      "@msw/cloudflare": "0.2.0",
+      "@tailwindcss/typography": "0.5.20",
+      "@tailwindcss/vite": "4.3.5",
+      "@types/bun": "1.5.0",
+      "@types/react": "19.3.4",
+      "@types/react-dom": "19.3.0",
+      "@vitejs/plugin-react": "6.3.1",
+      "@vitest/browser-playwright": "5.1.2",
+      "cf": "1.1.0",
+      "class-variance-authority": "0.7.1",
+      "cn": "0.5.2",
+      "lucide-react": "1.94.0",
+      "msw": "3.0.11",
+      "playwright": "1.66.0",
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "shadcn": "4.24.1",
+      "tailwindcss": "4.3.5",
+      "tw-animate-css": "1.5.0",
+      "typescript": "7.1.2",
+      "viem": "2.58.14",
+      "vite": "8.4.4",
+      "vitest": "5.1.2",
+      "zod": "^4.6.7"
+    }
+  },
+  "overrides": {
+    "zod": "catalog:"
+  },
+  "trustedDependencies": [
+    "@biomejs/biome",
+    "esbuild",
+    "workerd"
+  ],
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
@@ -14,10 +60,10 @@
     "test": "turbo run test",
     "test:browser": "turbo run test:browser test:e2e",
     "lint": "turbo run lint",
-    "lint:root": "biome check package.json tsconfig.json vitest.config.ts biome.json pnpm-workspace.yaml turbo.json skills-lock.json .github/release-please-config.json .github/release-please-manifest.json .claude-plugin plugins scripts",
+    "lint:root": "biome check package.json tsconfig.json vitest.config.ts biome.json turbo.json skills-lock.json .github/release-please-config.json .github/release-please-manifest.json .claude-plugin plugins scripts",
     "check:skills": "bun scripts/check-skills.ts",
     "check:plugin": "bun scripts/check-plugin.ts",
-    "verify": "turbo run typecheck test lint && pnpm lint:root && pnpm check:skills && pnpm check:plugin",
+    "verify": "turbo run typecheck test lint && bun run lint:root && bun run check:skills && bun run check:plugin",
     "check:fix": "biome check --fix ."
   },
   "devDependencies": {
@@ -30,13 +76,6 @@
     "turbo": "2.11.17",
     "typescript": "catalog:",
     "vitest": "catalog:"
-  },
-  "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "^26.15.0",
-      "onFail": "download"
-    }
   },
   "intent": {
     "skills": [

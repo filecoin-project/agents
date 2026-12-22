@@ -19,4 +19,4 @@ runs:
     - name: Install Chromium
       if: steps.chromium.outputs.cache-hit != 'true'
       shell: bash
-      run: pnpm exec playwright install chromium
+      run: bun run playwright install chromium

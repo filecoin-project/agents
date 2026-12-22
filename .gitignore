@@ -5,7 +5,7 @@ dist/
 .turbo/
 # Copied from plugins/filecoin/skills/ by the filecoin-cli build
 packages/filecoin-cli/skills/
-# Standalone executables built by `pnpm --filter filecoin compile`
+# Standalone executables built by `bun run turbo run compile --filter=filecoin`
 packages/filecoin-cli/dist-bin/
 
 # Local configuration and Worker state

@@ -2,7 +2,7 @@
 
 `filecoin put --encrypt` encrypts a file or folder locally. Anyone can fetch the ciphertext. To read the contents, the CLI needs a session key with a matching Grant or a share link with its Access key. The owner can also [unlock the upload in a browser](#share-links-open-one-upload) with the wallet that created the group key.
 
-[`@filecoin-project/encryption`](../../packages/encryption/README.md) implements the format for the CLI and `filecoin.page`. The [workspace lockfile](../../pnpm-lock.yaml) pins `filecoin-encryption-envelope` 0.1.2 and `@filoz/keysmith` 0.3.0. [filecoin-pin 3.0.0](https://github.com/filecoin-project/filecoin-pin/releases/tag/v3.0.0) shipped Keysmith format 2 on 2026-12-10. The [production Filecoin Pay console](https://github.com/FilOzone/filecoin-pay-explorer/actions/runs/48811264659) issues format 2 Grants.
+[`@filecoin-project/encryption`](../../packages/encryption/README.md) implements the format for the CLI and `filecoin.page`. The [workspace lockfile](../../bun.lock) pins `filecoin-encryption-envelope` 0.1.2 and `@filoz/keysmith` 0.3.0. [filecoin-pin 3.0.0](https://github.com/filecoin-project/filecoin-pin/releases/tag/v3.0.0) shipped Keysmith format 2 on 2026-12-10. The [production Filecoin Pay console](https://github.com/FilOzone/filecoin-pay-explorer/actions/runs/48811264659) issues format 2 Grants.
 
 ## How the parts fit together
 

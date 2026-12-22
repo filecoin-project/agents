@@ -4,13 +4,13 @@ This guide covers how to set up the repository, make a change, open a pull reque
 
 ## Set up
 
-Install Node.js 24 or newer, pnpm 12.28.0, and Bun 1.5.0. pnpm provisions Node.js 26 for the workspace. Run these commands from the repository root.
+Install Bun 1.5.0 and Node.js 24 or newer. CI uses Node.js 26 for Vitest and the Cloudflare CLI. Run these commands from the repository root.
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
-pnpm build
-pnpm verify
+bun install --frozen-lockfile
+bun run playwright install chromium
+bun run build
+bun run verify
 ```
 
 Each app's README covers its own development commands and the `.env` file it reads: [filecoin-api](../apps/filecoin-api/README.md), [filecoin-app](../apps/filecoin-app/README.md), the [filecoin CLI](../packages/filecoin-cli/README.md), and the [API client](../packages/filecoin-api-client/README.md). The [plugin README](../plugins/filecoin/README.md) covers the agent skills and `claude plugin validate`.
@@ -27,11 +27,11 @@ Each app's README covers its own development commands and the `.env` file it rea
 Before you push, run the [test suites](../README.md#run-tests) and checks that CI runs.
 
 ```sh
-pnpm verify
-pnpm turbo run test:e2e
+bun run verify
+bun run turbo run test:e2e
 ```
 
-`pnpm verify` runs `bun check -b`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `pnpm check:fix` applies Biome fixes. Also run `pnpm build` when you change package exports or compilation settings.
+`bun run verify` runs `bun check -b`, tests, and Biome in each workspace through Turborepo. It then lints the root configuration and checks the published agent skills and plugin manifests. `bun run check:fix` applies Biome fixes. Also run `bun run build` when you change package exports or compilation settings.
 
 Never edit a `CHANGELOG.md`, a `version` field, a plugin manifest's `version`, or `.github/release-please-manifest.json` by hand. release-please owns them, as [Release](#release) describes.
 
@@ -55,7 +55,7 @@ release-please reads these messages to pick each release's version and write its
 - **Breaking changes.** Add `!` after the type or scope, such as `feat(filecoin-cli)!: rename the put command`, and describe the change and the migration in a `BREAKING CHANGE:` footer. The footer text goes into the changelog. Below 1.0.0, a breaking change bumps the minor version. A breaking change triggers a release even with a hidden type.
 - **One component per commit.** Keep each commit to the files of one component, and scope it with that component: `filecoin-cli`, `filecoin-api-client`, `encryption`, `car`, `unixfs`, `filecoin-api`, `filecoin-app`, `filecoin-page`, or `filecoin-plugin`. [`release-please-config.json`](release-please-config.json) maps each directory to its component. Split a change that spans components into one commit for each. A commit that touches only root files takes no scope. The scope only labels the changelog entry. release-please decides which components a commit releases from the files it changes, not from its scope.
 - **Shipped text.** Pick the type by what users get, not by the file extension. The skills in `plugins/filecoin/skills/` are what the plugin ships, so a skill change is `feat` when it teaches agents something new and `fix` when it corrects or clarifies what agents do. Keep `docs` for text that changes no behavior, such as a README. A `docs` commit gets no version and no changelog entry, so a skill change typed `docs` stays unreleased until the next `feat` or `fix` to the plugin. Until then, Claude Code keeps installed plugins on the old skill, because it updates a plugin only when the version changes.
-- **Root-only changes.** A commit that touches only files outside `packages/`, `apps/`, and `plugins/`, such as `.github/`, `scripts/`, or `docs/`, releases nothing. A change to `pnpm-lock.yaml` alone releases nothing either. A change to `packages/filecoin-api-client` releases the client and also redeploys filecoin-app, which bundles it. A change to `packages/unixfs` releases `@filecoin-project/unixfs` and redeploys filecoin-page, which bundles it, but does not release `packages/encryption` (which depends on `@filecoin-project/unixfs` with a caret range) or `filecoin-cli` (which bundles it at CLI release time).
+- **Root-only changes.** A commit that touches only files outside `packages/`, `apps/`, and `plugins/`, such as `.github/`, `scripts/`, or `docs/`, releases nothing. A change to `bun.lock` alone releases nothing either. A change to `packages/filecoin-api-client` releases the client and also redeploys filecoin-app, which bundles it. A change to `packages/unixfs` releases `@filecoin-project/unixfs` and redeploys filecoin-page, which bundles it, but does not release `packages/encryption` (which depends on `@filecoin-project/unixfs` with a caret range) or `filecoin-cli` (which bundles it at CLI release time).
 
 ## Open a pull request
 
@@ -63,7 +63,7 @@ release-please reads these messages to pick each release's version and write its
 2. Open a pull request against `main` with a Conventional Commits title. Describe what changed and why, and link any issue it closes.
 3. The [CI workflow](workflows/ci.yml) builds the workspace and runs the checks and end-to-end tests.
 4. A pull request that changes `apps/filecoin-api` or `apps/filecoin-app` gets a Cloudflare preview deployment, and a comment links to it. Fork pull requests have no access to the Cloudflare secret, so they get no preview. Closing the pull request deletes the preview.
-5. After approval, rebase-merge the pull request, or squash-merge it when its commits belong together as one. Pushing to `main` deploys filecoin-api or filecoin-app to production when the merged change touches that app or the root workspace files, such as `pnpm-lock.yaml`.
+5. After approval, rebase-merge the pull request, or squash-merge it when its commits belong together as one. Pushing to `main` deploys filecoin-api or filecoin-app to production when the merged change touches that app or the root workspace files, such as `bun.lock`.
 
 ## Release
 
@@ -86,7 +86,7 @@ release-please reads these messages to pick each release's version and write its
 1. On each push to `main`, the [Release workflow](workflows/release.yml) opens or updates one release pull request for each component that a releasable commit touched since its last release. Each pull request bumps that component's version and updates its `CHANGELOG.md`. For the plugin, it also writes the version into `plugin.json` and `.claude-plugin/plugin.json`.
 2. `always-update` rebuilds every open release pull request from `main` on each push, even when its changelog is unchanged, so its checks and previews always test the current code.
 3. Merging a release pull request tags the release as `<component>-v<version>` and creates its GitHub release. A change that spans components, such as a rename, is released once each of their release pull requests merges.
-4. The same workflow then publishes each released npm package with `pnpm publish`, which replaces `workspace:` and `catalog:` specifiers, and adds provenance. The apps are private, so they get a version, a changelog, and a GitHub release, but are never published. Their own workflows deploy them on every push to `main`, not on release.
+4. Only the publish job needs pnpm. It generates `pnpm-workspace.yaml` from the workspace list and catalog in the root `package.json`. Then `pnpm publish --provenance` replaces `workspace:` and `catalog:` specifiers with versions and publishes each released package to npm. The apps are private, so they get a version, a changelog, and a GitHub release, but are never published. Their own workflows deploy them on every push to `main`, not on release.
 
 The first release of each component was 0.1.0, because `initial-version` overrides release-please's default of 1.0.0.
 
@@ -113,7 +113,7 @@ Leave a release pull request open to batch more changes into that release. Each 
 
 - **Choose a version.** Add a `Release-As: <version>` footer to a commit that touches the component, such as `chore(filecoin-cli): release 1.0.0` with the footer `Release-As: 1.0.0`.
 
-- **Rerun a failed publish.** Rerun the failed jobs of the Release workflow run. `pnpm publish` skips versions already on npm, so a rerun is safe. A rerun checks out the same commit, so it fails again if that commit is broken, such as a `package.json` that doesn't match `pnpm-lock.yaml`.
+- **Rerun a failed publish.** Rerun the failed jobs of the Release workflow run. `pnpm publish` skips versions already on npm, so a rerun is safe. A rerun checks out the same commit, so it fails again if that commit is broken, such as a `package.json` that doesn't match `bun.lock`.
 
 - **Publish a release from main.** If a rerun can't fix a failed publish, fix the problem on `main`. Then open the [Release workflow](https://github.com/filecoin-project/agents/actions/workflows/release.yml), click **Run workflow** on `main`, and pick the package directory. The run skips release-please and publishes that package's version on `main` with provenance. Run it only while the version on `main` is the release that failed, because the npm version then includes every change on `main` since the tag. The publish job skips runs from any other branch.
 
