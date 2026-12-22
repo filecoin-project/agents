@@ -30,7 +30,7 @@ filecoin --help
 To build `filecoin` from source, install Bun 1.5.0 and follow the [workspace setup instructions](../../README.md#build-and-check). Run these commands from the repository root.
 
 ```sh
-pnpm turbo run build --filter=filecoin
+bun run turbo run build --filter=filecoin
 alias filecoin="node $PWD/packages/filecoin-cli/bin/filecoin.js"
 filecoin --help
 ```
@@ -290,10 +290,10 @@ The prototype saves the session private key in `config.json` with mode 0600, so 
 
 Each command has a definition in `src/commands/` and a handler in `src/handlers/`. The `put` definition uses viem's unit helpers to format USDFC amounts. clipact loads a handler only when its command runs, so `--help`, `--version`, and `schema` never import synapse-core.
 
-`pnpm build` uses Bun to bundle the CLI into `dist/` for Node.js. The build checks that handlers and synapse-core stay out of the startup chunks. `bin/filecoin.js` turns on Node's compile cache, then loads the bundle.
+`bun run build` uses Bun to bundle the CLI into `dist/` for Node.js. The build checks that handlers and synapse-core stay out of the startup chunks. `bin/filecoin.js` turns on Node's compile cache, then loads the bundle.
 
 The CI and release workflows use Bun 1.5.0 to compile the standalone CLI ahead of time. To select a local Bun binary, set `BUN` to its path.
 
-`pnpm turbo run compile --filter=filecoin` compiles `src/main.ts` into a standalone executable under `dist-bin/` with `skills/` embedded from the plugin. `dist-bin/` is gitignored and left out of npm's `files`, so npm still ships only the JS bundle. `scripts/release-manifest.ts` hashes compiled release binaries into `checksums.txt` and `latest.json` for `.github/workflows/release.yml`.
+`bun run turbo run compile --filter=filecoin` compiles `src/main.ts` into a standalone executable under `dist-bin/` with `skills/` embedded from the plugin. `dist-bin/` is gitignored and left out of npm's `files`, so npm still ships only the JS bundle. `scripts/release-manifest.ts` hashes compiled release binaries into `checksums.txt` and `latest.json` for `.github/workflows/release.yml`.
 
-Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process. `pnpm --filter filecoin smoke` runs smoke tests against the compiled executable in `dist-bin/`. Update notices and `filecoin upgrade` read `https://api.filecoin.io/latest.json` for both standalone and npm installs so updates wait until every release channel is ready.
+Most tests run the CLI in process with `clipact/testing`. `test/contract.test.ts` spawns the built `bin/filecoin.js` to test stdout, exit codes, and signals on a real process. `bun run --filter filecoin smoke` runs smoke tests against the compiled executable in `dist-bin/`. Update notices and `filecoin upgrade` read `https://api.filecoin.io/latest.json` for both standalone and npm installs so updates wait until every release channel is ready.

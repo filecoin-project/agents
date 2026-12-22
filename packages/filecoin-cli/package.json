@@ -31,7 +31,7 @@
     "typecheck": "bun check -b",
     "test": "vitest run",
     "lint": "biome check .",
-    "verify": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "bun run typecheck && bun run test && bun run lint"
   },
   "dependencies": {
     "@hugomrdias/commp-native": "0.3.0"
