@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.1](https://github.com/filecoin-project/agents/compare/unixfs-v0.3.0...unixfs-v0.3.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **unixfs:** cancel imports when another listener stops abort propagation ([de0fff9](https://github.com/filecoin-project/agents/commit/de0fff9a3d9b4dc76685f8df35ccee726955bd68))
+
+
+### Performance Improvements
+
+* speed up UnixFS, CAR, encryption, and CommP storage pipeline ([#327](https://github.com/filecoin-project/agents/issues/327)) ([8a419a8](https://github.com/filecoin-project/agents/commit/8a419a8d652aba740c42bed58899a141ae469171))
+
+
+### Dependencies
+
+* update workspace dependencies, pnpm, Node.js, and hono 5 ([#336](https://github.com/filecoin-project/agents/issues/336)) ([f90f1e9](https://github.com/filecoin-project/agents/commit/f90f1e95222c98c9dc0aaa4ed11fcaff24ba1d2f))
+
 ## [0.3.0](https://github.com/filecoin-project/agents/compare/unixfs-v0.2.0...unixfs-v0.3.0) (2026-12-11)
 
 
