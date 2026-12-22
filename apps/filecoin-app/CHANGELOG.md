@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.13.1](https://github.com/filecoin-project/agents/compare/filecoin-app-v0.13.0...filecoin-app-v0.13.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **filecoin-app:** show the 1-byte minimum upload size ([bc1ef42](https://github.com/filecoin-project/agents/commit/bc1ef42f533cb05ffc8f115b33207a32657add19))
+
+
+### Dependencies
+
+* **filecoin-app:** update minor and patch dependencies ([9ff3342](https://github.com/filecoin-project/agents/commit/9ff3342b91e92afa5306921ecea9dd2b4788f05a))
+* update workspace dependencies, pnpm, Node.js, and hono 5 ([#336](https://github.com/filecoin-project/agents/issues/336)) ([f90f1e9](https://github.com/filecoin-project/agents/commit/f90f1e95222c98c9dc0aaa4ed11fcaff24ba1d2f))
+
 ## [0.13.0](https://github.com/filecoin-project/agents/compare/filecoin-app-v0.12.0...filecoin-app-v0.13.0) (2026-12-15)
 
 
