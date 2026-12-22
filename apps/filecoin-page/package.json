@@ -9,7 +9,7 @@
     "build": "cf build && vite build -c vite.sw.config.ts",
     "preview": "vite preview",
     "cf-typegen": "cf workers types",
-    "typecheck": "cf workers types && bun check && bun check -p tsconfig.worker.json",
+    "typecheck": "cf workers types && bun check -b && bun check -b -p tsconfig.worker.json",
     "test": "vitest run --project node --project browser --project worker",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",

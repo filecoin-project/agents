@@ -38,8 +38,10 @@ Built with:
 
 ## Development
 
+From the repository root, build the workspace libraries and start the dev server.
+
 ```bash
-pnpm --filter filecoin-page dev
+pnpm turbo run dev --filter=filecoin-page
 ```
 
 Open `http://{cid}.localhost:5173/`, with a CIDv1 in base32 in place of `{cid}`. For a piece, open `http://localhost:5173/piece/{pieceCid}`, which redirects to the piece's origin. Browsers resolve every `*.localhost` name to this machine and treat it as a secure context, so the service worker runs. In development the service worker loads as a module from `src/sw/index.ts`, and plain-http providers count.

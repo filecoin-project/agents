@@ -24,5 +24,10 @@
     "vite.sw.config.ts",
     "vitest.config.ts"
   ],
-  "exclude": ["test/worker.test.ts"]
+  "exclude": ["test/worker.test.ts"],
+  "references": [
+    { "path": "../../packages/car/tsconfig.build.json" },
+    { "path": "../../packages/encryption/tsconfig.build.json" },
+    { "path": "../../packages/unixfs/tsconfig.build.json" }
+  ]
 }

@@ -16,5 +16,6 @@
     "cloudflare.config.ts",
     ".cloudflare/types",
     "src/vite-env.d.ts"
-  ]
+  ],
+  "references": [{ "path": "../../packages/unixfs/tsconfig.build.json" }]
 }
