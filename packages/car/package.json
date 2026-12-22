@@ -23,13 +23,34 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts",
-    "./errors": "./src/errors.ts",
-    "./header": "./src/header.ts",
-    "./indexer": "./src/indexer.ts",
-    "./reader": "./src/reader.ts",
-    "./section": "./src/section.ts",
-    "./writer": "./src/writer.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "default": "./dist/errors.js"
+    },
+    "./header": {
+      "types": "./dist/header.d.ts",
+      "default": "./dist/header.js"
+    },
+    "./indexer": {
+      "types": "./dist/indexer.d.ts",
+      "default": "./dist/indexer.js"
+    },
+    "./reader": {
+      "types": "./dist/reader.d.ts",
+      "default": "./dist/reader.js"
+    },
+    "./section": {
+      "types": "./dist/section.d.ts",
+      "default": "./dist/section.js"
+    },
+    "./writer": {
+      "types": "./dist/writer.d.ts",
+      "default": "./dist/writer.js"
+    }
   },
   "files": [
     "dist",
@@ -37,9 +58,9 @@
     "README.md"
   ],
   "scripts": {
-    "clean": "rm -rf dist",
-    "build": "pnpm clean && tsc -p tsconfig.build.json",
-    "typecheck": "bun check",
+    "clean": "rm -rf dist tsconfig.build.tsbuildinfo",
+    "build": "pnpm run clean && tsc -b tsconfig.build.json",
+    "typecheck": "bun check -b",
     "test": "vitest run",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
@@ -60,36 +81,6 @@
     "node": ">=24"
   },
   "publishConfig": {
-    "access": "public",
-    "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "./errors": {
-        "types": "./dist/errors.d.ts",
-        "default": "./dist/errors.js"
-      },
-      "./header": {
-        "types": "./dist/header.d.ts",
-        "default": "./dist/header.js"
-      },
-      "./indexer": {
-        "types": "./dist/indexer.d.ts",
-        "default": "./dist/indexer.js"
-      },
-      "./reader": {
-        "types": "./dist/reader.d.ts",
-        "default": "./dist/reader.js"
-      },
-      "./section": {
-        "types": "./dist/section.d.ts",
-        "default": "./dist/section.js"
-      },
-      "./writer": {
-        "types": "./dist/writer.d.ts",
-        "default": "./dist/writer.js"
-      }
-    }
+    "access": "public"
   }
 }
