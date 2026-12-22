@@ -60,33 +60,6 @@ jobs:
           path: .turbo
           key: turbo-${{ runner.os }}-CI-${{ github.sha }}
 
-  dependencies:
-    name: Submit dependencies to GitHub
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-
-      - name: Read dependencies from bun.lock
-        run: |
-          bun scripts/dependency-snapshot.ts "$GITHUB_SHA" "$GITHUB_REF" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/dependencies.json"
-
-      - name: Submit the dependency snapshot
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input "$RUNNER_TEMP/dependencies.json"
-
   cli-changes:
     name: Detect CLI changes
     runs-on: ubuntu-latest
