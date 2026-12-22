@@ -19,6 +19,7 @@ import { type Cid, sha256 } from '@filecoin-project/unixfs/cid'
 import { create as createHasher } from '@hugomrdias/commp-wasm'
 import { RetrievalError } from '../ipfs/errors.ts'
 import { type ByteStore, blockKey } from '../ipfs/network.ts'
+import type { Fetch } from '../ipfs/routing.ts'
 import { equalBytes, inlineBytes } from '../ipfs/verify.ts'
 import { evictOldest } from '../shared/cache.ts'
 import { looksEncrypted, typeFromBytes } from '../shared/media.ts'
@@ -88,7 +89,7 @@ export interface LoaderOptions {
   /** Delegated routing base URLs, for the IPNI lookup. */
   routers: readonly string[]
   /** Fetch for every request. Tests inject fakes. */
-  fetch?: typeof fetch
+  fetch?: Fetch
   /** Accept plain-http providers, for local development. */
   allowHttp?: boolean
   /** The largest piece to download. Defaults to {@link MAX_PIECE_BYTES}. */
@@ -368,7 +369,7 @@ const noSpace = (direct: string): RetrievalError => {
 async function readOrStall(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   ms: number
-): Promise<ReadableStreamReadResult<Uint8Array>> {
+) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const next = reader.read()
   // A late rejection of a stalled read that lost the race has no reader.
@@ -392,7 +393,7 @@ export class PieceLoader {
   /** How far the load is. */
   status: PieceStatus = { phase: 'idle' }
   readonly #options: LoaderOptions
-  readonly #fetch: typeof fetch
+  readonly #fetch: Fetch
   readonly #chunkBytes: number
   #loading: Promise<VerifiedPiece> | undefined
   #loaded: VerifiedPiece | undefined

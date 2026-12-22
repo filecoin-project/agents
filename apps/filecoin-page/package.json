@@ -9,7 +9,7 @@
     "build": "cf build && vite build -c vite.sw.config.ts",
     "preview": "vite preview",
     "cf-typegen": "cf workers types",
-    "typecheck": "cf workers types && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "typecheck": "cf workers types && bun check && bun check -p tsconfig.worker.json",
     "test": "vitest run --project node --project browser --project worker",
     "test:node": "vitest run --project node",
     "test:browser": "vitest run --project browser",
@@ -18,7 +18,7 @@
     "lint": "biome check .",
     "deploy": "cf deploy --prebuilt",
     "cf-preview": "cf previews deploy",
-    "check": "pnpm typecheck && pnpm test && pnpm lint"
+    "verify": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
@@ -48,7 +48,7 @@
     "@msw/cloudflare": "catalog:",
     "@tailwindcss/typography": "catalog:",
     "@tailwindcss/vite": "catalog:",
-    "@types/node": "catalog:",
+    "@types/bun": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",

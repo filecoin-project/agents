@@ -144,12 +144,15 @@ export function providersUrl(
   return url.href
 }
 
+/** The [fetch](https://fetch.spec.whatwg.org/#fetch-method) call used for routing and retrieval. */
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>
+
 /** What {@link findProviders} needs. */
 export interface RoutingOptions {
   /** Router base URLs, such as `https://cid.contact`. */
   routers: readonly string[]
   /** Fetch for the routing requests. Tests inject fakes. */
-  fetch?: typeof fetch
+  fetch?: Fetch
   /** Stops every lookup. */
   signal?: AbortSignal
   /** Accept plain-http gateways, for local development. */

@@ -112,37 +112,30 @@ function send(
     return
   }
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-  const open = (): ReadableStreamDefaultReader<Uint8Array> => {
-    reader ??= archive
-      .open(path, { offset: range.start, length: range.end - range.start })
-      .getReader()
-    return reader
-  }
-  port.onmessage = (event: MessageEvent<'pull' | 'cancel'>) => {
+  port.onmessage = async (event: MessageEvent<'pull' | 'cancel'>) => {
     if (event.data === 'cancel') {
       void reader?.cancel().catch(() => undefined)
       port.close()
       return
     }
-    // Opening can fail at once, as on a closed archive. That is an error reply too.
-    new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) =>
-      resolve(open().read())
-    )
-      .then(({ done, value }) => {
-        if (done) {
-          port.postMessage({ done: true } satisfies ReadChunk)
-          port.close()
-          return
-        }
-        // A copy with its own buffer moves to the worker without a second copy.
-        const bytes =
-          value.byteLength === value.buffer.byteLength ? value : value.slice()
-        port.postMessage({ bytes } satisfies ReadChunk, [bytes.buffer])
-      })
-      .catch(() => {
-        port.postMessage({ error: 'Decryption failed' } satisfies ReadChunk)
+    try {
+      reader ??= archive
+        .open(path, { offset: range.start, length: range.end - range.start })
+        .getReader()
+      const { done, value } = await reader.read()
+      if (done) {
+        port.postMessage({ done: true } satisfies ReadChunk)
         port.close()
-      })
+        return
+      }
+      // A copy with its own buffer moves to the worker without a second copy.
+      const bytes =
+        value.byteLength === value.buffer.byteLength ? value : value.slice()
+      port.postMessage({ bytes } satisfies ReadChunk, [bytes.buffer])
+    } catch {
+      port.postMessage({ error: 'Decryption failed' } satisfies ReadChunk)
+      port.close()
+    }
   }
   // A name without an extension says nothing, so the type comes from the first bytes, as `stat` reads it.
   const named = typeFromName(path)

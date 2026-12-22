@@ -68,7 +68,7 @@ The CLI writes the component to `src/components/ui`. Run `pnpm check:fix` from t
 Install Chromium once with `pnpm exec playwright install chromium` from the repository root.
 
 ```bash
-pnpm --filter filecoin-page check        # type checks, tests, and lint
+pnpm --filter filecoin-page verify       # type checks, tests, and lint
 pnpm --filter filecoin-page test         # Node.js, Chromium, and workerd
 pnpm --filter filecoin-page test:node    # Node.js only
 pnpm --filter filecoin-page test:browser # Chromium only

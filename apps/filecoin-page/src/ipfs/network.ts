@@ -26,7 +26,7 @@ import { encodeMultibase } from '@filecoin-project/unixfs/multibase'
 import { evictOldest } from '../shared/cache.ts'
 import { MAX_SECTION_BYTES, readCar } from './car.ts'
 import { RetrievalError } from './errors.ts'
-import { findProviders, MAX_PROVIDERS } from './routing.ts'
+import { type Fetch, findProviders, MAX_PROVIDERS } from './routing.ts'
 import { canVerify, equalBytes, inlineBytes, verifyBlock } from './verify.ts'
 
 /** A persistent byte store, such as the Cache API. Every method may fail silently. */
@@ -44,7 +44,7 @@ export interface NetworkOptions {
   /** Delegated routing base URLs. */
   routers: readonly string[]
   /** Fetch for every request. Tests inject fakes. */
-  fetch?: typeof fetch
+  fetch?: Fetch
   /** A store that outlives the service worker. */
   store?: ByteStore
   /** Accept plain-http gateways, for local development. */
@@ -218,7 +218,7 @@ interface StoredProviders {
 /** What every retrieval on one origin shares. */
 export class Network {
   readonly #options: NetworkOptions
-  readonly #fetch: typeof fetch
+  readonly #fetch: Fetch
   readonly #providers = new Map<string, { providers: Providers; at: number }>()
   /** Gateway origins tried after all listed providers fail. */
   readonly fallbacks: readonly string[]

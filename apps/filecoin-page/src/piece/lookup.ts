@@ -12,7 +12,12 @@
  */
 
 import type { Cid } from '@filecoin-project/unixfs/cid'
-import { type PeerRecord, peerOrigins, providersUrl } from '../ipfs/routing.ts'
+import {
+  type Fetch,
+  type PeerRecord,
+  peerOrigins,
+  providersUrl,
+} from '../ipfs/routing.ts'
 
 /** The Filecoin networks a piece can be stored on. */
 const PIECE_NETWORKS = ['mainnet', 'calibration'] as const
@@ -54,7 +59,7 @@ export interface LookupOptions {
   /** A provider's number that the piece's link named. The API falls back to it when its index has no copy. */
   providerId?: string | undefined
   /** Fetch for the lookups. Tests inject fakes. */
-  fetch?: typeof fetch
+  fetch?: Fetch
   /** Accept plain-http providers, for local development. */
   allowHttp?: boolean
   /** Stops the lookups. */
