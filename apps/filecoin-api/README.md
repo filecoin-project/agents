@@ -130,10 +130,10 @@ Copy `.env.example` to `.env` (gitignored) and fill in a connection string for e
 cp .env.example .env
 ```
 
-Then start the dev server:
+From the repository root, build UnixFS and start the dev server.
 
 ```bash
-pnpm --filter filecoin-api dev
+pnpm turbo run dev --filter=filecoin-api
 ```
 
 In development mode (`mode === 'development'`), `cloudflare.config.ts` sets `MCP_PUBLIC_URL` to an empty string, so the server card advertises the dev server's own `/mcp` instead of production. `vite.config.ts` pins the dev server to port `8787`.
@@ -142,7 +142,7 @@ Scripts:
 
 - `pnpm test`: vitest in workerd via `@cloudflare/vitest-plugin`, with a fake database. It fails when `openapi.json` differs from the document the Worker serves.
 - `pnpm gen:openapi`: rewrites `openapi.json` from the routes. Run it after changing a route or schema, then `pnpm --filter @filecoin-project/api-client gen` to update the [client](../../packages/filecoin-api-client/README.md) types.
-- `pnpm typecheck` regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `bun check`.
+- `pnpm typecheck` regenerates `.cloudflare/types/index.d.ts` with `cf workers types` and runs `bun check -b`.
 - `pnpm cf-typegen`: regenerates `.cloudflare/types/index.d.ts` from `cloudflare.config.ts`
 
 ## Deploy
@@ -179,7 +179,7 @@ Both Workers deploy to the FilOz Cloudflare account, which `accountId` in `cloud
    Hyperdrive caches read queries for 60 seconds by default and never invalidates them, which would make the indexer status, and every read after a write, up to 75 seconds stale. Both configs cache for 5 seconds with no stale-while-revalidate.
 4. Connect `api.filecoin.io` and `mcp.filecoin.io`, whose DNS is on DNSimple, as Cloudflare for SaaS custom hostnames on the `filecoin.cloud` zone. These are one-time dashboard steps, described in [Deployments and domains](../../docs/filecoin/deployments.md#subdomains-of-filecoinio). The deploy token can create the Worker routes but not the custom hostnames.
 
-To deploy manually, run `pnpm turbo run deploy --filter=filecoin-api` (or `pnpm --filter filecoin-api build && pnpm --filter filecoin-api deploy`).
+To deploy manually, run `pnpm turbo run deploy --filter=filecoin-api` from the repository root.
 
 Each network needs its own Hyperdrive binding. Run `pnpm cf-typegen` after changing bindings. A network without a binding returns `503 network_unavailable`.
 

@@ -148,6 +148,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --filter filecoin-api...
 
+      - name: Build workspace libraries
+        run: pnpm --filter 'filecoin-api^...' build
+
       - name: Create or update preview
         id: preview
         working-directory: apps/filecoin-api

@@ -10,7 +10,7 @@
     "cf-preview": "cf previews deploy",
     "build": "cf build",
     "cf-typegen": "cf workers types",
-    "typecheck": "cf workers types && bun check",
+    "typecheck": "cf workers types && bun check -b",
     "test": "vitest run",
     "gen:openapi": "vitest run test/openapi.test.ts -u",
     "lint": "biome check .",
