@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Row } from '../src/db.ts'
 import { fakeLimiter, rows, testApp } from './helpers.ts'
 
