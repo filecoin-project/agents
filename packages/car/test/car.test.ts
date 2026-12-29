@@ -193,6 +193,52 @@ describe('CARv1 header codec', () => {
           )
       )
     )
+
+    // Float version (float16 1.0 = 0xf93c00, float64 1.0 = 0xfb3ff0...) -> invalid-header.
+    for (const floatOne of [
+      [0xf9, 0x3c, 0x00],
+      [0xfb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+    ]) {
+      const floatVersionBody = new Uint8Array([
+        0xa2,
+        0x65,
+        ...new TextEncoder().encode('roots'),
+        0x80,
+        0x67,
+        ...new TextEncoder().encode('version'),
+        ...floatOne,
+      ])
+      expect(() => decodeCarHeaderBody(floatVersionBody)).toThrow(
+        expect.toSatisfy(
+          (err: unknown) =>
+            err instanceof CarError && err.code === 'invalid-header'
+        )
+      )
+    }
+  })
+
+  it('encodes raw Uint8Array roots identically to Cid objects as tag-42 CIDs', async () => {
+    const v0 = parseCid('QmUNLLsPACCz1vLxQVkXqqLX5R1X345qqfHbsf67hvA3Nn')
+    const v1 = await hashBlock(Uint8Array.of(1, 2, 3), RAW_CODEC)
+    const rawRoots = [v1.bytes, v0.bytes]
+
+    const fromCid = encodeCarHeader([v1, v0])
+    const fromBytes = encodeCarHeader(rawRoots)
+    assert.deepEqual(fromBytes, fromCid)
+    assert.strictEqual(carHeaderLength(rawRoots), fromBytes.length)
+
+    const { header, nextOffset } = decodeCarHeader(fromBytes)
+    assert.strictEqual(header.version, 1)
+    assert.strictEqual(nextOffset, fromBytes.length)
+    assert.deepEqual(
+      header.roots.map((r) => r.toString()),
+      [v1.toString(), v0.toString()]
+    )
+
+    const block = { cid: v1, bytes: Uint8Array.of(1, 2, 3) }
+    const carFromBytes = encodeCar([v1.bytes], [block])
+    assert.strictEqual(carByteLength([v1.bytes], [block]), carFromBytes.length)
+    assert.deepEqual(carFromBytes, encodeCar([v1], [block]))
   })
 })
 

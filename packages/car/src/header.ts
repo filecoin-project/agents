@@ -46,7 +46,6 @@ class DecodedRoot {
 
 const HEADER_ENCODE_OPTIONS = Object.freeze({
   encodeCid(value: unknown): Uint8Array | undefined {
-    if (value instanceof Uint8Array) return value
     if (
       typeof value === 'object' &&
       value !== null &&
@@ -62,6 +61,7 @@ const HEADER_ENCODE_OPTIONS = Object.freeze({
 const HEADER_DECODE_OPTIONS = Object.freeze({
   useMaps: false,
   strictIntegers: true,
+  rejectFloats: true,
   rejectDuplicateKeys: true,
   checkCanonicalOrder: false,
   rejectInvalidUtf8: true,
@@ -141,6 +141,40 @@ export function carHeaderLength(roots: readonly CidInput[]): number {
 }
 
 /**
+ * Whether `root` is a non-`Uint8Array` CID object with same-realm `Uint8Array`
+ * bytes that `iso-cbor` will pass straight to `HEADER_ENCODE_OPTIONS.encodeCid`.
+ */
+function isDirectCidObject(root: CidInput): boolean {
+  return (
+    typeof root === 'object' &&
+    root !== null &&
+    !(root instanceof Uint8Array) &&
+    'bytes' in root &&
+    root.bytes instanceof Uint8Array
+  )
+}
+
+/**
+ * Normalize `roots` so raw or cross-realm `Uint8Array` inputs are wrapped in
+ * `{ bytes }` objects and always encoded as DAG-CBOR Tag 42 CIDs rather than
+ * plain byte strings.
+ */
+function normalizeHeaderRoots(
+  roots: readonly CidInput[]
+): readonly ({ readonly bytes: Uint8Array } | CidInput)[] {
+  for (let i = 0; i < roots.length; i++) {
+    if (!isDirectCidObject(roots[i] as CidInput)) {
+      const normalized = new Array<{ readonly bytes: Uint8Array }>(roots.length)
+      for (let j = 0; j < roots.length; j++) {
+        normalized[j] = { bytes: toCidBytes(roots[j] as CidInput) }
+      }
+      return normalized
+    }
+  }
+  return roots
+}
+
+/**
  * Encode a CARv1 header (`varint(len) || canonical DAG-CBOR { roots, version: 1 }`).
  *
  * Emits bytes identical to `@ipld/car`'s `CarWriter` and `@ipld/dag-cbor`'s
@@ -149,7 +183,10 @@ export function carHeaderLength(roots: readonly CidInput[]): number {
  * @param roots - Root CIDs (or raw CID bytes).
  */
 export function encodeCarHeader(roots: readonly CidInput[]): Uint8Array {
-  const body = dagCborEncode({ roots, version: 1 }, HEADER_ENCODE_OPTIONS)
+  const body = dagCborEncode(
+    { roots: normalizeHeaderRoots(roots), version: 1 },
+    HEADER_ENCODE_OPTIONS
+  )
   const prefixLen = varintLength(body.length)
   const out = new Uint8Array(prefixLen + body.length)
   writeVarint(out, 0, body.length)
