@@ -14,6 +14,7 @@
  * @module
  */
 
+import { equals } from 'iso-base/utils'
 import { UnixFSError } from './errors.ts'
 import {
   decodeBase58,
@@ -528,12 +529,7 @@ export async function hashBlock(
  * @param b - Second byte array.
  */
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a === b) return true
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
+  return equals(a, b)
 }
 
 /**

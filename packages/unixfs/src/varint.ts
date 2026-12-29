@@ -1,5 +1,6 @@
 /**
- * Strict unsigned and signed 64-bit LEB128 varint encoding and decoding.
+ * Strict unsigned and signed 64-bit LEB128 varint encoding and decoding backed
+ * by `iso-base/varint`.
  *
  * Every varint is bounds-checked to 64 bits (at most 10 bytes, with the 10th
  * byte `<= 0x01`) and truncated varints always throw, matching Go's
@@ -10,6 +11,7 @@
  * @module
  */
 
+import { decodeBigInt, encodingLength, tryDecode, write } from 'iso-base/varint'
 import { UnixFSError } from './errors.ts'
 
 /** Maximum unsigned 64-bit integer (`2^64 - 1`). */
@@ -24,15 +26,8 @@ export const MIN_INT64 = -(1n << 63n)
 /** Maximum signed 64-bit integer (`2^63 - 1`). */
 export const MAX_INT64 = (1n << 63n) - 1n
 
-/**
- * Mutable byte cursor shared with {@link WireReader}.
- *
- * @internal
- */
-export interface ByteCursor {
-  readonly bytes: Uint8Array
-  pos: number
-}
+const UINT64_OPTIONS = { maxBits: 64 } as const
+const MINIMAL_UINT64_OPTIONS = { minimal: true, maxBits: 64 } as const
 
 /**
  * Validate that a byte offset is a non-negative integer.
@@ -45,77 +40,29 @@ export function assertValidOffset(offset: number): void {
   }
 }
 
-/**
- * Read an unsigned 64-bit LEB128 varint from `cursor` using a 32-bit fast path
- * for 1..4 byte values before falling back to `BigInt`.
- *
- * @internal
- */
-export function readVarintCursor(cursor: ByteCursor): bigint {
-  const bytes = cursor.bytes
-  const len = bytes.length
-  let pos = cursor.pos
-  if (pos >= len) {
-    throw new UnixFSError(
-      'truncated',
-      'Unexpected end of data while reading varint'
-    )
-  }
-  const b0 = bytes[pos++] as number
-  if (b0 < 0x80) {
-    cursor.pos = pos
-    return BigInt(b0)
-  }
-
-  let lo = b0 & 0x7f
-  for (let shift = 7; shift < 28; shift += 7) {
-    if (pos >= len) {
+/** Map a `RangeError` from `iso-base/varint`'s `decodeBigInt` to a {@link UnixFSError}. */
+function mapBigIntDecodeError(
+  error: unknown,
+  nonMinimalCode: 'invalid-cid' | 'invalid-varint'
+): never {
+  if (error instanceof RangeError) {
+    if (error.message.includes('not minimally encoded')) {
+      throw new UnixFSError(nonMinimalCode, error.message, { cause: error })
+    }
+    if (error.message.includes('overflows')) {
+      throw new UnixFSError('overflow', 'Varint overflows 64 bits', {
+        cause: error,
+      })
+    }
+    if (error.message.includes('no ending found')) {
       throw new UnixFSError(
         'truncated',
-        'Unexpected end of data while reading varint'
+        'Unexpected end of data while reading varint',
+        { cause: error }
       )
     }
-    const b = bytes[pos++] as number
-    lo |= (b & 0x7f) << shift
-    if (b < 0x80) {
-      cursor.pos = pos
-      return BigInt(lo)
-    }
   }
-
-  let value = BigInt(lo)
-  for (let index = 4; index < 10; index++) {
-    if (pos >= len) {
-      throw new UnixFSError(
-        'truncated',
-        'Unexpected end of data while reading varint'
-      )
-    }
-    const b = bytes[pos++] as number
-    if (index === 9 && b > 1) {
-      throw new UnixFSError('overflow', 'Varint overflows 64 bits')
-    }
-    value |= BigInt(b & 0x7f) << BigInt(7 * index)
-    if (b < 0x80) {
-      cursor.pos = pos
-      return value
-    }
-  }
-  throw new UnixFSError('overflow', 'Varint overflows 64 bits')
-}
-
-/**
- * Read a minimally-encoded unsigned 64-bit LEB128 varint from `cursor`.
- *
- * @internal
- */
-export function readMinimalVarintCursor(cursor: ByteCursor): bigint {
-  const start = cursor.pos
-  const value = readVarintCursor(cursor)
-  if (cursor.pos - start > 1 && cursor.bytes[cursor.pos - 1] === 0) {
-    throw new UnixFSError('invalid-cid', 'Varint is not minimally encoded')
-  }
-  return value
+  throw error
 }
 
 /**
@@ -135,10 +82,12 @@ export function readVarint(
   bytes: Uint8Array,
   offset: number
 ): [value: bigint, nextOffset: number] {
-  assertValidOffset(offset)
-  const cursor: ByteCursor = { bytes, pos: offset }
-  const value = readVarintCursor(cursor)
-  return [value, cursor.pos]
+  try {
+    const [value, size] = decodeBigInt(bytes, offset, UINT64_OPTIONS)
+    return [value, offset + size]
+  } catch (error) {
+    mapBigIntDecodeError(error, 'invalid-varint')
+  }
 }
 
 /**
@@ -156,10 +105,12 @@ export function readMinimalVarint(
   bytes: Uint8Array,
   offset: number
 ): [value: bigint, nextOffset: number] {
-  assertValidOffset(offset)
-  const cursor: ByteCursor = { bytes, pos: offset }
-  const value = readMinimalVarintCursor(cursor)
-  return [value, cursor.pos]
+  try {
+    const [value, size] = decodeBigInt(bytes, offset, MINIMAL_UINT64_OPTIONS)
+    return [value, offset + size]
+  } catch (error) {
+    mapBigIntDecodeError(error, 'invalid-cid')
+  }
 }
 
 /**
@@ -180,40 +131,22 @@ export function tryReadSafeVarint(
   bytes: Uint8Array,
   offset = 0
 ): [value: number, length: number] | undefined {
-  assertValidOffset(offset)
-  const len = bytes.length
-  if (offset >= len) return undefined
-
-  const b0 = bytes[offset] as number
-  if (b0 < 0x80) return [b0, 1]
-
-  if (offset + 1 >= len) return undefined
-  const b1 = bytes[offset + 1] as number
-  if (b1 < 0x80) {
-    if (b1 === 0) {
-      throw new UnixFSError('invalid-varint', 'Non-minimal varint encoding')
-    }
-    return [(b0 & 0x7f) | (b1 << 7), 2]
-  }
-
-  let value = (b0 & 0x7f) | ((b1 & 0x7f) << 7)
-  let mult = 16_384 // 2^14
-  for (let i = 2; i < 8; i++) {
-    if (offset + i >= len) return undefined
-    const b = bytes[offset + i] as number
-    value += (b & 0x7f) * mult
-    if (b < 0x80) {
-      if (b === 0) {
-        throw new UnixFSError('invalid-varint', 'Non-minimal varint encoding')
+  try {
+    return tryDecode(bytes, offset)
+  } catch (error) {
+    if (error instanceof RangeError) {
+      if (error.message.includes('not minimally encoded')) {
+        throw new UnixFSError('invalid-varint', 'Non-minimal varint encoding', {
+          cause: error,
+        })
       }
-      if (!Number.isSafeInteger(value)) {
-        throw new UnixFSError('overflow', 'Varint exceeds safe integer range')
+      if (error.message.includes('Byte offset')) {
+        throw error
       }
-      return [value, i + 1]
+      throw new UnixFSError('overflow', error.message, { cause: error })
     }
-    mult *= 128
+    throw error
   }
-  throw new UnixFSError('overflow', 'Varint exceeds 8 bytes')
 }
 
 /**
@@ -261,12 +194,19 @@ export function uint64ToSignedInt64(value: bigint): bigint {
   return BigInt.asIntN(64, value)
 }
 
-function uint32VarintLength(n: number): number {
-  if (n < 0x80) return 1
-  if (n < 0x4000) return 2
-  if (n < 0x20_0000) return 3
-  if (n < 0x1000_0000) return 4
-  return 5
+/**
+ * Validate that `value` is a non-negative safe integer or uint64 `bigint`.
+ */
+function assertUint64Value(value: bigint | number): void {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new RangeError('varint must be a non-negative safe integer')
+    }
+    return
+  }
+  if (value < 0n || value > MAX_UINT64) {
+    throw new RangeError('varint must fit in an unsigned 64-bit integer')
+  }
 }
 
 /**
@@ -276,24 +216,8 @@ function uint32VarintLength(n: number): number {
  * @throws {RangeError} When `value` is out of uint64 range.
  */
 export function varintLength(value: bigint | number): number {
-  if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new RangeError('varint must be a non-negative safe integer')
-    }
-    if (value < 0x1000_0000) return uint32VarintLength(value)
-    if (value < 0x8_0000_0000) return 5
-    if (value < 0x400_0000_0000) return 6
-    if (value < 0x2_0000_0000_0000) return 7
-    return 8
-  }
-  if (value < 0n || value > MAX_UINT64) {
-    throw new RangeError('varint must fit in an unsigned 64-bit integer')
-  }
-  if (value <= 0xffff_ffffn) {
-    return uint32VarintLength(Number(value))
-  }
-  const hi = Number(value >> 35n)
-  return hi === 0 ? 5 : 5 + uint32VarintLength(hi)
+  assertUint64Value(value)
+  return encodingLength(value)
 }
 
 /**
@@ -351,11 +275,8 @@ export function writeVarint(
   value: bigint | number
 ): number {
   assertValidOffset(offset)
-  const len = varintLength(value)
-  if (offset + len > target.length) {
-    throw new RangeError('Target buffer is too small for varint')
-  }
-  return writeVarintFast(target, offset, value)
+  assertUint64Value(value)
+  return write(value, target, offset)
 }
 
 /**
@@ -365,6 +286,6 @@ export function writeVarint(
  */
 export function encodeVarint(value: bigint | number): Uint8Array {
   const out = new Uint8Array(varintLength(value))
-  writeVarint(out, 0, value)
+  write(value, out, 0)
   return out
 }

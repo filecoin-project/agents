@@ -1,20 +1,20 @@
 /**
- * Strict protobuf wire primitives: `WireReader` cursor, `fixed32` encoding,
- * strict UTF-8 helpers, and realm-safe `Uint8Array` helpers.
+ * Strict protobuf wire primitives backed by `iso-protobuf` and `iso-base`:
+ * `WireReader` cursor, `fixed32` encoding, strict UTF-8 helpers, and
+ * realm-safe `Uint8Array` helpers.
  *
  * @see https://protobuf.dev/programming-guides/encoding/
  * @see https://pkg.go.dev/google.golang.org/protobuf/encoding/protowire
  * @module
  */
 
+import { utf8, utf8Strict } from 'iso-base/utf8'
+import { isUint8Array, u8 } from 'iso-base/utils'
+import { ProtobufError, ProtoReader } from 'iso-protobuf'
 import { UnixFSError } from './errors.ts'
-import {
-  assertValidOffset,
-  type ByteCursor,
-  MAX_UINT32,
-  readMinimalVarintCursor,
-  readVarintCursor,
-} from './varint.ts'
+import { assertValidOffset, MAX_UINT32, readMinimalVarint } from './varint.ts'
+
+export { isUint8Array }
 
 /** Protobuf wire type constants. */
 export const WireType = {
@@ -27,184 +27,146 @@ export const WireType = {
 /** Supported protobuf wire type values. */
 export type WireTypeValue = (typeof WireType)[keyof typeof WireType]
 
-const textEncoder = new TextEncoder()
-const strictTextDecoder = new TextDecoder('utf-8', {
-  fatal: true,
-  ignoreBOM: true,
-})
-
-/**
- * Realm-independent check for `Uint8Array` (including Node.js `Buffer` and
- * typed arrays created in iframes or `node:vm` realms).
- *
- * @param value - Value to inspect.
- */
-export function isUint8Array(value: unknown): value is Uint8Array {
-  if (value instanceof Uint8Array) return true
-  return (
-    ArrayBuffer.isView(value) &&
-    Object.prototype.toString.call(value) === '[object Uint8Array]'
-  )
-}
-
 /**
  * Return `value` as a same-realm `Uint8Array` view without copying bytes.
  *
  * @param value - Local or cross-realm `Uint8Array`.
  */
 export function toLocalUint8Array(value: ArrayBufferView): Uint8Array {
-  return value instanceof Uint8Array
-    ? value
-    : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  return u8(value as Uint8Array)
+}
+
+const PROTO_READER_OPTIONS = {
+  allowGroups: false,
+  maxBytes: Number.POSITIVE_INFINITY,
+  maxFields: Number.POSITIVE_INFINITY,
+  maxRepeatedLength: Number.POSITIVE_INFINITY,
+} as const
+
+/**
+ * Create a strict {@link ProtoReader} configured for UnixFS / DAG-PB decoding
+ * (groups disabled, strict UTF-8 without BOM strip, unbounded message length).
+ *
+ * @internal
+ */
+export function createProtoReader(bytes: Uint8Array, offset = 0): ProtoReader {
+  if (offset === 0) {
+    return new ProtoReader(bytes, PROTO_READER_OPTIONS)
+  }
+  return new ProtoReader(bytes, {
+    ...PROTO_READER_OPTIONS,
+    offset,
+  })
+}
+
+/**
+ * Convert an `iso-protobuf` {@link ProtobufError} into a {@link UnixFSError}
+ * preserving machine-readable error codes.
+ *
+ * @internal
+ */
+export function mapProtobufError(error: unknown): never {
+  if (error instanceof ProtobufError) {
+    switch (error.code) {
+      case 'truncated':
+      case 'max-bytes':
+        throw new UnixFSError('truncated', error.message, { cause: error })
+      case 'varint-overflow':
+        throw new UnixFSError('overflow', error.message, { cause: error })
+      case 'invalid-tag':
+        throw new UnixFSError('invalid-tag', error.message, { cause: error })
+      case 'invalid-wire-type':
+        throw new UnixFSError('invalid-wire-type', error.message, {
+          cause: error,
+        })
+      case 'invalid-utf8':
+        throw new UnixFSError('invalid-utf8', error.message, { cause: error })
+      default:
+        throw new UnixFSError('invalid-input', error.message, { cause: error })
+    }
+  }
+  throw error
 }
 
 /**
  * Mutable cursor over a byte buffer for zero-tuple-allocation decoding inside
- * codecs while enforcing strict 64-bit protobuf rules.
+ * codecs while enforcing strict 64-bit protobuf rules via `iso-protobuf`.
  *
  * @internal
  */
-export class WireReader implements ByteCursor {
-  readonly bytes: Uint8Array
-  pos: number
+export class WireReader {
+  readonly #reader: ProtoReader
 
   constructor(bytes: Uint8Array, offset = 0) {
-    this.bytes = bytes
-    this.pos = offset
+    this.#reader = createProtoReader(bytes, offset)
+  }
+
+  /** Underlying byte buffer. */
+  get bytes(): Uint8Array {
+    return this.#reader.buf
+  }
+
+  /** Current byte position in {@link bytes}. */
+  get pos(): number {
+    return this.#reader.pos
+  }
+
+  set pos(value: number) {
+    this.#reader.pos = value
   }
 
   /** Read a protobuf tag packed as `(fieldNumber << 3) | wireType` (uint32). */
   readTag(): number {
-    const bytes = this.bytes
-    const pos = this.pos
-    if (pos >= bytes.length) {
-      throw new UnixFSError(
-        'truncated',
-        'Unexpected end of data while reading varint'
-      )
+    try {
+      return this.#reader.readTag()
+    } catch (error) {
+      mapProtobufError(error)
     }
-    const b0 = bytes[pos] as number
-    if (b0 < 0x80) {
-      if (b0 < 8) {
-        throw new UnixFSError(
-          'invalid-tag',
-          'Protobuf field number cannot be 0'
-        )
-      }
-      this.pos = pos + 1
-      return b0
-    }
-    const tag = readVarintCursor(this)
-    if (tag > 0xffff_ffffn) {
-      throw new UnixFSError('invalid-tag', 'Protobuf tag overflows uint32')
-    }
-    const tagNum = Number(tag)
-    if (tagNum >>> 3 === 0) {
-      throw new UnixFSError('invalid-tag', 'Protobuf field number cannot be 0')
-    }
-    return tagNum
   }
 
-  /** Read an unsigned 64-bit LEB128 varint using a 32-bit fast path for 1..4 bytes. */
+  /** Read an unsigned 64-bit LEB128 varint using split 32-bit math. */
   readVarint(): bigint {
-    return readVarintCursor(this)
+    try {
+      return this.#reader.uint64()
+    } catch (error) {
+      mapProtobufError(error)
+    }
   }
 
   /** Read a minimally-encoded unsigned 64-bit LEB128 varint (multiformats). */
   readMinimalVarint(): bigint {
-    return readMinimalVarintCursor(this)
+    const [value, nextOffset] = readMinimalVarint(
+      this.#reader.buf,
+      this.#reader.pos
+    )
+    this.#reader.pos = nextOffset
+    return value
   }
 
   /** Read a length-delimited byte slice without copying. */
   readBytes(): Uint8Array {
-    const bytes = this.bytes
-    const len = bytes.length
-    let pos = this.pos
-    if (pos >= len) {
-      throw new UnixFSError(
-        'truncated',
-        'Unexpected end of data while reading varint'
-      )
+    try {
+      return this.#reader.bytes()
+    } catch (error) {
+      mapProtobufError(error)
     }
-    let lengthNum: number
-    const b0 = bytes[pos] as number
-    if (b0 < 0x80) {
-      lengthNum = b0
-      pos++
-    } else {
-      const lengthBig = readVarintCursor(this)
-      pos = this.pos
-      if (lengthBig > BigInt(len - pos)) {
-        throw new UnixFSError(
-          'truncated',
-          'Length-delimited field runs past the end of data'
-        )
-      }
-      lengthNum = Number(lengthBig)
-    }
-    const end = pos + lengthNum
-    if (end > len) {
-      throw new UnixFSError(
-        'truncated',
-        'Length-delimited field runs past the end of data'
-      )
-    }
-    this.pos = end
-    return bytes.subarray(pos, end)
   }
 
   /** Read a little-endian unsigned 32-bit fixed integer. */
   readFixed32(): number {
-    const bytes = this.bytes
-    const pos = this.pos
-    if (pos + 4 > bytes.length) {
-      throw new UnixFSError(
-        'truncated',
-        'Fixed32 field runs past the end of data'
-      )
+    try {
+      return this.#reader.fixed32()
+    } catch (error) {
+      mapProtobufError(error)
     }
-    this.pos = pos + 4
-    return (
-      ((bytes[pos] as number) |
-        ((bytes[pos + 1] as number) << 8) |
-        ((bytes[pos + 2] as number) << 16) |
-        ((bytes[pos + 3] as number) << 24)) >>>
-      0
-    )
   }
 
   /** Skip one field value of `wireType`. */
   skipField(wireType: number): void {
-    switch (wireType) {
-      case WireType.Varint:
-        readVarintCursor(this)
-        return
-      case WireType.Fixed64:
-        if (this.pos + 8 > this.bytes.length) {
-          throw new UnixFSError(
-            'truncated',
-            'Fixed64 field runs past the end of data'
-          )
-        }
-        this.pos += 8
-        return
-      case WireType.Bytes:
-        this.readBytes()
-        return
-      case WireType.Fixed32:
-        if (this.pos + 4 > this.bytes.length) {
-          throw new UnixFSError(
-            'truncated',
-            'Fixed32 field runs past the end of data'
-          )
-        }
-        this.pos += 4
-        return
-      default:
-        throw new UnixFSError(
-          'invalid-wire-type',
-          `Unsupported protobuf wire type ${wireType}`
-        )
+    try {
+      this.#reader.skip(wireType)
+    } catch (error) {
+      mapProtobufError(error)
     }
   }
 }
@@ -238,12 +200,13 @@ export function writeFixed32(
 }
 
 /**
- * Encode a UTF-8 string into bytes.
+ * Encode a UTF-8 string into bytes, using `iso-base/utf8`'s ASCII fast path
+ * for short strings.
  *
  * @param text - String to encode.
  */
 export function encodeUtf8(text: string): Uint8Array {
-  return textEncoder.encode(text)
+  return utf8.decode(text)
 }
 
 /**
@@ -255,7 +218,7 @@ export function encodeUtf8(text: string): Uint8Array {
  */
 export function decodeUtf8(bytes: Uint8Array): string {
   try {
-    return strictTextDecoder.decode(bytes)
+    return utf8Strict.encode(bytes)
   } catch (error) {
     throw new UnixFSError('invalid-utf8', 'Invalid UTF-8 byte sequence', {
       cause: error,

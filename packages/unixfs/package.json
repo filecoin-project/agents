@@ -1,7 +1,7 @@
 {
   "name": "@filecoin-project/unixfs",
   "version": "0.3.0",
-  "description": "Zero-dependency strict UnixFS, DAG-PB, HAMT, and unixfs-v1-2025 importer",
+  "description": "Strict UnixFS, DAG-PB, HAMT, and unixfs-v1-2025 importer",
   "keywords": [
     "unixfs",
     "dag-pb",
@@ -52,6 +52,11 @@
     "test:browser": "vitest run --project browser",
     "lint": "biome check .",
     "check": "pnpm typecheck && pnpm test && pnpm lint"
+  },
+  "dependencies": {
+    "iso-base": "catalog:",
+    "iso-hash": "catalog:",
+    "iso-protobuf": "catalog:"
   },
   "devDependencies": {
     "@ipld/dag-pb": "^4.2.0",

@@ -11,6 +11,7 @@
  * @module
  */
 
+import type { ProtoReader } from 'iso-protobuf'
 import { UnixFSError } from './errors.ts'
 import {
   MAX_UINT32,
@@ -20,7 +21,12 @@ import {
   varintLength,
   writeVarintFast,
 } from './varint.ts'
-import { WireReader, WireType, writeFixed32 } from './wire.ts'
+import {
+  createProtoReader,
+  mapProtobufError,
+  WireType,
+  writeFixed32,
+} from './wire.ts'
 
 /** Multihash code of `murmur3-x64-64`, the HAMT hash function UnixFS defines. */
 export const HAMT_HASH_MURMUR3_X64_64 = 0x22n
@@ -164,43 +170,49 @@ interface DecodedUnixTimeState {
 }
 
 function decodeUnixTime(
-  bytes: Uint8Array,
+  reader: ProtoReader,
+  end: number,
   target?: DecodedUnixTimeState
 ): DecodedUnixTimeState {
   let secs = target?.secs ?? 0n
   let hasSecs = target?.hasSecs ?? false
   let nsecs = target?.nsecs
-  const reader = new WireReader(bytes)
-  while (reader.pos < bytes.length) {
-    const tag = reader.readTag()
-    const field = tag >>> 3
-    const wire = tag & 7
-    switch (field) {
-      case 1: {
-        expectWireType('mtime.Seconds', wire, WireType.Varint)
-        secs = uint64ToSignedInt64(reader.readVarint())
-        hasSecs = true
-        break
-      }
-      case 2: {
-        expectWireType('mtime.FractionalNanoseconds', wire, WireType.Fixed32)
-        const val = reader.readFixed32()
-        if (val > MAX_NSECS) {
-          throw new UnixFSError(
-            'invalid-unixfs',
-            `UnixFS mtime FractionalNanoseconds must be in [0, ${MAX_NSECS}], got ${val}`
-          )
+  const savedEnd = reader.end
+  reader.end = end
+  try {
+    while (reader.pos < end) {
+      const tag = reader.readTag()
+      const field = tag >>> 3
+      const wire = tag & 7
+      switch (field) {
+        case 1: {
+          expectWireType('mtime.Seconds', wire, WireType.Varint)
+          secs = uint64ToSignedInt64(reader.uint64())
+          hasSecs = true
+          break
         }
-        // Accept wire `0` emitted by `ipfs-unixfs` / Helia and normalize to
-        // omitted `nsecs`. Encoding omits `0` per the UnixFS spec and Go `boxo`.
-        nsecs = val === 0 ? undefined : val
-        break
-      }
-      default: {
-        reader.skipField(wire)
-        break
+        case 2: {
+          expectWireType('mtime.FractionalNanoseconds', wire, WireType.Fixed32)
+          const val = reader.fixed32()
+          if (val > MAX_NSECS) {
+            throw new UnixFSError(
+              'invalid-unixfs',
+              `UnixFS mtime FractionalNanoseconds must be in [0, ${MAX_NSECS}], got ${val}`
+            )
+          }
+          // Accept wire `0` emitted by `ipfs-unixfs` / Helia and normalize to
+          // omitted `nsecs`. Encoding omits `0` per the UnixFS spec and Go `boxo`.
+          nsecs = val === 0 ? undefined : val
+          break
+        }
+        default: {
+          reader.skip(wire)
+          break
+        }
       }
     }
+  } finally {
+    reader.end = savedEnd
   }
   return { secs, hasSecs, nsecs }
 }
@@ -225,82 +237,85 @@ export function decodeUnixfs(bytes: Uint8Array): UnixFSData {
   let mode: number | undefined
   let mtimeState: DecodedUnixTimeState | undefined
 
-  const reader = new WireReader(bytes)
+  const reader = createProtoReader(bytes)
   const len = bytes.length
-  while (reader.pos < len) {
-    const tag = reader.readTag()
-    const field = tag >>> 3
-    const wire = tag & 7
-    switch (field) {
-      case 1: {
-        expectWireType('Type', wire, WireType.Varint)
-        const raw = reader.readVarint()
-        const mapped = raw <= 5n ? CODE_TO_TYPE[Number(raw)] : undefined
-        if (mapped === undefined) {
-          throw new UnixFSError(
-            'invalid-unixfs',
-            `Unknown UnixFS DataType ${raw}`
-          )
-        }
-        type = mapped
-        break
-      }
-      case 2: {
-        expectWireType('Data', wire, WireType.Bytes)
-        data = reader.readBytes()
-        break
-      }
-      case 3: {
-        expectWireType('filesize', wire, WireType.Varint)
-        fileSize = reader.readVarint()
-        break
-      }
-      case 4: {
-        if (wire === WireType.Varint) {
-          blockSizes.push(reader.readVarint())
-        } else if (wire === WireType.Bytes) {
-          const packed = reader.readBytes()
-          const packedReader = new WireReader(packed)
-          while (packedReader.pos < packed.length) {
-            blockSizes.push(packedReader.readVarint())
+  try {
+    while (reader.pos < len) {
+      const tag = reader.readTag()
+      const field = tag >>> 3
+      const wire = tag & 7
+      switch (field) {
+        case 1: {
+          expectWireType('Type', wire, WireType.Varint)
+          const raw = reader.uint64()
+          const mapped = raw <= 5n ? CODE_TO_TYPE[Number(raw)] : undefined
+          if (mapped === undefined) {
+            throw new UnixFSError(
+              'invalid-unixfs',
+              `Unknown UnixFS DataType ${raw}`
+            )
           }
-        } else {
-          throw new UnixFSError(
-            'invalid-wire-type',
-            `UnixFS field "blocksizes" requires wire type 0 or 2, got ${wire}`
-          )
+          type = mapped
+          break
         }
-        break
-      }
-      case 5: {
-        expectWireType('hashType', wire, WireType.Varint)
-        hashType = reader.readVarint()
-        break
-      }
-      case 6: {
-        expectWireType('fanout', wire, WireType.Varint)
-        fanout = reader.readVarint()
-        break
-      }
-      case 7: {
-        expectWireType('mode', wire, WireType.Varint)
-        const val = reader.readVarint()
-        if (val > BigInt(MAX_UINT32)) {
-          throw new UnixFSError('overflow', 'UnixFS mode overflows uint32')
+        case 2: {
+          expectWireType('Data', wire, WireType.Bytes)
+          data = reader.bytes()
+          break
         }
-        mode = Number(val)
-        break
-      }
-      case 8: {
-        expectWireType('mtime', wire, WireType.Bytes)
-        mtimeState = decodeUnixTime(reader.readBytes(), mtimeState)
-        break
-      }
-      default: {
-        reader.skipField(wire)
-        break
+        case 3: {
+          expectWireType('filesize', wire, WireType.Varint)
+          fileSize = reader.uint64()
+          break
+        }
+        case 4: {
+          if (wire === WireType.Varint) {
+            blockSizes.push(reader.uint64())
+          } else if (wire === WireType.Bytes) {
+            reader.packedUint64(blockSizes)
+          } else {
+            throw new UnixFSError(
+              'invalid-wire-type',
+              `UnixFS field "blocksizes" requires wire type 0 or 2, got ${wire}`
+            )
+          }
+          break
+        }
+        case 5: {
+          expectWireType('hashType', wire, WireType.Varint)
+          hashType = reader.uint64()
+          break
+        }
+        case 6: {
+          expectWireType('fanout', wire, WireType.Varint)
+          fanout = reader.uint64()
+          break
+        }
+        case 7: {
+          expectWireType('mode', wire, WireType.Varint)
+          const val = reader.uint64()
+          if (val > BigInt(MAX_UINT32)) {
+            throw new UnixFSError('overflow', 'UnixFS mode overflows uint32')
+          }
+          mode = Number(val)
+          break
+        }
+        case 8: {
+          expectWireType('mtime', wire, WireType.Bytes)
+          const mtimeBytes = reader.bytes()
+          const mtimeEnd = reader.pos
+          reader.pos = mtimeEnd - mtimeBytes.length
+          mtimeState = decodeUnixTime(reader, mtimeEnd, mtimeState)
+          break
+        }
+        default: {
+          reader.skip(wire)
+          break
+        }
       }
     }
+  } catch (error) {
+    mapProtobufError(error)
   }
 
   if (type === undefined) {
