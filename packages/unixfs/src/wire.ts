@@ -36,6 +36,8 @@ export function toLocalUint8Array(value: ArrayBufferView): Uint8Array {
   return u8(value as Uint8Array)
 }
 
+const PROTO_READER_DEFAULT_MAX_BYTES = 16 * 1024 * 1024
+
 const PROTO_READER_OPTIONS = {
   allowGroups: false,
   maxBytes: Number.POSITIVE_INFINITY,
@@ -50,6 +52,17 @@ const PROTO_READER_OPTIONS = {
  * @internal
  */
 export function createProtoReader(bytes: Uint8Array, offset = 0): ProtoReader {
+  if (
+    offset === 0 &&
+    bytes.constructor === Uint8Array &&
+    bytes.length <= PROTO_READER_DEFAULT_MAX_BYTES
+  ) {
+    const reader = new ProtoReader(bytes)
+    reader.allowGroups = false
+    reader.maxFields = Number.POSITIVE_INFINITY
+    reader.maxRepeatedLength = Number.POSITIVE_INFINITY
+    return reader
+  }
   if (offset === 0) {
     return new ProtoReader(bytes, PROTO_READER_OPTIONS)
   }
