@@ -9,6 +9,7 @@
  */
 
 import type { Cid } from '@filecoin-project/unixfs/cid'
+import { isIp } from 'iso-ip-codec'
 
 /** The multicodec name of a trustless HTTP gateway in a routing record. */
 const GATEWAY_PROTOCOL = 'transport-ipfs-gateway-http'
@@ -55,7 +56,17 @@ export function gatewayOrigin(
   const host = sni ?? address
   if (addr.startsWith('/ip4/') && !plain && sni == null) return undefined
   try {
-    return new URL(`${plain ? 'http' : 'https'}://${host}:${port}`).origin
+    const url = new URL(`${plain ? 'http' : 'https'}://${host}:${port}`)
+    if (!allowHttp) {
+      const bare =
+        url.hostname.startsWith('[') && url.hostname.endsWith(']')
+          ? url.hostname.slice(1, -1)
+          : url.hostname
+      if (bare === 'localhost' || bare.endsWith('.localhost') || isIp(bare)) {
+        return undefined
+      }
+    }
+    return url.origin
   } catch {
     return undefined
   }
