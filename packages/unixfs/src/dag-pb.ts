@@ -10,6 +10,7 @@
  * @module
  */
 
+import type { ProtoReader } from 'iso-protobuf'
 import {
   type Cid,
   type CidInput,
@@ -20,10 +21,10 @@ import {
 import { UnixFSError } from './errors.ts'
 import { toUint64, varintLength, writeVarintFast } from './varint.ts'
 import {
-  decodeUtf8,
+  createProtoReader,
   encodeUtf8,
+  mapProtobufError,
   utf8ByteLength,
-  WireReader,
   WireType,
 } from './wire.ts'
 
@@ -89,76 +90,81 @@ function compareBytes(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length
 }
 
-function decodeLink(bytes: Uint8Array): PBLink {
+function decodeLink(reader: ProtoReader, linkEnd: number): PBLink {
   let hash: Cid | undefined
   let name: string | undefined
   let tsize: bigint | undefined
 
-  const reader = new WireReader(bytes)
-  while (reader.pos < bytes.length) {
-    const tag = reader.readTag()
-    const field = tag >>> 3
-    const wire = tag & 7
-    if (field === 1) {
-      if (hash !== undefined) {
+  const savedEnd = reader.end
+  reader.end = linkEnd
+  try {
+    while (reader.pos < linkEnd) {
+      const tag = reader.readTag()
+      const field = tag >>> 3
+      const wire = tag & 7
+      if (field === 1) {
+        if (hash !== undefined) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBLink has a duplicate Hash field'
+          )
+        }
+        if (wire !== WireType.Bytes) {
+          throw new UnixFSError(
+            'invalid-wire-type',
+            `PBLink Hash requires wire type 2, got ${wire}`
+          )
+        }
+        if (name !== undefined || tsize !== undefined) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBLink Hash must precede Name and Tsize'
+          )
+        }
+        hash = decodeCid(reader.bytes())
+      } else if (field === 2) {
+        if (name !== undefined) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBLink has a duplicate Name field'
+          )
+        }
+        if (wire !== WireType.Bytes) {
+          throw new UnixFSError(
+            'invalid-wire-type',
+            `PBLink Name requires wire type 2, got ${wire}`
+          )
+        }
+        if (tsize !== undefined) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBLink Name must precede Tsize'
+          )
+        }
+        name = reader.string()
+      } else if (field === 3) {
+        if (tsize !== undefined) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBLink has a duplicate Tsize field'
+          )
+        }
+        if (wire !== WireType.Varint) {
+          throw new UnixFSError(
+            'invalid-wire-type',
+            `PBLink Tsize requires wire type 0, got ${wire}`
+          )
+        }
+        tsize = reader.uint64()
+      } else {
         throw new UnixFSError(
           'invalid-dag-pb',
-          'PBLink has a duplicate Hash field'
+          `PBLink has unexpected field number ${field}`
         )
       }
-      if (wire !== WireType.Bytes) {
-        throw new UnixFSError(
-          'invalid-wire-type',
-          `PBLink Hash requires wire type 2, got ${wire}`
-        )
-      }
-      if (name !== undefined || tsize !== undefined) {
-        throw new UnixFSError(
-          'invalid-dag-pb',
-          'PBLink Hash must precede Name and Tsize'
-        )
-      }
-      hash = decodeCid(reader.readBytes())
-    } else if (field === 2) {
-      if (name !== undefined) {
-        throw new UnixFSError(
-          'invalid-dag-pb',
-          'PBLink has a duplicate Name field'
-        )
-      }
-      if (wire !== WireType.Bytes) {
-        throw new UnixFSError(
-          'invalid-wire-type',
-          `PBLink Name requires wire type 2, got ${wire}`
-        )
-      }
-      if (tsize !== undefined) {
-        throw new UnixFSError(
-          'invalid-dag-pb',
-          'PBLink Name must precede Tsize'
-        )
-      }
-      name = decodeUtf8(reader.readBytes())
-    } else if (field === 3) {
-      if (tsize !== undefined) {
-        throw new UnixFSError(
-          'invalid-dag-pb',
-          'PBLink has a duplicate Tsize field'
-        )
-      }
-      if (wire !== WireType.Varint) {
-        throw new UnixFSError(
-          'invalid-wire-type',
-          `PBLink Tsize requires wire type 0, got ${wire}`
-        )
-      }
-      tsize = reader.readVarint()
-    } else {
-      throw new UnixFSError(
-        'invalid-dag-pb',
-        `PBLink has unexpected field number ${field}`
-      )
     }
+  } finally {
+    reader.end = savedEnd
   }
 
   if (hash === undefined) {
@@ -187,40 +193,47 @@ export function decodeDagPb(bytes: Uint8Array): PBNode {
   const links: PBLink[] = []
   let linksBeforeData = false
 
-  const reader = new WireReader(bytes)
-  while (reader.pos < bytes.length) {
-    const tag = reader.readTag()
-    const field = tag >>> 3
-    const wire = tag & 7
-    if (wire !== WireType.Bytes) {
-      throw new UnixFSError(
-        'invalid-wire-type',
-        `PBNode field ${field} requires wire type 2, got ${wire}`
-      )
-    }
-    if (field === 1) {
-      if (data !== undefined) {
+  const reader = createProtoReader(bytes)
+  try {
+    while (reader.pos < bytes.length) {
+      const tag = reader.readTag()
+      const field = tag >>> 3
+      const wire = tag & 7
+      if (wire !== WireType.Bytes) {
         throw new UnixFSError(
-          'invalid-dag-pb',
-          'PBNode has a duplicate Data field'
+          'invalid-wire-type',
+          `PBNode field ${field} requires wire type 2, got ${wire}`
         )
       }
-      data = reader.readBytes()
-      if (links.length > 0) linksBeforeData = true
-    } else if (field === 2) {
-      if (linksBeforeData) {
+      if (field === 1) {
+        if (data !== undefined) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBNode has a duplicate Data field'
+          )
+        }
+        data = reader.bytes()
+        if (links.length > 0) linksBeforeData = true
+      } else if (field === 2) {
+        if (linksBeforeData) {
+          throw new UnixFSError(
+            'invalid-dag-pb',
+            'PBNode cannot interleave Links before and after Data'
+          )
+        }
+        const linkBytes = reader.bytes()
+        const linkEnd = reader.pos
+        reader.pos = linkEnd - linkBytes.length
+        links.push(decodeLink(reader, linkEnd))
+      } else {
         throw new UnixFSError(
           'invalid-dag-pb',
-          'PBNode cannot interleave Links before and after Data'
+          `PBNode has unexpected field number ${field}`
         )
       }
-      links.push(decodeLink(reader.readBytes()))
-    } else {
-      throw new UnixFSError(
-        'invalid-dag-pb',
-        `PBNode has unexpected field number ${field}`
-      )
     }
+  } catch (error) {
+    mapProtobufError(error)
   }
 
   return data === undefined ? { links } : { data, links }

@@ -1,7 +1,7 @@
 /**
- * `@filecoin-project/unixfs`: zero-dependency strict protobuf wire primitives,
- * UnixFS v1 and DAG-PB codecs, CIDv0/CIDv1 helpers, Murmur3-x64-128 and HAMT
- * sharding, and the IPIP-499 `unixfs-v1-2025` importer.
+ * `@filecoin-project/unixfs`: strict protobuf wire helpers, UnixFS v1 and
+ * DAG-PB codecs, CIDv0/CIDv1 helpers, Murmur3-x64-128 and HAMT sharding, and
+ * the IPIP-499 `unixfs-v1-2025` importer.
  *
  * @see https://specs.ipfs.tech/unixfs/
  * @see https://ipld.io/specs/codecs/dag-pb/spec/

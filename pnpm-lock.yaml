@@ -57,6 +57,15 @@ catalogs:
     cn:
       specifier: 0.5.2
       version: 0.5.2
+    iso-base:
+      specifier: ^5.0.0
+      version: 5.0.0
+    iso-hash:
+      specifier: ^0.2.0
+      version: 0.2.0
+    iso-protobuf:
+      specifier: ^0.2.0
+      version: 0.2.0
     lucide-react:
       specifier: 1.94.0
       version: 1.94.0
@@ -557,6 +566,16 @@ importers:
         version: 4.6.7
 
   packages/unixfs:
+    dependencies:
+      iso-base:
+        specifier: 'catalog:'
+        version: 5.0.0
+      iso-hash:
+        specifier: 'catalog:'
+        version: 0.2.0
+      iso-protobuf:
+        specifier: 'catalog:'
+        version: 0.2.0
     devDependencies:
       '@ipld/dag-pb':
         specifier: ^4.2.0
@@ -3328,8 +3347,17 @@ packages:
   iso-base@4.4.0:
     resolution: {integrity: sha512-W4BJbRDBi66wcBFJ23ZlGnFOZ874CIut4y9PlsScMSYu7ckCX+MWNAaEoE0efTSYDoVEn1qy0FDVSjE8q0ieHw==}
 
+  iso-base@5.0.0:
+    resolution: {integrity: sha512-KWZTqD/WVIgStcRmHsq+ObvuIyqI4QNnoB7dri9tCjy4YX0ccV/ATEcchBdlbMJBlfglPBmwUONdU9/rGWnRbA==}
+
   iso-conf@1.0.0:
     resolution: {integrity: sha512-zReeNnX3YB/3LV4nB/3qPGpAGaf5wqEYfigZAWq/fRqhBtQmQq/ymdbFfDE6XErO9ZU/0rmjLxsYGQhs9zP75w==}
+
+  iso-hash@0.2.0:
+    resolution: {integrity: sha512-3zNFLo5z6UbpcWRfQAsQ0s8rqBWkOmEAwyTFY4lzjPXXofipUesU3MGZHee3lL4XjzyTc1bJ6JYnfnerzDHpLw==}
+
+  iso-protobuf@0.2.0:
+    resolution: {integrity: sha512-s82XH/QMXHhR73BTYg0bJ9RbenB9d/IUUR2M/B12/JLkFjZYGX5aZw1HsHYOUFlOxuTNyowQImDCR3Xi5Hk8rg==}
 
   iso-web@4.0.0:
     resolution: {integrity: sha512-VHaDNWgJNi2tzq1bi88azwQHeE6CtoHsANYwLvmAV3E2+gNq4JYTfZZqfeOPEtmS4ckdfmNObsToNw7c6F9vYw==}
@@ -7326,10 +7354,16 @@ snapshots:
     dependencies:
       bigint-mod-arith: 3.3.1
 
+  iso-base@5.0.0: {}
+
   iso-conf@1.0.0:
     dependencies:
       '@standard-schema/spec': 1.1.0
       iso-base: 4.4.0
+
+  iso-hash@0.2.0: {}
+
+  iso-protobuf@0.2.0: {}
 
   iso-web@4.0.0:
     dependencies:

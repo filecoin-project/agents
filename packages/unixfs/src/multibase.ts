@@ -1,12 +1,14 @@
 /**
- * Zero-dependency strict multibase codecs for base32 (RFC 4648 lowercase,
- * unpadded), base36 (`[0-9a-z]`), and base58btc.
+ * Strict multibase codecs for base32 (RFC 4648 lowercase, unpadded), base36
+ * (`[0-9a-z]`), and base58btc, backed by `iso-base`.
  *
  * @see https://github.com/multiformats/multibase
  * @see https://datatracker.ietf.org/doc/html/rfc4648#section-6
  * @module
  */
 
+import { base36, base58btc } from 'iso-base/base-x'
+import { base32lower } from 'iso-base/rfc4648'
 import { UnixFSError } from './errors.ts'
 
 /** Multibase prefix for RFC 4648 lowercase base32 without padding. */
@@ -21,23 +23,6 @@ export const BASE58BTC_PREFIX = 'z'
 /** Supported multibase encoding names. */
 export type MultibaseName = 'base32' | 'base36' | 'base58btc'
 
-const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
-const BASE36_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz'
-const BASE58_ALPHABET =
-  '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
-
-function buildLookupTable(alphabet: string): Uint8Array {
-  const table = new Uint8Array(128).fill(255)
-  for (let i = 0; i < alphabet.length; i++) {
-    table[alphabet.charCodeAt(i)] = i
-  }
-  return table
-}
-
-const BASE32_TABLE = buildLookupTable(BASE32_ALPHABET)
-const BASE36_TABLE = buildLookupTable(BASE36_ALPHABET)
-const BASE58_TABLE = buildLookupTable(BASE58_ALPHABET)
-
 /**
  * Encode `bytes` as RFC 4648 lowercase base32 without padding or multibase
  * prefix.
@@ -46,22 +31,7 @@ const BASE58_TABLE = buildLookupTable(BASE58_ALPHABET)
  * @see https://datatracker.ietf.org/doc/html/rfc4648#section-6
  */
 export function encodeBase32(bytes: Uint8Array): string {
-  if (bytes.length === 0) return ''
-  let out = ''
-  let bits = 0
-  let value = 0
-  for (let i = 0; i < bytes.length; i++) {
-    value = (value << 8) | (bytes[i] as number)
-    bits += 8
-    while (bits >= 5) {
-      bits -= 5
-      out += BASE32_ALPHABET[(value >>> bits) & 0x1f]
-    }
-  }
-  if (bits > 0) {
-    out += BASE32_ALPHABET[(value << (5 - bits)) & 0x1f]
-  }
-  return out
+  return base32lower.encode(bytes)
 }
 
 /**
@@ -74,108 +44,13 @@ export function encodeBase32(bytes: Uint8Array): string {
  * @see https://datatracker.ietf.org/doc/html/rfc4648#section-6
  */
 export function decodeBase32(text: string): Uint8Array {
-  if (text.length === 0) return new Uint8Array(0)
-  const out = new Uint8Array((text.length * 5) >>> 3)
-  let bits = 0
-  let value = 0
-  let written = 0
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    if (code > 127) {
-      throw new UnixFSError(
-        'invalid-multibase',
-        `Invalid base32 character at index ${i}`
-      )
-    }
-    const digit = BASE32_TABLE[code] as number
-    if (digit === 255) {
-      throw new UnixFSError(
-        'invalid-multibase',
-        `Invalid base32 character at index ${i}`
-      )
-    }
-    value = (value << 5) | digit
-    bits += 5
-    if (bits >= 8) {
-      bits -= 8
-      out[written++] = (value >>> bits) & 0xff
-      value &= (1 << bits) - 1
-    }
+  try {
+    return base32lower.decode(text)
+  } catch (error) {
+    throw new UnixFSError('invalid-multibase', 'Invalid base32 encoding', {
+      cause: error,
+    })
   }
-  if (bits >= 5 || value !== 0) {
-    throw new UnixFSError('invalid-multibase', 'Non-canonical base32 encoding')
-  }
-  return out
-}
-
-function encodeBaseX(bytes: Uint8Array, alphabet: string): string {
-  if (bytes.length === 0) return ''
-  const base = alphabet.length
-  const leader = alphabet[0] as string
-  let zeros = 0
-  while (zeros < bytes.length && bytes[zeros] === 0) zeros++
-  const digits: number[] = []
-  for (let i = zeros; i < bytes.length; i++) {
-    let carry = bytes[i] as number
-    for (let j = 0; j < digits.length; j++) {
-      carry += (digits[j] as number) << 8
-      digits[j] = carry % base
-      carry = Math.floor(carry / base)
-    }
-    while (carry > 0) {
-      digits.push(carry % base)
-      carry = Math.floor(carry / base)
-    }
-  }
-  let out = leader.repeat(zeros)
-  for (let i = digits.length - 1; i >= 0; i--) {
-    out += alphabet[digits[i] as number]
-  }
-  return out
-}
-
-function decodeBaseX(
-  text: string,
-  table: Uint8Array,
-  base: number,
-  leader: string,
-  name: string
-): Uint8Array {
-  if (text.length === 0) return new Uint8Array(0)
-  let zeros = 0
-  while (zeros < text.length && text[zeros] === leader) zeros++
-  const bytes: number[] = []
-  for (let i = zeros; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    if (code > 127) {
-      throw new UnixFSError(
-        'invalid-multibase',
-        `Invalid ${name} character at index ${i}`
-      )
-    }
-    const digit = table[code] as number
-    if (digit === 255) {
-      throw new UnixFSError(
-        'invalid-multibase',
-        `Invalid ${name} character at index ${i}`
-      )
-    }
-    let carry = digit
-    for (let j = 0; j < bytes.length; j++) {
-      carry += (bytes[j] as number) * base
-      bytes[j] = carry & 0xff
-      carry >>>= 8
-    }
-    while (carry > 0) {
-      bytes.push(carry & 0xff)
-      carry >>>= 8
-    }
-  }
-  const out = new Uint8Array(zeros + bytes.length)
-  for (let i = 0; i < bytes.length; i++) {
-    out[zeros + i] = bytes[bytes.length - 1 - i] as number
-  }
-  return out
 }
 
 /**
@@ -186,7 +61,7 @@ function decodeBaseX(
  * @see https://github.com/multiformats/multibase
  */
 export function encodeBase36(bytes: Uint8Array): string {
-  return encodeBaseX(bytes, BASE36_ALPHABET)
+  return base36.encode(bytes)
 }
 
 /**
@@ -198,7 +73,13 @@ export function encodeBase36(bytes: Uint8Array): string {
  * @see https://github.com/multiformats/multibase
  */
 export function decodeBase36(text: string): Uint8Array {
-  return decodeBaseX(text, BASE36_TABLE, 36, '0', 'base36')
+  try {
+    return base36.decode(text)
+  } catch (error) {
+    throw new UnixFSError('invalid-multibase', 'Invalid base36 encoding', {
+      cause: error,
+    })
+  }
 }
 
 /**
@@ -209,7 +90,7 @@ export function decodeBase36(text: string): Uint8Array {
  * @see https://github.com/multiformats/multibase
  */
 export function encodeBase58(bytes: Uint8Array): string {
-  return encodeBaseX(bytes, BASE58_ALPHABET)
+  return base58btc.encode(bytes)
 }
 
 /**
@@ -221,7 +102,13 @@ export function encodeBase58(bytes: Uint8Array): string {
  * @see https://github.com/multiformats/multibase
  */
 export function decodeBase58(text: string): Uint8Array {
-  return decodeBaseX(text, BASE58_TABLE, 58, '1', 'base58btc')
+  try {
+    return base58btc.decode(text)
+  } catch (error) {
+    throw new UnixFSError('invalid-multibase', 'Invalid base58btc encoding', {
+      cause: error,
+    })
+  }
 }
 
 /**
