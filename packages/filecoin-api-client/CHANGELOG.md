@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/filecoin-project/agents/compare/filecoin-api-client-v0.7.0...filecoin-api-client-v0.7.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **filecoin-api-client:** regenerate schema for 503 retrieval responses ([fc8958f](https://github.com/filecoin-project/agents/commit/fc8958f8ce162be6b679c6b8ec2fa40972689be2))
+
 ## [0.7.0](https://github.com/filecoin-project/agents/compare/filecoin-api-client-v0.6.0...filecoin-api-client-v0.7.0) (2026-12-15)
 
 
