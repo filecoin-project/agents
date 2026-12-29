@@ -19,7 +19,7 @@ import {
   writeVarint,
 } from '@filecoin-project/unixfs'
 import { CborError, decode as cborDecode } from 'iso-cbor'
-import { CID_TAG, CidLink, encode as dagCborEncode } from 'iso-cbor/dag'
+import { CID_TAG, encode as dagCborEncode } from 'iso-cbor/dag'
 import { headLength } from 'iso-cbor/primitives'
 import { CarError } from './errors.ts'
 import { readCarVarint } from './section.ts'
@@ -44,7 +44,22 @@ class DecodedRoot {
   }
 }
 
-const HEADER_DECODE_OPTIONS = {
+const HEADER_ENCODE_OPTIONS = Object.freeze({
+  encodeCid(value: unknown): Uint8Array | undefined {
+    if (value instanceof Uint8Array) return value
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      'bytes' in value &&
+      (value as { bytes?: unknown }).bytes instanceof Uint8Array
+    ) {
+      return (value as { bytes: Uint8Array }).bytes
+    }
+    return undefined
+  },
+})
+
+const HEADER_DECODE_OPTIONS = Object.freeze({
   useMaps: false,
   strictIntegers: true,
   rejectDuplicateKeys: true,
@@ -59,7 +74,7 @@ const HEADER_DECODE_OPTIONS = {
   decodeBignumTags: false,
   allowUnknownTags: false,
   maxDepth: 8,
-  tags: {
+  tags: Object.freeze({
     [CID_TAG]: (value: unknown): DecodedRoot => {
       if (!(value instanceof Uint8Array) || value.length < 2) {
         throw new CarError(
@@ -81,8 +96,8 @@ const HEADER_DECODE_OPTIONS = {
         })
       }
     },
-  },
-} as const
+  }),
+})
 
 /**
  * Validate that a decoded CARv1 header CBOR body length is non-zero and
@@ -134,11 +149,7 @@ export function carHeaderLength(roots: readonly CidInput[]): number {
  * @param roots - Root CIDs (or raw CID bytes).
  */
 export function encodeCarHeader(roots: readonly CidInput[]): Uint8Array {
-  const links = new Array<CidLink>(roots.length)
-  for (let i = 0; i < roots.length; i++) {
-    links[i] = new CidLink(toCidBytes(roots[i] as CidInput))
-  }
-  const body = dagCborEncode({ roots: links, version: 1 })
+  const body = dagCborEncode({ roots, version: 1 }, HEADER_ENCODE_OPTIONS)
   const prefixLen = varintLength(body.length)
   const out = new Uint8Array(prefixLen + body.length)
   writeVarint(out, 0, body.length)
