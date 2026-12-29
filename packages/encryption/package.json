@@ -54,7 +54,8 @@
     "@filecoin-project/car": "workspace:^",
     "@filecoin-project/unixfs": "workspace:^",
     "@filoz/keysmith": "^0.3.1",
-    "filecoin-encryption-envelope": "^0.1.2"
+    "filecoin-encryption-envelope": "^0.1.2",
+    "iso-base": "catalog:"
   },
   "peerDependencies": {
     "viem": "^2.58.8"
