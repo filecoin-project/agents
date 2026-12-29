@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { RetrievalError } from '../src/ipfs/errors.ts'
 import { Gateway, type OpenFile } from '../src/ipfs/gateway.ts'
 import { blockKey, Network } from '../src/ipfs/network.ts'
+import { gatewayOrigin } from '../src/ipfs/routing.ts'
 import { CarIndexer } from '../src/piece/car-index.ts'
 import {
   type PieceSource,
@@ -354,6 +355,25 @@ describe('piece lookup', () => {
     expect(providerBase('https://user:pass@sp.example')).toBeUndefined()
     expect(providerBase('javascript:alert(1)')).toBeUndefined()
     expect(providerBase('sp.example')).toBeUndefined()
+    expect(providerBase('https://127.0.0.1/')).toBeUndefined()
+    expect(providerBase('https://169.254.169.254/')).toBeUndefined()
+    expect(providerBase('https://[::1]/')).toBeUndefined()
+    expect(providerBase('https://[::ffff:127.0.0.1]/')).toBeUndefined()
+    expect(providerBase('https://localhost/')).toBeUndefined()
+    expect(providerBase('https://sub.localhost/')).toBeUndefined()
+    expect(providerBase('http://127.0.0.1:8080/', true)).toBe(
+      'http://127.0.0.1:8080'
+    )
+    expect(gatewayOrigin('/dns/sp.example/tcp/443/https')).toBe(
+      'https://sp.example'
+    )
+    expect(gatewayOrigin('/dns/127.0.0.1/tcp/443/https')).toBeUndefined()
+    expect(gatewayOrigin('/dns/169.254.169.254/tcp/443/https')).toBeUndefined()
+    expect(gatewayOrigin('/dns/[::1]/tcp/443/https')).toBeUndefined()
+    expect(gatewayOrigin('/dns/localhost/tcp/443/https')).toBeUndefined()
+    expect(gatewayOrigin('/ip4/127.0.0.1/tcp/8080/http', true)).toBe(
+      'http://127.0.0.1:8080'
+    )
   })
 })
 

@@ -10,10 +10,10 @@
  */
 
 import { type Cid, parseCid } from '@filecoin-project/unixfs/cid'
+import { LRUCache } from 'iso-web/lru'
 import { clampTtl, type DnsLink, resolveDnsLink } from '../ipfs/dnslink.ts'
 import { RetrievalError } from '../ipfs/errors.ts'
 import type { ByteStore } from '../ipfs/network.ts'
-import { evictOldest } from '../shared/cache.ts'
 import { DNS_RESOLVERS } from '../shared/config.ts'
 import type { Root } from './http.ts'
 
@@ -28,7 +28,7 @@ let link: { root: Root; ttl: number; at: number } | undefined
 let linkRefresh: Promise<Root> | undefined
 
 /** The root each open page was loaded from, by client id. */
-const bound = new Map<string, Root>()
+const bound = new LRUCache<Root>({ max: MAX_BOUND_CLIENTS })
 
 /** Whether a value is a list of path segments. */
 const isPath = (value: unknown): value is string[] =>
@@ -41,9 +41,7 @@ const noAnswer = (error: unknown): boolean =>
 /** Remember the root a page's document came from, keeping at most {@link MAX_BOUND_CLIENTS} entries. */
 function bind(clientId: string, root: Root): void {
   if (clientId === '') return
-  bound.delete(clientId)
   bound.set(clientId, root)
-  evictOldest(bound, MAX_BOUND_CLIENTS)
 }
 
 /** Keep a DNS-confirmed answer in memory and in the store for offline fallback. */

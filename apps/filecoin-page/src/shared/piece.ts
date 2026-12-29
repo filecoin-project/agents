@@ -14,6 +14,7 @@
 
 import { type Cid, createCidV1, RAW_CODEC } from '@filecoin-project/unixfs/cid'
 import { decodeBase36, encodeBase36 } from '@filecoin-project/unixfs/multibase'
+import { tryDecode } from 'iso-base/varint'
 
 /** The multihash code of `fr32-sha2-256-trunc254-padded-binary-tree`, which a PieceCID v2 uses. */
 const PIECE_MULTIHASH = 0x1011
@@ -43,20 +44,15 @@ export interface Piece {
 /** A storage provider's number in the Filecoin API, as `?provider=` can carry it. */
 export const PROVIDER_ID = /^\d{1,20}$/
 
-/** Read an unsigned varint. Returns the value and its length, or `undefined` when it is not minimal or too long. */
+/** Read a minimal unsigned varint, or return `undefined` when it is incomplete, non-minimal, or too long. */
 function readVarint(
   bytes: Uint8Array
 ): [value: number, length: number] | undefined {
-  let value = 0
-  for (let index = 0; index < 8; index++) {
-    const byte = bytes[index]
-    if (byte == null) return undefined
-    value += (byte & 0x7f) * 2 ** (7 * index)
-    if ((byte & 0x80) === 0)
-      // A final zero byte after the first is a longer spelling of the same number.
-      return index > 0 && byte === 0 ? undefined : [value, index + 1]
+  try {
+    return tryDecode(bytes, 0)
+  } catch {
+    return undefined
   }
-  return undefined
 }
 
 /** What a digest of the piece multihash says, or `undefined` when it is not well formed. */

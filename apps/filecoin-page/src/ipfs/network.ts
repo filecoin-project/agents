@@ -23,7 +23,8 @@ import {
   DAG_PB_CODEC,
 } from '@filecoin-project/unixfs/cid'
 import { encodeMultibase } from '@filecoin-project/unixfs/multibase'
-import { evictOldest } from '../shared/cache.ts'
+import { concat } from 'iso-base/utils'
+import { LRUCache } from 'iso-web/lru'
 import { MAX_SECTION_BYTES, readCar } from './car.ts'
 import { RetrievalError } from './errors.ts'
 import { findProviders, MAX_PROVIDERS } from './routing.ts'
@@ -219,7 +220,9 @@ interface StoredProviders {
 export class Network {
   readonly #options: NetworkOptions
   readonly #fetch: typeof fetch
-  readonly #providers = new Map<string, { providers: Providers; at: number }>()
+  readonly #providers = new LRUCache<{ providers: Providers; at: number }>({
+    max: MAX_ROOTS,
+  })
   /** Gateway origins tried after all listed providers fail. */
   readonly fallbacks: readonly string[]
   /** Blocks in memory. */
@@ -287,9 +290,7 @@ export class Network {
 
   /** Keep a root's provider list, and drop the oldest list past {@link MAX_ROOTS}. */
   #remember(key: string, providers: Providers, at = Date.now()): void {
-    this.#providers.delete(key)
     this.#providers.set(key, { providers, at })
-    evictOldest(this.#providers, MAX_ROOTS)
   }
 
   /**
@@ -498,13 +499,7 @@ async function readLimited(
     chunks.push(value)
   }
   if (chunks.length === 1) return chunks[0] as Uint8Array
-  const out = new Uint8Array(length)
-  let filled = 0
-  for (const chunk of chunks) {
-    out.set(chunk, filled)
-    filled += chunk.length
-  }
-  return out
+  return concat(chunks, length)
 }
 
 /** An open CAR response and the provider it comes from. */

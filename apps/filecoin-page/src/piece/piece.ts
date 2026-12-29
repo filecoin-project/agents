@@ -17,10 +17,10 @@
 
 import { type Cid, sha256 } from '@filecoin-project/unixfs/cid'
 import { create as createHasher } from '@hugomrdias/commp-wasm'
+import { LRUCache } from 'iso-web/lru'
 import { RetrievalError } from '../ipfs/errors.ts'
 import { type ByteStore, blockKey } from '../ipfs/network.ts'
 import { equalBytes, inlineBytes } from '../ipfs/verify.ts'
-import { evictOldest } from '../shared/cache.ts'
 import { looksEncrypted, typeFromBytes } from '../shared/media.ts'
 import type { Piece } from '../shared/piece.ts'
 import { type BlockPlace, CarIndexer } from './car-index.ts'
@@ -208,7 +208,7 @@ export class VerifiedPiece {
   readonly #digests: readonly Uint8Array[]
   readonly #index: ReadonlyMap<string, BlockPlace>
   readonly #damaged: () => void
-  readonly #recent = new Map<number, Uint8Array>()
+  readonly #recent = new LRUCache<Uint8Array>({ max: RECENT_CHUNKS })
 
   /** @internal */
   constructor(parts: {
@@ -247,7 +247,8 @@ export class VerifiedPiece {
 
   /** One stored chunk, checked against the SHA-256 taken when the piece was verified. */
   async #chunk(index: number): Promise<Uint8Array> {
-    const recent = this.#recent.get(index)
+    const recentKey = String(index)
+    const recent = this.#recent.get(recentKey)
     if (recent != null) return recent
     const stored = await this.#store
       .get(`chunk/${this.#id}/${index}`)
@@ -264,8 +265,7 @@ export class VerifiedPiece {
         'The copy of the piece in this browser changed after it was checked. Reload to fetch it again.'
       )
     }
-    this.#recent.set(index, stored)
-    evictOldest(this.#recent, RECENT_CHUNKS)
+    this.#recent.set(recentKey, stored)
     return stored
   }
 

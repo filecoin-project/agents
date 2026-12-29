@@ -12,6 +12,7 @@
  */
 
 import type { Cid } from '@filecoin-project/unixfs/cid'
+import { isIp, isPublic } from 'iso-ip-codec'
 import { type PeerRecord, peerOrigins, providersUrl } from '../ipfs/routing.ts'
 
 /** The Filecoin networks a piece can be stored on. */
@@ -91,6 +92,19 @@ export function providerBase(
   if (url.protocol !== 'https:' && !(allowHttp && url.protocol === 'http:'))
     return undefined
   if (url.username !== '' || url.password !== '') return undefined
+  if (!allowHttp) {
+    const bare =
+      url.hostname.startsWith('[') && url.hostname.endsWith(']')
+        ? url.hostname.slice(1, -1)
+        : url.hostname
+    if (
+      bare === 'localhost' ||
+      bare.endsWith('.localhost') ||
+      (isIp(bare) && !isPublic(bare))
+    ) {
+      return undefined
+    }
+  }
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 

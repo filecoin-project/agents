@@ -6,10 +6,10 @@
  * @module
  */
 
+import { LRUCache } from 'iso-web/lru'
 import { RetrievalError } from '../ipfs/errors.ts'
 import type { Gateway } from '../ipfs/gateway.ts'
 import { asksDownload, pathSegments, type Site } from '../shared/address.ts'
-import { evictOldest } from '../shared/cache.ts'
 import { viewerKind } from '../shared/media.ts'
 import type { Stat, StatReply } from '../shared/protocol.ts'
 import {
@@ -34,10 +34,12 @@ import { shell } from './shell.ts'
 const MAX_RULE_ROOTS = 8
 
 /** The `_redirects` rules of each site root, by {@link ruleKey}: `undefined` for a root without the file. */
-const ruleBook = new Map<string, Promise<RedirectRule[] | undefined>>()
+const ruleBook = new LRUCache<Promise<RedirectRule[] | undefined>>({
+  max: MAX_RULE_ROOTS,
+})
 
 /** Whether each site root has a `_redirects` file, by {@link ruleKey}. */
-const ruleFiles = new Map<string, Promise<boolean>>()
+const ruleFiles = new LRUCache<Promise<boolean>>({ max: MAX_RULE_ROOTS })
 
 /** The key of a site root in {@link ruleBook} and {@link ruleFiles}. */
 const ruleKey = ({ cid, base }: Root): string =>
@@ -60,7 +62,6 @@ export function hasRulesFile(gateway: Gateway, root: Root): Promise<boolean> {
         return true
       })
     ruleFiles.set(key, found)
-    evictOldest(ruleFiles, MAX_RULE_ROOTS)
   }
   return found
 }
@@ -132,7 +133,6 @@ function siteRules(
       throw error
     })
     ruleBook.set(key, rules)
-    evictOldest(ruleBook, MAX_RULE_ROOTS)
   }
   return rules
 }
