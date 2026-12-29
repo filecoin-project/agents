@@ -1,6 +1,6 @@
 # `@filecoin-project/car`
 
-Strict CARv1 header codec, section framing, streaming reader, incremental push-based block indexer, and writer built on `@filecoin-project/unixfs`. It runs in Node.js, browsers, and Cloudflare Workers without `@ipld/car`, `@ipld/dag-cbor`, or `cborg`.
+Strict CARv1 header codec, section framing, streaming reader, incremental push-based block indexer, and writer built on `@filecoin-project/unixfs` and `iso-cbor`. It runs in Node.js, browsers, and Cloudflare Workers without `@ipld/car`, `@ipld/dag-cbor`, or `cborg`.
 
 ## Subpath exports
 

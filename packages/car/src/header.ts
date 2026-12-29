@@ -1,9 +1,9 @@
 /**
- * Zero-dependency canonical DAG-CBOR codec for CARv1 headers
- * (`{ roots: Cid[], version: 1 }`).
+ * Canonical DAG-CBOR codec for CARv1 headers (`{ roots: Cid[], version: 1 }`)
+ * backed by `iso-cbor`.
  *
- * Replaces `@ipld/dag-cbor` and `cborg` for CARv1 framing while matching
- * deterministic DAG-CBOR byte-for-byte.
+ * Matches deterministic DAG-CBOR byte-for-byte without `@ipld/dag-cbor` or
+ * `cborg`.
  *
  * @see https://ipld.io/specs/transport/car/carv1/#header
  * @see https://ipld.io/specs/codecs/dag-cbor/spec/
@@ -18,6 +18,9 @@ import {
   varintLength,
   writeVarint,
 } from '@filecoin-project/unixfs'
+import { CborError, decode as cborDecode } from 'iso-cbor'
+import { CID_TAG, CidLink, encode as dagCborEncode } from 'iso-cbor/dag'
+import { headLength } from 'iso-cbor/primitives'
 import { CarError } from './errors.ts'
 import { readCarVarint } from './section.ts'
 
@@ -32,63 +35,54 @@ export interface CarHeader {
   readonly roots: readonly Cid[]
 }
 
-// Canonical DAG-CBOR byte sequences for map key literals.
-// In DAG-CBOR deterministic order, shorter strings sort first: "roots" (5) before "version" (7).
-const KEY_ROOTS = new Uint8Array([0x65, 0x72, 0x6f, 0x6f, 0x74, 0x73]) // "roots"
-const KEY_VERSION = new Uint8Array([
-  0x67, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e,
-]) // "version"
+/** Private marker distinguishing a decoded CBOR tag-42 CID from arbitrary values. */
+class DecodedRoot {
+  readonly cid: Cid
 
-/** Byte length of a CBOR initial byte + argument for a non-negative uint32. */
-function cborHeadLength(value: number): number {
-  if (value < 24) return 1
-  if (value < 0x100) return 2
-  if (value < 0x10000) return 3
-  return 5
-}
-
-/** Write a CBOR major type + unsigned uint32 argument, returning the next offset. */
-function writeCborHead(
-  target: Uint8Array,
-  offset: number,
-  major: number,
-  value: number
-): number {
-  const high = major << 5
-  if (value < 24) {
-    target[offset] = high | value
-    return offset + 1
+  constructor(cid: Cid) {
+    this.cid = cid
   }
-  if (value < 0x100) {
-    target[offset] = high | 24
-    target[offset + 1] = value
-    return offset + 2
-  }
-  if (value < 0x10000) {
-    target[offset] = high | 25
-    target[offset + 1] = value >>> 8
-    target[offset + 2] = value & 0xff
-    return offset + 3
-  }
-  target[offset] = high | 26
-  target[offset + 1] = (value >>> 24) & 0xff
-  target[offset + 2] = (value >>> 16) & 0xff
-  target[offset + 3] = (value >>> 8) & 0xff
-  target[offset + 4] = value & 0xff
-  return offset + 5
 }
 
-/** CBOR byte length of one DAG-CBOR tag-42 root CID (`0xd8 0x2a || bstr(0x00 || cid)`). */
-function cborRootLength(cidByteLen: number): number {
-  const taggedLen = 1 + cidByteLen // 0x00 multibase prefix + cid bytes
-  return 2 + cborHeadLength(taggedLen) + taggedLen
-}
-
-/** Base CBOR byte length of `{ roots: [...], version: 1 }` excluding root items. */
-function cborHeaderBaseLength(rootCount: number): number {
-  // 0xa2 (1) + "roots" (6) + array head + "version" (8) + 0x01 (1)
-  return 1 + 6 + cborHeadLength(rootCount) + 8 + 1
-}
+const HEADER_DECODE_OPTIONS = {
+  useMaps: false,
+  strictIntegers: true,
+  rejectDuplicateKeys: true,
+  checkCanonicalOrder: false,
+  rejectInvalidUtf8: true,
+  allowIndefinite: false,
+  allowUndefined: false,
+  allowSimpleValues: false,
+  allowNaN: false,
+  allowInfinity: false,
+  allowBigInt: true,
+  decodeBignumTags: false,
+  allowUnknownTags: false,
+  maxDepth: 8,
+  tags: {
+    [CID_TAG]: (value: unknown): DecodedRoot => {
+      if (!(value instanceof Uint8Array) || value.length < 2) {
+        throw new CarError(
+          'invalid-header',
+          'CAR header CID tag 42 must wrap a non-empty byte string'
+        )
+      }
+      if (value[0] !== 0x00) {
+        throw new CarError(
+          'invalid-header',
+          'DAG-CBOR CID tag 42 must begin with identity multibase prefix 0x00'
+        )
+      }
+      try {
+        return new DecodedRoot(decodeCid(new Uint8Array(value.subarray(1))))
+      } catch (error) {
+        throw new CarError('invalid-cid', 'Invalid CID in CAR header roots', {
+          cause: error,
+        })
+      }
+    },
+  },
+} as const
 
 /**
  * Validate that a decoded CARv1 header CBOR body length is non-zero and
@@ -121,9 +115,12 @@ export function assertHeaderLength(
  * @param roots - Root CIDs (or raw CID bytes).
  */
 export function carHeaderLength(roots: readonly CidInput[]): number {
-  let bodyLen = cborHeaderBaseLength(roots.length)
+  // 0xa2 (1) + "roots" (6) + array head + "version" (8) + 0x01 (1)
+  let bodyLen = 1 + 6 + headLength(roots.length) + 8 + 1
   for (let i = 0; i < roots.length; i++) {
-    bodyLen += cborRootLength(toCidBytes(roots[i] as CidInput).length)
+    const taggedLen = 1 + toCidBytes(roots[i] as CidInput).length
+    // tag 42 (2 bytes: 0xd8 0x2a) + bstr head + 0x00 + cid bytes
+    bodyLen += 2 + headLength(taggedLen) + taggedLen
   }
   return varintLength(bodyLen) + bodyLen
 }
@@ -137,84 +134,16 @@ export function carHeaderLength(roots: readonly CidInput[]): number {
  * @param roots - Root CIDs (or raw CID bytes).
  */
 export function encodeCarHeader(roots: readonly CidInput[]): Uint8Array {
-  const cidBytesList = new Array<Uint8Array>(roots.length)
-  let bodyLen = cborHeaderBaseLength(roots.length)
+  const links = new Array<CidLink>(roots.length)
   for (let i = 0; i < roots.length; i++) {
-    const cidBytes = toCidBytes(roots[i] as CidInput)
-    cidBytesList[i] = cidBytes
-    bodyLen += cborRootLength(cidBytes.length)
+    links[i] = new CidLink(toCidBytes(roots[i] as CidInput))
   }
-  const prefixLen = varintLength(bodyLen)
-  const out = new Uint8Array(prefixLen + bodyLen)
-
-  let pos = writeVarint(out, 0, bodyLen)
-  out[pos++] = 0xa2 // map(2)
-  out.set(KEY_ROOTS, pos)
-  pos += KEY_ROOTS.length
-  pos = writeCborHead(out, pos, 4, cidBytesList.length)
-  for (let i = 0; i < cidBytesList.length; i++) {
-    const cidBytes = cidBytesList[i] as Uint8Array
-    out[pos++] = 0xd8 // tag (1-byte arg)
-    out[pos++] = 42 // DAG-CBOR CID tag 42
-    pos = writeCborHead(out, pos, 2, cidBytes.length + 1)
-    out[pos++] = 0x00 // identity multibase prefix required by DAG-CBOR tag 42
-    out.set(cidBytes, pos)
-    pos += cidBytes.length
-  }
-  out.set(KEY_VERSION, pos)
-  pos += KEY_VERSION.length
-  out[pos++] = 0x01 // uint(1)
+  const body = dagCborEncode({ roots: links, version: 1 })
+  const prefixLen = varintLength(body.length)
+  const out = new Uint8Array(prefixLen + body.length)
+  writeVarint(out, 0, body.length)
+  out.set(body, prefixLen)
   return out
-}
-
-interface CborCursor {
-  readonly bytes: Uint8Array
-  pos: number
-}
-
-/** Read a CBOR head (major type 0..7 and uint32 argument), rejecting indefinite or non-minimal encodings. */
-function readCborHead(cursor: CborCursor): { major: number; value: number } {
-  const { bytes } = cursor
-  if (cursor.pos >= bytes.length) {
-    throw new CarError('truncated', 'Unexpected end of CAR header')
-  }
-  const first = bytes[cursor.pos++] as number
-  const major = first >>> 5
-  const ai = first & 0x1f
-  if (ai < 24) return { major, value: ai }
-  if (ai > 26) {
-    throw new CarError(
-      'invalid-header',
-      'Unsupported CBOR additional info in CAR header'
-    )
-  }
-  const byteLen = 1 << (ai - 24)
-  if (cursor.pos + byteLen > bytes.length) {
-    throw new CarError('truncated', 'Unexpected end of CAR header')
-  }
-  let value = 0
-  for (let i = 0; i < byteLen; i++) {
-    value = value * 256 + (bytes[cursor.pos++] as number)
-  }
-  const minValue = ai === 24 ? 24 : ai === 25 ? 0x100 : 0x10000
-  if (value < minValue) {
-    throw new CarError('invalid-header', 'Non-minimal CBOR integer in header')
-  }
-  return { major, value }
-}
-
-/** Check whether `bytes[offset..offset+len]` equals ASCII `literal`. */
-function matchAscii(
-  bytes: Uint8Array,
-  offset: number,
-  len: number,
-  literal: string
-): boolean {
-  if (len !== literal.length) return false
-  for (let i = 0; i < len; i++) {
-    if (bytes[offset + i] !== literal.charCodeAt(i)) return false
-  }
-  return true
 }
 
 /**
@@ -228,131 +157,78 @@ function matchAscii(
  * @throws {CarError} `unsupported-version`, `invalid-header`, `invalid-cid`, or `truncated`.
  */
 export function decodeCarHeaderBody(body: Uint8Array): CarHeader {
-  const cursor: CborCursor = { bytes: body, pos: 0 }
-  const map = readCborHead(cursor)
-  if (map.major !== 5) {
+  let decoded: unknown
+  try {
+    decoded = cborDecode(body, HEADER_DECODE_OPTIONS)
+  } catch (error) {
+    if (error instanceof CarError) throw error
+    if (error instanceof CborError) {
+      throw new CarError(
+        error.code === 'truncated' ? 'truncated' : 'invalid-header',
+        error.message,
+        { cause: error }
+      )
+    }
+    throw error
+  }
+
+  if (
+    typeof decoded !== 'object' ||
+    decoded === null ||
+    Array.isArray(decoded) ||
+    decoded instanceof Uint8Array ||
+    decoded instanceof DecodedRoot
+  ) {
     throw new CarError('invalid-header', 'CAR header must be a CBOR map')
   }
 
-  let version: number | undefined
-  let roots: Cid[] | undefined
+  const record = decoded as Record<string, unknown>
 
-  for (let i = 0; i < map.value; i++) {
-    const keyHead = readCborHead(cursor)
-    if (keyHead.major !== 3) {
-      throw new CarError(
-        'invalid-header',
-        'CAR header map keys must be text strings'
-      )
-    }
-    const keyStart = cursor.pos
-    const keyEnd = keyStart + keyHead.value
-    if (keyEnd > body.length) {
-      throw new CarError('truncated', 'Unexpected end of CAR header key')
-    }
-    cursor.pos = keyEnd
+  if (!Object.hasOwn(record, 'version')) {
+    throw new CarError('invalid-header', 'CAR header is missing "version"')
+  }
+  const version = record.version
+  if (
+    (typeof version !== 'number' || !Number.isInteger(version)) &&
+    typeof version !== 'bigint'
+  ) {
+    throw new CarError(
+      'invalid-header',
+      'CAR header "version" must be an integer'
+    )
+  }
+  if (version !== 1) {
+    throw new CarError(
+      'unsupported-version',
+      `Invalid CAR version: ${version} (expected 1)`
+    )
+  }
 
-    if (matchAscii(body, keyStart, keyHead.value, 'version')) {
-      if (version !== undefined) {
-        throw new CarError(
-          'invalid-header',
-          'Duplicate "version" key in CAR header'
-        )
-      }
-      const val = readCborHead(cursor)
-      if (val.major === 0) {
-        version = val.value
-      } else if (val.major === 1) {
-        throw new CarError(
-          'unsupported-version',
-          `Invalid CAR version: ${-1 - val.value} (expected 1)`
-        )
-      } else {
-        throw new CarError(
-          'invalid-header',
-          'CAR header "version" must be an integer'
-        )
-      }
-      if (version !== 1) {
-        throw new CarError(
-          'unsupported-version',
-          `Invalid CAR version: ${version} (expected 1)`
-        )
-      }
-    } else if (matchAscii(body, keyStart, keyHead.value, 'roots')) {
-      if (roots !== undefined) {
-        throw new CarError(
-          'invalid-header',
-          'Duplicate "roots" key in CAR header'
-        )
-      }
-      const arr = readCborHead(cursor)
-      if (arr.major !== 4) {
-        throw new CarError(
-          'invalid-header',
-          'CAR header "roots" must be an array'
-        )
-      }
-      // Each DAG-CBOR tag-42 root needs at least 5 bytes (tag 42 + bstr head + 0x00 + CID).
-      if (arr.value * 5 > body.length - cursor.pos) {
-        throw new CarError('truncated', 'Unexpected end of CAR header roots')
-      }
-      roots = []
-      for (let r = 0; r < arr.value; r++) {
-        const tag = readCborHead(cursor)
-        if (tag.major !== 6 || tag.value !== 42) {
-          throw new CarError(
-            'invalid-header',
-            'CAR header roots must be DAG-CBOR tag 42 CIDs'
-          )
-        }
-        const bstr = readCborHead(cursor)
-        if (bstr.major !== 2 || bstr.value < 2) {
-          throw new CarError(
-            'invalid-header',
-            'CAR header CID tag 42 must wrap a non-empty byte string'
-          )
-        }
-        const start = cursor.pos
-        const end = start + bstr.value
-        if (end > body.length) {
-          throw new CarError(
-            'truncated',
-            'Unexpected end of CAR header root CID'
-          )
-        }
-        cursor.pos = end
-        if (body[start] !== 0x00) {
-          throw new CarError(
-            'invalid-header',
-            'DAG-CBOR CID tag 42 must begin with identity multibase prefix 0x00'
-          )
-        }
-        try {
-          roots.push(decodeCid(new Uint8Array(body.subarray(start + 1, end))))
-        } catch (error) {
-          throw new CarError('invalid-cid', 'Invalid CID in CAR header roots', {
-            cause: error,
-          })
-        }
-      }
-    } else {
+  for (const key of Object.keys(record)) {
+    if (key !== 'version' && key !== 'roots') {
       throw new CarError('invalid-header', 'Unexpected key in CARv1 header')
     }
   }
 
-  if (cursor.pos !== body.length) {
-    throw new CarError(
-      'invalid-header',
-      'Trailing bytes after CAR header CBOR map'
-    )
-  }
-  if (version === undefined) {
-    throw new CarError('invalid-header', 'CAR header is missing "version"')
-  }
-  if (roots === undefined) {
+  if (!Object.hasOwn(record, 'roots')) {
     throw new CarError('invalid-header', 'CAR header is missing "roots"')
   }
+  if (!Array.isArray(record.roots)) {
+    throw new CarError('invalid-header', 'CAR header "roots" must be an array')
+  }
+
+  const roots = new Array<Cid>(record.roots.length)
+  for (let i = 0; i < record.roots.length; i++) {
+    const item: unknown = record.roots[i]
+    if (!(item instanceof DecodedRoot)) {
+      throw new CarError(
+        'invalid-header',
+        'CAR header roots must be DAG-CBOR tag 42 CIDs'
+      )
+    }
+    roots[i] = item.cid
+  }
+
   return { version: 1, roots }
 }
 
