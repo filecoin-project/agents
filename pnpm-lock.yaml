@@ -58,11 +58,11 @@ catalogs:
       specifier: 0.5.2
       version: 0.5.2
     iso-base:
-      specifier: ^5.0.0
-      version: 5.0.0
+      specifier: ^5.0.1
+      version: 5.0.1
     iso-cbor:
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.2.1
+      version: 0.2.1
     iso-hash:
       specifier: ^0.2.0
       version: 0.2.0
@@ -70,8 +70,8 @@ catalogs:
       specifier: ^0.2.0
       version: 0.2.0
     iso-protobuf:
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.2.1
+      version: 0.2.1
     iso-web:
       specifier: ^5.1.1
       version: 5.1.1
@@ -169,7 +169,7 @@ importers:
         version: 5.0.3
       iso-base:
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.1
       iso-ip-codec:
         specifier: 'catalog:'
         version: 0.2.0
@@ -381,7 +381,7 @@ importers:
         version: 0.5.2
       iso-base:
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.1
       iso-ip-codec:
         specifier: 'catalog:'
         version: 0.2.0
@@ -475,7 +475,7 @@ importers:
         version: link:../unixfs
       iso-cbor:
         specifier: 'catalog:'
-        version: 0.2.0
+        version: 0.2.1
     devDependencies:
       '@ipld/car':
         specifier: 6.2.1
@@ -509,7 +509,7 @@ importers:
         version: 0.1.2
       iso-base:
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -599,13 +599,13 @@ importers:
     dependencies:
       iso-base:
         specifier: 'catalog:'
-        version: 5.0.0
+        version: 5.0.1
       iso-hash:
         specifier: 'catalog:'
         version: 0.2.0
       iso-protobuf:
         specifier: 'catalog:'
-        version: 0.2.0
+        version: 0.2.1
     devDependencies:
       '@ipld/dag-pb':
         specifier: ^4.2.0
@@ -3377,11 +3377,11 @@ packages:
   iso-base@4.4.0:
     resolution: {integrity: sha512-W4BJbRDBi66wcBFJ23ZlGnFOZ874CIut4y9PlsScMSYu7ckCX+MWNAaEoE0efTSYDoVEn1qy0FDVSjE8q0ieHw==}
 
-  iso-base@5.0.0:
-    resolution: {integrity: sha512-KWZTqD/WVIgStcRmHsq+ObvuIyqI4QNnoB7dri9tCjy4YX0ccV/ATEcchBdlbMJBlfglPBmwUONdU9/rGWnRbA==}
+  iso-base@5.0.1:
+    resolution: {integrity: sha512-WVJwpHpDtvVEQzSJln4P4Aew4lWm1U87gfjxKvR3Q3ZPpNYYpWh5JwZN/WvYNwV/TEmctvbmQuiDSpVZmHGSfQ==}
 
-  iso-cbor@0.2.0:
-    resolution: {integrity: sha512-wWyRRY19vPfAnEvdsiwer6YHrdpXojKRMF93kCe5Wv7zJc4NuVBbc5aKQ1LQzVNqP0m8ALppo/0q6qw80wR+OA==}
+  iso-cbor@0.2.1:
+    resolution: {integrity: sha512-hYmKeuW7kgPkF3Bp6kEenwHgbS3i3kqx7JEjEmdUeuqjCTPBBKg6lPxkRixy987MdmEOPUkwRjxc4nvh5VqDQQ==}
 
   iso-conf@1.0.0:
     resolution: {integrity: sha512-zReeNnX3YB/3LV4nB/3qPGpAGaf5wqEYfigZAWq/fRqhBtQmQq/ymdbFfDE6XErO9ZU/0rmjLxsYGQhs9zP75w==}
@@ -3392,8 +3392,8 @@ packages:
   iso-ip-codec@0.2.0:
     resolution: {integrity: sha512-hcZONKXmhlqkIM5VqwrIbIgAMivxVmRI+Y+P1rkcozwQ2aBN8J2M0eWNc0prz+iMbRcy44I3Xu/THv0PGx51iw==}
 
-  iso-protobuf@0.2.0:
-    resolution: {integrity: sha512-s82XH/QMXHhR73BTYg0bJ9RbenB9d/IUUR2M/B12/JLkFjZYGX5aZw1HsHYOUFlOxuTNyowQImDCR3Xi5Hk8rg==}
+  iso-protobuf@0.2.1:
+    resolution: {integrity: sha512-JFZzavjzbkHxsO22b7kvGuPn8T/0K4Lw7rE6qBMTe6hH1yjwPokQotL3hDf2pAHhsrqymD9V0X8cdUPLTKu31w==}
 
   iso-web@4.0.0:
     resolution: {integrity: sha512-VHaDNWgJNi2tzq1bi88azwQHeE6CtoHsANYwLvmAV3E2+gNq4JYTfZZqfeOPEtmS4ckdfmNObsToNw7c6F9vYw==}
@@ -7394,9 +7394,9 @@ snapshots:
     dependencies:
       bigint-mod-arith: 3.3.1
 
-  iso-base@5.0.0: {}
+  iso-base@5.0.1: {}
 
-  iso-cbor@0.2.0: {}
+  iso-cbor@0.2.1: {}
 
   iso-conf@1.0.0:
     dependencies:
@@ -7407,7 +7407,7 @@ snapshots:
 
   iso-ip-codec@0.2.0: {}
 
-  iso-protobuf@0.2.0: {}
+  iso-protobuf@0.2.1: {}
 
   iso-web@4.0.0:
     dependencies:
