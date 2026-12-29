@@ -1,3 +1,4 @@
+import { isIp } from 'iso-ip-codec'
 import type { RetrievalCid } from './cid.ts'
 import { ApiError, ipniUnavailable } from './errors.ts'
 
@@ -144,8 +145,10 @@ function usableProvider(
 /**
  * The https origin and `URL.host` of a DNS multiaddr, such as
  * `/dns/sp.example/tcp/443/https` or `/dns4/sp.example/tcp/8443/tls/http`, or
- * `undefined` for any other address. IP addresses rarely match a certificate,
- * and browsers block plain http from an https page, so both are skipped.
+ * `undefined` for any other address. IP addresses (including decimal, hex,
+ * and IPv6 literals hidden inside a `/dns/` label) rarely match a certificate
+ * and can target private networks, and browsers block plain http from an https
+ * page, so all of those are skipped.
  *
  * @see https://github.com/multiformats/multiaddr/blob/master/protocols.csv
  */
@@ -160,6 +163,13 @@ export function httpsOrigin(
   const [, host, port] = match
   try {
     const url = new URL(`https://${host}:${port}`)
+    const bare =
+      url.hostname.startsWith('[') && url.hostname.endsWith(']')
+        ? url.hostname.slice(1, -1)
+        : url.hostname
+    if (bare === 'localhost' || bare.endsWith('.localhost') || isIp(bare)) {
+      return undefined
+    }
     return { origin: url.origin, host: url.host }
   } catch {
     return undefined

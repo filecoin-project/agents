@@ -766,6 +766,13 @@ describe('GET /get/{cid}', () => {
       ],
       ['/dns/sp.example/tcp/80/http', undefined],
       ['/ip4/1.2.3.4/tcp/443/https', undefined],
+      ['/dns/127.0.0.1/tcp/443/https', undefined],
+      ['/dns/169.254.169.254/tcp/443/https', undefined],
+      ['/dns/2130706433/tcp/443/https', undefined],
+      ['/dns/[::1]/tcp/443/https', undefined],
+      ['/dns/[::ffff:127.0.0.1]/tcp/443/https', undefined],
+      ['/dns/localhost/tcp/443/https', undefined],
+      ['/dns/sub.localhost/tcp/443/https', undefined],
       ['/dns/sp.example/tcp/443/https/p2p/12D3', undefined],
     ])('maps %s to %o', (addr, expected) => {
       expect(httpsOrigin(addr)).toEqual(expected)

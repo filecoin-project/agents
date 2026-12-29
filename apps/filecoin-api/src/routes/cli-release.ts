@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { etag } from 'hono/etag'
+import { concat } from 'iso-base/utils'
 import * as z from 'zod'
 import { errorBody } from '../errors.ts'
 import installPs1Script from '../install.ps1?raw'
@@ -91,13 +92,7 @@ async function readBoundedText(
   } finally {
     reader.releaseLock()
   }
-  const combined = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    combined.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return new TextDecoder().decode(combined)
+  return new TextDecoder().decode(concat(chunks, total))
 }
 
 /**

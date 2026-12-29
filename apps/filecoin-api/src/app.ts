@@ -4,6 +4,8 @@ import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { etag } from 'hono/etag'
 import { timing } from 'hono/timing'
+import { hex } from 'iso-base/rfc4648'
+import { LRUCache } from 'iso-web/lru'
 import { type DbFactory, hyperdriveDb } from './db.ts'
 import { errorBody, toErrorResponse } from './errors.ts'
 import { checkHealth } from './health.ts'
@@ -74,32 +76,6 @@ interface CachedServerCard {
 }
 
 /**
- * Look up `key` in a Map kept in least-recently-used order, refreshing its
- * recency on a hit.
- */
-function lruGet<K, V>(cache: Map<K, V>, key: K): V | undefined {
-  const value = cache.get(key)
-  if (value !== undefined) {
-    cache.delete(key)
-    cache.set(key, value)
-  }
-  return value
-}
-
-/**
- * Store `value` under `key` in a bounded Map, evicting the least-recently-used
- * entry when the cache is at `limit`.
- */
-function lruSet<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
-  cache.delete(key)
-  if (cache.size >= limit) {
-    const oldest = cache.keys().next().value
-    if (oldest !== undefined) cache.delete(oldest)
-  }
-  cache.set(key, value)
-}
-
-/**
  * Compute a strong quoted SHA-1 ETag matching Hono's `etag()` middleware so
  * cached responses skip per-request body hashing while keeping `If-None-Match`
  * revalidation.
@@ -112,10 +88,7 @@ async function computeEtag(body: string): Promise<string> {
     'SHA-1',
     new TextEncoder().encode(body)
   )
-  const hex = Array.from(new Uint8Array(digest), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('')
-  return `"${hex}"`
+  return `"${hex.encode(new Uint8Array(digest))}"`
 }
 
 /**
@@ -215,13 +188,13 @@ export function createApp(options: AppOptions = {}) {
 
   // The document only depends on the origin, so generate and serialize it once
   // per origin (bounded LRU) instead of rebuilding or stringifying on every hit.
-  const openapiDocs = new Map<string, string>()
+  const openapiDocs = new LRUCache<string>({ max: MAX_CACHED_ORIGINS })
   app.get('/openapi.json', (c) => {
     const origin = new URL(c.req.url).origin
-    let doc = lruGet(openapiDocs, origin)
+    let doc = openapiDocs.get(origin)
     if (doc === undefined) {
       doc = JSON.stringify(app.getOpenAPI31Document(openApiConfig(origin)))
-      lruSet(openapiDocs, origin, doc, MAX_CACHED_ORIGINS)
+      openapiDocs.set(origin, doc)
     }
     return c.body(doc, 200, {
       'Content-Type': 'application/json',
@@ -247,7 +220,9 @@ export function createApp(options: AppOptions = {}) {
   // The card changes only with a release or MCP_PUBLIC_URL, so cache its
   // serialized body and ETag per endpoint URL; Hono's `etag()` reuses the
   // precomputed header for `If-None-Match` without hashing on every hit.
-  const serverCards = new Map<string, CachedServerCard>()
+  const serverCards = new LRUCache<CachedServerCard>({
+    max: MAX_CACHED_ORIGINS,
+  })
   app.on(
     'GET',
     SERVER_CARD_PATHS,
@@ -255,11 +230,11 @@ export function createApp(options: AppOptions = {}) {
     etag(),
     async (c) => {
       const url = mcpUrl(new URL(c.req.url), c.env)
-      let cached = lruGet(serverCards, url)
+      let cached = serverCards.get(url)
       if (!cached) {
         const body = JSON.stringify(mcpServerCard(url, VERSION), null, 2)
         cached = { body, etag: await computeEtag(body) }
-        lruSet(serverCards, url, cached, MAX_CACHED_ORIGINS)
+        serverCards.set(url, cached)
       }
       return c.body(cached.body, 200, {
         'Content-Type': SERVER_CARD_TYPE,

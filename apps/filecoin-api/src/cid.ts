@@ -6,6 +6,7 @@ import {
   toCidV1,
 } from '@filecoin-project/unixfs/cid'
 import { readMinimalVarint } from '@filecoin-project/unixfs/varint'
+import { hex } from 'iso-base/rfc4648'
 
 /** `fil-commitment-unsealed` codec of legacy v1 PieceCIDs (`baga…`). */
 const LEGACY_PIECE_CODEC = 0xf101
@@ -45,17 +46,6 @@ export interface RetrievalCid {
 }
 
 /**
- * Convert an ASCII hex character code to its 4-bit value, or `-1` if it is
- * not in `[0-9a-fA-F]`.
- */
-function hexNibble(code: number): number {
-  if (code >= 48 && code <= 57) return code - 48
-  if (code >= 97 && code <= 102) return code - 87
-  if (code >= 65 && code <= 70) return code - 55
-  return -1
-}
-
-/**
  * Decode a `0x`-prefixed, even-length hex string into bytes, returning `null`
  * for empty `0x`, odd lengths, or non-hex characters.
  */
@@ -63,14 +53,11 @@ function parseHexBytes(value: string): Uint8Array | null {
   if (value.length < 4 || value.length % 2 !== 0 || !value.startsWith('0x')) {
     return null
   }
-  const bytes = new Uint8Array((value.length - 2) / 2)
-  for (let i = 2, j = 0; i < value.length; i += 2, j++) {
-    const hi = hexNibble(value.charCodeAt(i))
-    const lo = hexNibble(value.charCodeAt(i + 1))
-    if (hi < 0 || lo < 0) return null
-    bytes[j] = (hi << 4) | lo
+  try {
+    return hex.decode(value.slice(2))
+  } catch {
+    return null
   }
-  return bytes
 }
 
 /**
