@@ -47,7 +47,8 @@
     "check": "pnpm typecheck && pnpm test && pnpm lint"
   },
   "dependencies": {
-    "@filecoin-project/unixfs": "workspace:^"
+    "@filecoin-project/unixfs": "workspace:^",
+    "iso-cbor": "catalog:"
   },
   "devDependencies": {
     "@ipld/car": "6.2.1",

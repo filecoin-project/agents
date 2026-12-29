@@ -60,6 +60,9 @@ catalogs:
     iso-base:
       specifier: ^5.0.0
       version: 5.0.0
+    iso-cbor:
+      specifier: ^0.2.0
+      version: 0.2.0
     iso-hash:
       specifier: ^0.2.0
       version: 0.2.0
@@ -449,6 +452,9 @@ importers:
       '@filecoin-project/unixfs':
         specifier: workspace:^
         version: link:../unixfs
+      iso-cbor:
+        specifier: 'catalog:'
+        version: 0.2.0
     devDependencies:
       '@ipld/car':
         specifier: 6.2.1
@@ -3349,6 +3355,9 @@ packages:
 
   iso-base@5.0.0:
     resolution: {integrity: sha512-KWZTqD/WVIgStcRmHsq+ObvuIyqI4QNnoB7dri9tCjy4YX0ccV/ATEcchBdlbMJBlfglPBmwUONdU9/rGWnRbA==}
+
+  iso-cbor@0.2.0:
+    resolution: {integrity: sha512-wWyRRY19vPfAnEvdsiwer6YHrdpXojKRMF93kCe5Wv7zJc4NuVBbc5aKQ1LQzVNqP0m8ALppo/0q6qw80wR+OA==}
 
   iso-conf@1.0.0:
     resolution: {integrity: sha512-zReeNnX3YB/3LV4nB/3qPGpAGaf5wqEYfigZAWq/fRqhBtQmQq/ymdbFfDE6XErO9ZU/0rmjLxsYGQhs9zP75w==}
@@ -7355,6 +7364,8 @@ snapshots:
       bigint-mod-arith: 3.3.1
 
   iso-base@5.0.0: {}
+
+  iso-cbor@0.2.0: {}
 
   iso-conf@1.0.0:
     dependencies:
