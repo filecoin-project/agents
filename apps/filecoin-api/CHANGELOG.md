@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.11.3](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.2...filecoin-api-v0.11.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **filecoin-api:** map exhausted database connectivity errors to 503 ([aebf17f](https://github.com/filecoin-project/agents/commit/aebf17f6370a49e83aa4c0f091bf3cc54a387b2c))
+* **filecoin-api:** match Hyperdrive pool and origin connect errors as 503 ([481a4be](https://github.com/filecoin-project/agents/commit/481a4bec539c58e020ae7e0d0b9cf7e25dce7c56))
+* **filecoin-api:** raise IPNI lookup timeout to 5 seconds ([e5f8c52](https://github.com/filecoin-project/agents/commit/e5f8c52b18a8a424505920c54d6eaa29ef91b8b5))
+* **filecoin-api:** reject IP literals in IPNI origins and adopt iso-web/lru and iso-base ([93fbcea](https://github.com/filecoin-project/agents/commit/93fbcea2a36edab3294f48efd279dd9769a1abbc))
+
+
+### Dependencies
+
+* **filecoin-api:** update minor and patch dependencies ([bcff5fd](https://github.com/filecoin-project/agents/commit/bcff5fd6caf92fcb07d9d276cce1794dc08c3ed8))
+* update workspace dependencies, pnpm, Node.js, and hono 5 ([#336](https://github.com/filecoin-project/agents/issues/336)) ([f90f1e9](https://github.com/filecoin-project/agents/commit/f90f1e95222c98c9dc0aaa4ed11fcaff24ba1d2f))
+
 ## [0.11.2](https://github.com/filecoin-project/agents/compare/filecoin-api-v0.11.1...filecoin-api-v0.11.2) (2026-12-17)
 
 
