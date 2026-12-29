@@ -34,6 +34,12 @@ catalog:
   cf: 1.2.0
   class-variance-authority: 0.7.1
   cn: 0.5.2
+  iso-base: ^5.0.0
+  iso-cbor: ^0.2.0
+  iso-hash: ^0.2.0
+  iso-ip-codec: ^0.2.0
+  iso-protobuf: ^0.2.0
+  iso-web: ^5.1.1
   lucide-react: 1.94.0
   msw: 3.0.13
   playwright: 1.66.1
@@ -84,6 +90,12 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-win32-arm64@7.1.2"
   - "@typescript/typescript-win32-x64@7.1.2"
   - clipact@0.10.0
+  - iso-base@5.0.0
+  - iso-cbor@0.2.0
+  - iso-hash@0.2.0
+  - iso-ip-codec@0.2.0
+  - iso-protobuf@0.2.0
   - iso-web@5.1.0
+  - iso-web@5.1.1
   - postgres@4.3.0
   - typescript@7.1.2
