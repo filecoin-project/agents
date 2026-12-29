@@ -212,20 +212,23 @@ nodeTest.each([
   )
 })
 
-nodeTest('utilities and access keys bundle without dependencies', async () => {
-  assert.deepEqual(await dependencies('./utils'), new Set())
-  assert.deepEqual(
-    await dependencies('./share', '{ accessKeyText, parseAccessKey }'),
-    new Set()
-  )
-})
+nodeTest(
+  'utilities bundle without dependencies and access keys need only iso-base/rfc4648',
+  async () => {
+    assert.deepEqual(await dependencies('./utils'), new Set())
+    assert.deepEqual(
+      await dependencies('./share', '{ accessKeyText, parseAccessKey }'),
+      new Set(['iso-base/rfc4648'])
+    )
+  }
+)
 
 nodeTest(
-  'share link parsing and formatting need only CID support',
+  'share link parsing and formatting need only CID and base64url support',
   async () => {
     assert.deepEqual(
       await dependencies('./share', '{ parseShareLink, formatShareLink }'),
-      new Set(['@filecoin-project/unixfs/cid'])
+      new Set(['@filecoin-project/unixfs/cid', 'iso-base/rfc4648'])
     )
   }
 )

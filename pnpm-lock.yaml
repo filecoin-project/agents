@@ -486,6 +486,9 @@ importers:
       filecoin-encryption-envelope:
         specifier: ^0.1.2
         version: 0.1.2
+      iso-base:
+        specifier: 'catalog:'
+        version: 5.0.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

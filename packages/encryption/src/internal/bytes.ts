@@ -1,25 +1,15 @@
 /**
- * Zero-dependency byte, hex, base64url, time, scalar, and Web Stream helpers
- * shared across modules. Runtime-neutral: Web Streams and WebCrypto only.
+ * Byte, hex, base64url, time, scalar, and Web Stream helpers shared across
+ * modules. Uses `iso-base/rfc4648` for native-accelerated base64url and hex
+ * codecs. Runtime-neutral: Web Streams and WebCrypto only.
  *
  * @module
  */
 
+import { base64url, hex as hexCodec } from 'iso-base/rfc4648'
+
 /** Unpadded base64url characters. */
 export const BASE64URL = /^[A-Za-z0-9_-]+$/
-
-/** RFC 4648 §5 base64url alphabet. */
-const B64_ALPHABET =
-  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-
-/** Reverse lookup table from ASCII code point to 6-bit base64url value, or -1. */
-const B64_DECODE = /* @__PURE__ */ (() => {
-  const table = new Int8Array(128).fill(-1)
-  for (let i = 0; i < B64_ALPHABET.length; i++) {
-    table[B64_ALPHABET.charCodeAt(i)] = i
-  }
-  return table
-})()
 
 /** Order `n` of the secp256k1 curve (SEC 2 v2, §2.4.1). */
 const SECP256K1_ORDER =
@@ -36,72 +26,24 @@ const HEX_KEY = /^0x[0-9a-fA-F]{64}$/
  * @see https://www.rfc-editor.org/rfc/rfc4648#section-5
  */
 export function toBase64url(bytes: Uint8Array): string {
-  const len = bytes.length
-  let out = ''
-  let i = 0
-  for (; i + 2 < len; i += 3) {
-    const a = bytes[i] as number
-    const b = bytes[i + 1] as number
-    const c = bytes[i + 2] as number
-    out +=
-      B64_ALPHABET[a >> 2] +
-      B64_ALPHABET[((a & 3) << 4) | (b >> 4)] +
-      B64_ALPHABET[((b & 15) << 2) | (c >> 6)] +
-      B64_ALPHABET[c & 63]
-  }
-  if (i < len) {
-    const a = bytes[i] as number
-    out += B64_ALPHABET[a >> 2]
-    if (i + 1 < len) {
-      const b = bytes[i + 1] as number
-      out +=
-        B64_ALPHABET[((a & 3) << 4) | (b >> 4)] + B64_ALPHABET[(b & 15) << 2]
-    } else {
-      out += B64_ALPHABET[(a & 3) << 4]
-    }
-  }
-  return out
+  return base64url.encode(bytes)
 }
 
 /**
  * The bytes of canonical unpadded base64url text, or undefined when the text
- * holds any other character, has a length no encoding gives (`4k + 1`), or
- * carries non-zero unused trailing bits.
+ * is empty, holds any other character, has a length no encoding gives
+ * (`4k + 1`), or carries non-zero unused trailing bits.
  *
  * @param text - Unpadded base64url.
  * @see https://www.rfc-editor.org/rfc/rfc4648#section-5
  */
 export function fromBase64url(text: string): Uint8Array | undefined {
-  if (!BASE64URL.test(text)) return undefined
-  const rem = text.length & 3
-  if (rem === 1) return undefined
-  const groups = text.length >>> 2
-  const out = new Uint8Array(groups * 3 + (rem === 0 ? 0 : rem - 1))
-  let p = 0
-  let o = 0
-  for (let g = 0; g < groups; g++) {
-    const v0 = B64_DECODE[text.charCodeAt(p++)] as number
-    const v1 = B64_DECODE[text.charCodeAt(p++)] as number
-    const v2 = B64_DECODE[text.charCodeAt(p++)] as number
-    const v3 = B64_DECODE[text.charCodeAt(p++)] as number
-    out[o++] = (v0 << 2) | (v1 >> 4)
-    out[o++] = ((v1 & 15) << 4) | (v2 >> 2)
-    out[o++] = ((v2 & 3) << 6) | v3
+  if (text.length === 0) return undefined
+  try {
+    return base64url.decode(text)
+  } catch {
+    return undefined
   }
-  if (rem === 2) {
-    const v0 = B64_DECODE[text.charCodeAt(p++)] as number
-    const v1 = B64_DECODE[text.charCodeAt(p)] as number
-    if ((v1 & 0x0f) !== 0) return undefined
-    out[o] = (v0 << 2) | (v1 >> 4)
-  } else if (rem === 3) {
-    const v0 = B64_DECODE[text.charCodeAt(p++)] as number
-    const v1 = B64_DECODE[text.charCodeAt(p++)] as number
-    const v2 = B64_DECODE[text.charCodeAt(p)] as number
-    if ((v2 & 0x03) !== 0) return undefined
-    out[o++] = (v0 << 2) | (v1 >> 4)
-    out[o] = ((v1 & 15) << 4) | (v2 >> 2)
-  }
-  return out
 }
 
 /**
@@ -124,11 +66,7 @@ export function isValidPrivateKey(key: string): key is `0x${string}` {
  * @param bytes - Bytes to encode.
  */
 export function bytesToHex(bytes: Uint8Array): `0x${string}` {
-  let hex = '0x'
-  for (let i = 0; i < bytes.length; i++) {
-    hex += (bytes[i] as number).toString(16).padStart(2, '0')
-  }
-  return hex as `0x${string}`
+  return `0x${hexCodec.encode(bytes)}`
 }
 
 /**
@@ -137,12 +75,7 @@ export function bytesToHex(bytes: Uint8Array): `0x${string}` {
  * @param hex - A validated `0x`-prefixed hex string of even length.
  */
 export function hexToBytes(hex: `0x${string}`): Uint8Array {
-  const len = (hex.length - 2) >>> 1
-  const out = new Uint8Array(len)
-  for (let i = 0; i < len; i++) {
-    out[i] = Number.parseInt(hex.slice(2 + i * 2, 4 + i * 2), 16)
-  }
-  return out
+  return hexCodec.decode(hex.slice(2))
 }
 
 /**
